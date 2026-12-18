@@ -1,0 +1,66 @@
+{
+  "groups": [
+    {
+      "name": "shop",
+      "type": "shop.app.ShopApplication",
+      "sourceType": "shop.app.ShopApplication",
+      "description": "The shop and how it takes orders."
+    }
+  ],
+  "properties": [
+    {
+      "name": "shop.name",
+      "type": "java.lang.String",
+      "description": "The name on the sign.",
+      "sourceType": "shop.app.ShopApplication",
+      "defaultValue": "Sampan"
+    },
+    {
+      "name": "shop.open",
+      "type": "java.lang.Boolean",
+      "description": "Whether new orders are taken.",
+      "sourceType": "shop.app.ShopApplication",
+      "defaultValue": true
+    },
+    {
+      "name": "shop.tables",
+      "type": "java.lang.Integer",
+      "description": "How many tables there are.",
+      "sourceType": "shop.app.ShopApplication",
+      "defaultValue": 6
+    },
+    {
+      "name": "shop.state",
+      "type": "shop.core.Order$State",
+      "description": "The state new orders start in.",
+      "sourceType": "shop.core.Order",
+      "defaultValue": "new"
+    },
+    {
+      "name": "shop.currency",
+      "type": "java.lang.String",
+      "sourceType": "shop.app.ShopApplication",
+      "deprecated": true,
+      "deprecation": {
+        "reason": "Prices carry their currency.",
+        "replacement": "shop.prices.currency"
+      }
+    },
+    {
+      "name": "shop.prices.currency",
+      "type": "java.util.Currency",
+      "description": "The currency of all prices.",
+      "defaultValue": "CNY"
+    }
+  ],
+  "hints": [
+    {
+      "name": "shop.prices.currency",
+      "values": [
+        { "value": "CNY", "description": "Renminbi" },
+        { "value": "EUR", "description": "Euro" },
+        { "value": "USD", "description": "US dollar" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+[package]
+name = "sampan-gradle"
+description = "Reads Gradle builds and resolves their dependencies without running Gradle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+indexmap.workspace = true
+rayon.workspace = true
+sampan-maven.workspace = true
+serde.workspace = true
+toml = "1"
+
+[dev-dependencies]
+tempfile.workspace = true

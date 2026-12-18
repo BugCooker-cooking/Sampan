@@ -1,0 +1,53 @@
+// Starts the headless server and a browser. Used by the tests and for screenshots.
+
+import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { chromium } from "playwright-core";
+
+const repository = resolve(import.meta.dirname, "../../..");
+const binary = join(repository, "target", process.env.SAMPAN_PROFILE ?? "release", process.platform === "win32" ? "sampan-server.exe" : "sampan-server");
+
+/** Copies `project`, opens it, and hands over a page. */
+export async function launch(project = join(repository, "fixtures/shop"), { width = 1360, height = 860, scheme = "light", locale = "zh-CN" } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), "sampan-e2e-"));
+  const folder = join(tmp, project.split(/[\\/]/).pop());
+  cpSync(project, folder, { recursive: true, filter: (path) => !/[\\/](target|node_modules|\.git)$/.test(path) });
+
+  // Git must neither see nor change the settings and passwords of whoever runs this.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
+  const server = spawn(binary, ["--web", join(repository, "apps/desktop/dist"), "--data", join(tmp, "sampan")], { env, stdio: ["ignore", "pipe", "inherit"] });
+  const address = await new Promise((done, fail) => {
+    createInterface({ input: server.stdout }).once("line", done);
+    server.once("exit", () => fail(new Error("the server did not start")));
+  });
+  const browser = await chromium.launch({ channel: process.env.SAMPAN_BROWSER ?? "chrome", headless: true });
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme, locale, permissions: ["clipboard-read", "clipboard-write"] });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.stack ?? String(e)));
+  page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+  page.on("response", async (r) => {
+    if (r.status() < 400) return;
+    const answer = await r.text().catch(() => "");
+    // A program can run on while somebody still asks about its last stop. Git
+    // refuses some things, and then there is a dialog with what can be done.
+    // Refactorings say why they cannot be done here.
+    const refusals = "gone|git|inLibrary|noName|noExpression|noStatement|unclearType|notConstant|noPlace|severalResults|jumpsOut|reassigned|captured|severalObjects|setsFinal";
+    if (!new RegExp(`"code":"(${refusals})"`).test(answer)) errors.push(`${r.request().postData() ?? r.url()} → ${r.status()} ${answer}`);
+  });
+  await page.goto(address);
+  return {
+    page, tmp, folder, errors, address, server, env,
+    open: () => page.goto(`${address}&open=${encodeURIComponent(folder)}`),
+    async close() {
+      await browser.close();
+      const gone = new Promise((done) => server.once("exit", done));
+      server.kill("SIGINT");
+      await gone;
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}

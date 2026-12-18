@@ -1,0 +1,14 @@
+{
+  "name": "sampan",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "dev": "pnpm --dir apps/desktop dev",
+    "build": "pnpm --dir apps/desktop build",
+    "typecheck": "pnpm --dir apps/desktop typecheck",
+    "test": "pnpm --dir apps/desktop test",
+    "tauri": "pnpm --dir apps/desktop tauri",
+    "verify": "bash scripts/verify.sh"
+  }
+}

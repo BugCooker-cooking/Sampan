@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/desktop/src-tauri"]
+# `cargo build` and `cargo test` without arguments leave the desktop shell out,
+# so the core can be worked on without a built front end.
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+sampan-toolchain = { path = "crates/sampan-toolchain" }
+sampan-maven = { path = "crates/sampan-maven" }
+sampan-gradle = { path = "crates/sampan-gradle" }
+sampan-java = { path = "crates/sampan-java" }
+sampan-debug = { path = "crates/sampan-debug" }
+sampan-git = { path = "crates/sampan-git" }
+sampan-host = { path = "crates/sampan-host" }
+
+axum = "0.8"
+bitflags = "2"
+dirs = "7"
+encoding_rs = "0.8"
+getrandom = "0.3"
+ignore = "0.4"
+indexmap = "2"
+libc = "0.2"
+memmap2 = "0.9"
+notify = "9"
+nucleo-matcher = "0.3"
+parking_lot = "0.13"
+portable-pty = "0.9"
+rayon = "1"
+regex = "1"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tree-sitter = "0.27"
+tree-sitter-java = "0.23"
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+ureq = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+# Parsing and indexing are unusably slow without optimisation, so dependencies
+# are optimised in debug builds too.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,38 @@
+[package]
+name = "sampan-host"
+description = "The IDE without a user interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dirs.workspace = true
+getrandom.workspace = true
+encoding_rs.workspace = true
+ignore.workspace = true
+notify.workspace = true
+nucleo-matcher.workspace = true
+parking_lot.workspace = true
+portable-pty.workspace = true
+rayon.workspace = true
+regex.workspace = true
+sampan-debug.workspace = true
+sampan-git.workspace = true
+sampan-java.workspace = true
+sampan-maven.workspace = true
+sampan-gradle.workspace = true
+sampan-toolchain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tree-sitter.workspace = true
+trash = "5"
+ts-rs.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

@@ -1,0 +1,20 @@
+[package]
+name = "sampan-maven"
+description = "Reads Maven projects and resolves their dependencies without running Maven"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+encoding_rs.workspace = true
+indexmap.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "sampan-debug"
+description = "A debugger for the JVM, without a JVM of its own"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sampan-java.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tree-sitter.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+sampan-toolchain.workspace = true
+tempfile.workspace = true

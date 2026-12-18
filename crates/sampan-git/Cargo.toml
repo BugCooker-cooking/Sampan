@@ -1,0 +1,18 @@
+[package]
+name = "sampan-git"
+description = "What an IDE needs of Git, done by the user's own git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

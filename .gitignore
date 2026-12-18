@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+target/
+dist/
+*.tsbuildinfo
+apps/desktop/src-tauri/gen/
+.superpowers/
+.worktrees/

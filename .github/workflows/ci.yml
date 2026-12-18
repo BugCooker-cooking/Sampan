@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      # Sampan runs the tests of a project with the libraries of that project,
+      # which it expects in the local repository.
+      - name: Download versions of JUnit
+        run: |
+          for artifact in org.junit.jupiter:junit-jupiter:5.8.2 junit:junit:4.12 junit:junit:3.8.1; do
+            mvn -B -q dependency:get -Dartifact="$artifact"
+          done
+      - run: bash scripts/verify.sh
+        env:
+          SAMPAN_REQUIRE_JUNIT: 1
+
+  # How expressions get into a running program differs between versions of the JVM.
+  debugger:
+    name: Debugger (JDK ${{ matrix.java }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [8, 11, 21, 25]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: ${{ matrix.java }}
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+      - run: SAMPAN_TEST_JDK="$JAVA_HOME" cargo test -p sampan-debug --test jvm
