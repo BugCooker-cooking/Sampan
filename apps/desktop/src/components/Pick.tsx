@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Lightbulb, type LucideIcon, Shapes, Sparkles } from "lucide-react";
+import { Bulb, type Icon, Shapes, Sparkles } from "../icons";
 import { javaLanguage } from "@codemirror/lang-java";
 import { highlightCode } from "@lezer/highlight";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import type { CodeChange } from "../bindings/CodeChange";
 import { closeDialog, textOf } from "../editor/documents";
 import { holdKeys } from "../editor/hold";
@@ -13,7 +13,7 @@ import { useT } from "../i18n";
 import { dedent, newFileLines, type PreviewLine, previewLines } from "../patch";
 import { type Pick, projectId, report } from "../state";
 
-const icons: Record<NonNullable<Pick["icon"]>, LucideIcon> = { fix: Lightbulb, idea: Lightbulb, code: Sparkles, refactor: Shapes };
+const icons: Record<NonNullable<Pick["icon"]>, Icon> = { fix: Bulb, idea: Bulb, code: Sparkles, refactor: Shapes };
 
 /** Lines of a preview. More are cut off. */
 const MAX_LINES = 16;
@@ -108,7 +108,7 @@ export function PickPopup({ x, y, title, items, base, onClose }: { x: number; y:
                 className={`${item === chosen ? "chosen" : ""} ${item.separated && !query ? "separated" : ""}`}
                 onMouseMove={() => i !== index && setIndex(i)} onClick={() => run(item)}
               >
-                {Icon && <Icon className={`pick-icon ${item.icon}`} size={14} strokeWidth={item.icon === "fix" ? 2.2 : 1.9} />}
+                {Icon && <Icon className={`pick-icon ${item.icon}`} />}
                 <span className={`pick-label ${item.code ? "mono" : ""}`}>{item.label}</span>
                 {item.detail && <span className="pick-detail">{item.detail}</span>}
                 {item.action && <kbd>{shortcut(item.action)}</kbd>}
@@ -162,7 +162,7 @@ function ChangePreview({ change, base }: { change: CodeChange; base: { path: str
 const signs: Record<PreviewLine["kind"], string> = { same: " ", removed: "−", added: "+", gap: "" };
 
 /** Each line with its sign, and the code in the colours of the editor. */
-function colouredLines(lines: PreviewLine[], isJava: boolean): ReactNode[] {
+export function colouredLines(lines: PreviewLine[], isJava: boolean): ReactNode[] {
   const parts: ReactNode[][] = lines.map(() => []);
   const code = lines.map((line) => line.text).join("\n");
   if (isJava) {

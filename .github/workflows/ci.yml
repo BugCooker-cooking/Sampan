@@ -37,16 +37,17 @@ jobs:
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
-      # Sampan runs the tests of a project with the libraries of that project,
-      # which it expects in the local repository.
-      - name: Download versions of JUnit
+      # Sampan runs the tests of a project with the libraries of that project, and
+      # talks to databases with its drivers. It expects both in the local repository.
+      - name: Download versions of JUnit and a JDBC driver
         run: |
-          for artifact in org.junit.jupiter:junit-jupiter:5.8.2 junit:junit:4.12 junit:junit:3.8.1; do
+          for artifact in org.junit.jupiter:junit-jupiter:5.8.2 junit:junit:4.12 junit:junit:3.8.1 org.xerial:sqlite-jdbc:3.51.1.0; do
             mvn -B -q dependency:get -Dartifact="$artifact"
           done
       - run: bash scripts/verify.sh
         env:
           SAMPAN_REQUIRE_JUNIT: 1
+          SAMPAN_REQUIRE_JDBC: 1
 
   # How expressions get into a running program differs between versions of the JVM.
   debugger:

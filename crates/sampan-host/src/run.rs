@@ -393,7 +393,7 @@ impl Project {
                 let listener = TcpListener::bind(("127.0.0.1", 0))?;
                 let agent = debug::agent(&listener)?;
                 let command = project.java_command(module, &target, &launch, Some(agent))?;
-                project.await_program(id, part, listener);
+                project.await_program(id, Some(part), listener);
                 Ok(command)
             })();
             match started {
@@ -861,7 +861,7 @@ pub fn split_args(text: &str) -> Vec<String> {
 }
 
 /// Starts the only program of a run and waits for its end.
-fn launch_program(command: Command, id: u32, shared: &Arc<Shared>, after: impl FnOnce()) {
+pub(crate) fn launch_program(command: Command, id: u32, shared: &Arc<Shared>, after: impl FnOnce()) {
     let code = follow(command, id, shared);
     after();
     shared.runs.change(id, shared, |r| {
@@ -1018,7 +1018,7 @@ pub fn no_window(command: &mut Command) {
     let _ = command;
 }
 
-fn kill_tree(pid: u32, force: bool) {
+pub(crate) fn kill_tree(pid: u32, force: bool) {
     #[cfg(unix)]
     {
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };

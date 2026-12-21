@@ -21,7 +21,7 @@ function tools(app, part, done) {
   const search = async (query) => {
     await page.keyboard.press("Shift");
     await page.keyboard.press("Shift");
-    await page.locator(".picker input").fill(query);
+    await page.locator(".picker-input input").fill(query);
   };
   return {
     app, page, isMac, mod, search,

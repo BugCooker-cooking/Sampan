@@ -70,7 +70,19 @@ export default async function launch({ app, page, check, file, isMac }) {
     assert.equal(await modal.locator("footer button", { hasText: "保存并运行" }).count(), 0);
   });
 
+  await check("configures a local Tomcat and previews its application URL", async () => {
+    await add("Tomcat");
+    assert.ok(await modal.locator("footer .primary").isDisabled());
+    await field("Tomcat 安装目录").fill("/opt/apache-tomcat");
+    await field("部署内容").fill("app/target/shop.war");
+    await field("应用上下文").fill("/store");
+    await field("HTTP 端口").fill("8090");
+    await form.locator(".copyable code", { hasText: "http://127.0.0.1:8090/store" }).waitFor();
+    assert.ok(await modal.locator("footer .primary").isEnabled());
+  });
+
   await check("copies and removes configurations", async () => {
+    await modal.locator(".configs-tools button[aria-label=删除配置]").click();
     await modal.locator(".configs-list button", { hasText: "午休" }).click();
     await modal.locator(".configs-tools button[aria-label=复制配置]").click();
     await modal.locator(".configs-list button.active", { hasText: "午休 (2)" }).waitFor();

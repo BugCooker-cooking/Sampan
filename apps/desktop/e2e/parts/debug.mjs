@@ -12,7 +12,15 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
     : { resume: "F9", evaluate: "Alt+F8", breakpoints: "Control+Shift+F8", stop: "Control+F2", build: "Control+F9" };
   const gutter = (line) => page.locator(".editor .cm-lineNumbers .cm-gutterElement", { hasText: new RegExp(`^${line}$`) });
   const marks = () => page.locator(".editor .cm-lineNumbers .breakpoint");
-  const stopped = (text) => page.locator(".editor .cm-line.cm-stop-line", { hasText: text }).waitFor();
+  // Inline hints can arrive before or after a frame changes. Match the
+  // source text, independent of parameter names and debugger decorations.
+  const atLine = (kind, text) => page.waitForFunction(({ kind, text }) => {
+    const line = document.querySelector(".editor .cm-line." + kind)?.cloneNode(true);
+    if (!line) return false;
+    line.querySelectorAll(".cm-hint, .cm-values").forEach((node) => node.remove());
+    return line.textContent.includes(text);
+  }, { kind, text });
+  const stopped = (text) => atLine("cm-stop-line", text);
   /** A row with a value: what it is called, and how it ends. */
   const value = (name, text = "") =>
     page.locator(".debug-values .row").filter({ has: page.getByText(name, { exact: true }) }).filter({ hasText: text }).first();
@@ -68,7 +76,10 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
 
   await check("changes a variable", async () => {
     await value("count", /=2$/).click();
+    const height = await value("count", /=2$/).locator(".value-text").evaluate((e) => e.clientHeight);
+    assert.ok(height > 0 && height <= 24, "the value should fit inside its row");
     await page.keyboard.press("F2");
+    await page.locator(".debug-values .value-field .cm-content[aria-label=count]").waitFor();
     await page.keyboard.press(`${mod}+a`);
     await page.keyboard.type("price.length() - 1");
     await page.keyboard.press("Enter");
@@ -88,7 +99,7 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
 
   await check("shows who has called", async () => {
     await page.locator(".debug-frames .frame", { hasText: "main" }).click();
-    await page.locator(".editor .cm-line.cm-call-line", { hasText: 'orders.create("舢板")' }).waitFor();
+    await atLine("cm-call-line", 'orders.create("舢板")');
     assert.equal(await tab(), "ShopApplication.java");
     await value("settings").waitFor();
     await page.locator(".debug-frames .frame", { hasText: "add" }).click();

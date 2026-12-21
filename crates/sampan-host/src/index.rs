@@ -1,13 +1,13 @@
 //! What is in the project: its files and everything its Java code declares.
 
-use crate::files::{decode, is_excluded_dir};
+use crate::files::{Nature, decode, is_excluded_dir};
 use rayon::prelude::*;
-use sampan_java::decl::{MemberKind, SourceUnit, TypeKind};
+use sampan_java::decl::{Flags, Member, MemberKind, SourceUnit, TypeDecl, TypeKind, TypeRef};
 use sampan_java::types::{Origin, TypeEntry};
 use sampan_java::{lombok, syntax};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
@@ -87,29 +87,35 @@ impl Index {
         }
     }
 
-    /// Takes over what happened to these files and folders.
-    pub fn refresh(&mut self, root: &Path, changed: &[impl AsRef<Path>]) {
-        for path in changed.iter().map(AsRef::as_ref) {
+    /// Refresh a batch in one walk, including ignore rules from parent
+    /// directories. Return its visible files for other watcher consumers.
+    pub fn refresh(&mut self, root: &Path, changed: &[impl AsRef<Path>]) -> Vec<Arc<Path>> {
+        let wanted: BTreeSet<PathBuf> = changed
+            .iter()
+            .map(|p| change_scope(p.as_ref()).to_owned())
+            .collect();
+        if wanted.is_empty() {
+            return vec![];
+        }
+        if wanted.iter().all(|p| self.files.contains_key(p.as_path())) {
+            for path in &wanted {
+                self.forget(path);
+            }
+        } else {
+            // A folder may now have disappeared along with all its files.
             let gone: Vec<_> = self
                 .files
                 .keys()
-                .filter(|p| p.starts_with(path))
+                .filter(|p| p.ancestors().any(|a| wanted.contains(a)))
                 .cloned()
                 .collect();
-            for p in &gone {
-                self.forget(p);
-                self.files.remove(p);
-            }
-            let hidden = path
-                .ancestors()
-                .take_while(|p| *p != root)
-                .any(|p| p.is_dir() && is_excluded_dir(p));
-            if !hidden && path.exists() {
-                // Also right for a single file, and it applies `.gitignore`.
-                let found = find_files_below(root, path);
-                self.add(&found);
+            for p in gone {
+                self.forget(&p);
             }
         }
+        let found = find_files_below(root, wanted);
+        self.add(&found);
+        found
     }
 
     pub fn files(&self) -> impl Iterator<Item = &Arc<Path>> {
@@ -152,24 +158,48 @@ impl Index {
 
     /// Classes that can be started: those with a `main` method.
     pub fn main_types(&self) -> Vec<(&TypeEntry, bool)> {
-        let has_main = |t: &TypeEntry| {
-            t.decl.members.iter().any(|m| {
-                let string_array =
-                    |p: &sampan_java::decl::Param| p.ty.name.ends_with("String") && p.ty.dims == 1;
-                m.name == "main"
-                    && m.kind == MemberKind::Method
-                    && m.is_static()
-                    && m.params.len() == 1
-                    && m.params.iter().all(string_array)
-            })
-        };
         let mut found: Vec<_> = self
             .types()
-            .filter(|t| !matches!(t.decl.kind, TypeKind::Annotation) && has_main(t))
+            .filter(|t| has_main(&t.decl))
             .map(|t| (t, t.decl.annotation("SpringBootApplication").is_some()))
             .collect();
         found.sort_by(|(a, x), (b, y)| (!x, &a.decl.name).cmp(&(!y, &b.decl.name)));
         found
+    }
+}
+
+/// Whether a class can be started.
+pub fn has_main(decl: &TypeDecl) -> bool {
+    decl.kind != TypeKind::Annotation
+        && decl.members.iter().any(|m| {
+            let string_array = |p: &sampan_java::decl::Param| p.ty.name.ends_with("String") && p.ty.dims == 1;
+            m.name == "main"
+                && m.kind == MemberKind::Method
+                && m.is_static()
+                && m.params.len() == 1
+                && m.params.iter().all(string_array)
+        })
+}
+
+/// It only chooses a picture, so the names in the file are enough to go by.
+pub fn nature_of(decl: &TypeDecl) -> Option<Nature> {
+    let is_test = |m: &Member| {
+        m.annotations.iter().any(|a| {
+            matches!(a.simple_name(), "TestFactory" | "TestTemplate") || a.simple_name().ends_with("Test")
+        })
+    };
+    let is_thrown = |above: &TypeRef| {
+        ["Exception", "Error", "Throwable"]
+            .iter()
+            .any(|end| above.name.ends_with(end))
+    };
+    match () {
+        _ if has_main(decl) => Some(Nature::Runnable),
+        _ if decl.kind != TypeKind::Class => None,
+        _ if decl.members.iter().any(is_test) => Some(Nature::Test),
+        _ if decl.superclass.as_ref().is_some_and(is_thrown) => Some(Nature::Exception),
+        _ if decl.flags.contains(Flags::ABSTRACT) => Some(Nature::Abstract),
+        _ => None,
     }
 }
 
@@ -209,37 +239,49 @@ fn read_java(path: &Path) -> Option<Arc<SourceUnit>> {
     Some(Arc::new(read_unit(&text)))
 }
 
-fn find_files(root: &Path) -> Vec<Arc<Path>> {
-    find_files_below(root, root)
+pub(crate) fn find_files(root: &Path) -> Vec<Arc<Path>> {
+    find_files_below(root, BTreeSet::from([root.to_owned()]))
 }
 
-fn find_files_below(root: &Path, start: &Path) -> Vec<Arc<Path>> {
-    let found = parking_lot::Mutex::new(Vec::new());
-    let wanted = start.to_path_buf();
+/// A changed ignore file can hide or reveal its entire directory tree.
+pub(crate) fn change_scope(path: &Path) -> &Path {
+    match path.file_name().and_then(|n| n.to_str()) {
+        Some(".gitignore" | ".ignore") => path.parent().unwrap_or(path),
+        _ => path,
+    }
+}
+
+pub(crate) fn visible_file(root: &Path, file: &Path) -> bool {
+    find_files_below(root, BTreeSet::from([file.to_owned()]))
+        .iter()
+        .any(|p| p.as_ref() == file)
+}
+
+pub(crate) fn find_files_below(root: &Path, wanted: BTreeSet<PathBuf>) -> Vec<Arc<Path>> {
+    let all = wanted.contains(root);
+    let ancestors: BTreeSet<_> = wanted
+        .iter()
+        .flat_map(|p| p.ancestors().skip(1))
+        .filter(|p| p.starts_with(root))
+        .map(Path::to_path_buf)
+        .collect();
+    // Stream the names. Repeated parallel walks keep their work queues
+    // around between watcher batches. File reads and parsing use Rayon.
     ignore::WalkBuilder::new(root)
         .hidden(false)
         .require_git(false)
         .git_global(false)
         .filter_entry(move |e| {
-            // Only the way to `start` and what lies below it is visited, but
-            // the walk begins at the root because of the ignore files there.
-            let related = e.path().starts_with(&wanted) || wanted.starts_with(e.path());
+            let related =
+                all || ancestors.contains(e.path()) || e.path().ancestors().any(|p| wanted.contains(p));
             related
                 && !(e.depth() > 0 && e.file_type().is_some_and(|t| t.is_dir()) && is_excluded_dir(e.path()))
         })
-        .build_parallel()
-        .run(|| {
-            Box::new(|entry| {
-                if let Ok(entry) = entry
-                    && entry.file_type().is_some_and(|t| t.is_file())
-                    && entry.file_name() != ".DS_Store"
-                {
-                    found.lock().push(Arc::from(entry.into_path()));
-                }
-                ignore::WalkState::Continue
-            })
-        });
-    found.into_inner()
+        .build()
+        .flatten()
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()) && e.file_name() != ".DS_Store")
+        .map(|e| Arc::from(e.into_path()))
+        .collect()
 }
 
 #[cfg(test)]

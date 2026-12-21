@@ -6,7 +6,7 @@ use crate::error::{ErrorCode, HostError, Result};
 use crate::event::Event;
 use crate::files::{self, LineEnds, is_excluded_dir};
 use crate::project::Project;
-use notify::{RecursiveMode, Watcher};
+use notify::RecursiveMode;
 use parking_lot::{Mutex, RwLock};
 use rayon::prelude::*;
 use sampan_git::ask::Asker;

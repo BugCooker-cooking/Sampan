@@ -1,30 +1,40 @@
 // Keeps the state in step with the host.
 
 import type { ProjectStatus } from "./bindings/ProjectStatus";
-import { dropAll, dropTerminal, printRun, printTerminal } from "./consoles";
+import { receiveActivity, resetActivity, restoreActivity } from "./activity";
+import { dropAll, terminalEnded, printRun, printTerminal } from "./consoles";
+import { databaseChanged, databasesMayHaveChanged, resetDatabases } from "./database";
 import { findSessions, resetDebug, settingsChanged, stateChanged } from "./debugging";
-import { changedOnDisk, closeAll, onSaved, saveAll } from "./editor/documents";
+import { changedOnDisk, closeAll, mayCloseAll, onSaved, saveAll } from "./editor/documents";
 import { changeGit, gitHasSaid, refreshGit, resetGit } from "./git";
+import { resetHierarchy } from "./hierarchy";
 import { call, onEvent } from "./host/api";
 import { setWindowTitle } from "./host/platform";
 import { languageOf } from "./i18n";
+import { mappersMayHaveChanged, resetMappers } from "./mappers";
 import { resetRefactoring } from "./refactoring";
 import { refreshConfigurations } from "./running";
+import { resetSheets, startSheets, useExported } from "./sheets";
+import { resetSql, startSql } from "./sqlRuns";
 import { get, projectId, report, resetProject, set, toast } from "./state";
 import { findTests, resetTests, testsChanged, testsEnded } from "./testing";
 
 const CHECK_DELAY = 500;
 
 export async function openProject(path: string): Promise<void> {
-  if (get().project) await closeProject();
+  if (get().project && !(await closeProject())) return;
   const project = await call("project.open", { path });
   resetProject(project);
+  resetActivity();
+  resetHierarchy();
   resetTests();
   resetDebug();
   resetGit();
   resetRefactoring();
+  forgetDatabases();
   set({ settings: await call("settings.get", { system: languageOf("") }), runs: await call("run.list", { project: project.id }) });
   await findSessions();
+  await restoreActivity(project.id);
   await findTests();
   await setWindowTitle(`${project.name} – Sampan`);
   void refreshGit().catch(report);
@@ -32,18 +42,31 @@ export async function openProject(path: string): Promise<void> {
   applyStatus(await call("project.status", { project: project.id }), true);
 }
 
-export async function closeProject(): Promise<void> {
+function forgetDatabases(): void {
+  resetMappers();
+  resetSql();
+  resetSheets();
+  resetDatabases();
+}
+
+/** Says whether it was closed. Somebody may want to keep what has not been saved. */
+export async function closeProject(): Promise<boolean> {
   await saveAll();
+  if (!(await mayCloseAll())) return false;
   const id = projectId();
   dropAll();
+  resetActivity();
+  resetHierarchy();
   closeAll();
   resetProject(null);
   resetTests();
   resetDebug();
   resetGit();
   resetRefactoring();
+  forgetDatabases();
   await call("project.close", { project: id });
   await setWindowTitle("Sampan");
+  return true;
 }
 
 function applyStatus(status: ProjectStatus, first = false): void {
@@ -53,6 +76,7 @@ function applyStatus(status: ProjectStatus, first = false): void {
   const now = status.revision < before.revision ? before : status;
   set({ project: now });
   if (!now.loading && (before.loading || first)) void refreshTargets().catch(report);
+  if (!now.loading && before.revision !== now.revision) databasesMayHaveChanged();
 }
 
 async function refreshTargets(): Promise<void> {
@@ -80,8 +104,12 @@ function check(path: string): void {
 
 export function startSync(): void {
   onSaved(check);
+  startSheets();
+  startSql();
   onEvent((event) => {
     switch (event.type) {
+      case "activity":
+        return receiveActivity(event.project, event.session, event.state);
       case "projectStatus":
         return applyStatus(event.status);
       case "filesChanged":
@@ -90,6 +118,8 @@ export function startSync(): void {
         void changedOnDisk(event.paths).catch(report);
         clearTimeout(targetTimer);
         targetTimer = setTimeout(() => void refreshTargets().catch(() => {}), 300);
+        // That is where the addresses of databases come from.
+        if (event.paths.some((path) => /\.(ya?ml|properties)$/i.test(path))) databasesMayHaveChanged();
         return;
       case "problems":
         if (event.project === projectId()) set({ problems: event.problems });
@@ -122,7 +152,17 @@ export function startSync(): void {
       case "terminalOutput":
         return void printTerminal(event.terminal, event.text);
       case "terminalClosed":
-        return dropTerminal(event.terminal);
+        return terminalEnded(event.terminal, event.code);
+      case "databaseChanged":
+        if (event.project !== projectId()) return;
+        databaseChanged(event.source, event.schema);
+        return mappersMayHaveChanged();
+      case "tablesRead":
+        if (event.project === projectId()) mappersMayHaveChanged();
+        return;
+      case "exported":
+        if (event.project === projectId()) useExported.setState({ task: event.task, rows: event.rows });
+        return;
       case "download":
         return set({ download: { received: event.received, total: event.total } });
     }

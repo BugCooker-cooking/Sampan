@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Cog, Download, Library, Package, Play, RefreshCw, TriangleAlert } from "lucide-react";
+import { Books, Box, BoxPlus, ChevronDown, ChevronRight, CircleAlert, Download, Gear, Gradle, Maven as MavenSign, Play, Refresh, TriangleAlert } from "../icons";
 import type { DependencyView } from "../bindings/DependencyView";
 import type { ImportProblem } from "../bindings/ImportProblem";
 import type { MavenTool } from "../bindings/MavenTool";
@@ -11,6 +11,7 @@ import { useT } from "../i18n";
 import { runGradle, runMaven } from "../running";
 import { projectId, report, set, useStore } from "../state";
 import { IconButton, Rows } from "./common";
+import { Hide } from "./Hide";
 import { PanelHeader } from "./PanelHeader";
 
 const PHASES = ["clean", "validate", "compile", "test", "package", "verify", "install"];
@@ -114,15 +115,17 @@ export function Maven() {
   return (
     <section className="panel">
       <PanelHeader title={title}>
-        <IconButton icon={RefreshCw} label={t("maven.reload")} disabled={loading} onClick={() => void call("project.reload", { project: projectId() }).catch(report)} />
+        <IconButton icon={BoxPlus} label={t("packages.short")} disabled={loading || !modules.length} onClick={() => set({ dialog: { kind: "packages", module: target } })} />
+        <IconButton icon={Refresh} label={t("maven.reload")} disabled={loading} onClick={() => void call("project.reload", { project: projectId() }).catch(report)} />
+        <Hide side="right" />
       </PanelHeader>
       <MavenMissing />
       <BuildProblems />
       {missing > 0 && (
         <div className="notice">
-          <strong><CircleAlert size={14} /> {t("maven.missing", { count: missing })}</strong>
+          <strong><CircleAlert /> {t("maven.missing", { count: missing })}</strong>
           <p>{t("maven.missingHint")}</p>
-          <button type="button" className="button" onClick={download}><Download size={13} /> {t("maven.download")}</button>
+          <button type="button" className="button" onClick={download}><Download /> {t("maven.download")}</button>
         </div>
       )}
       <Rows
@@ -142,12 +145,12 @@ export function Maven() {
               }}
             >
               <span className="chevron" onClick={() => row.kind === "module" && toggle(row.key)}>
-                {canOpen && (expanded.has(row.key) ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
+                {canOpen && (expanded.has(row.key) ? <ChevronDown /> : <ChevronRight />)}
               </span>
-              {row.kind === "module" && <><Package className="icon tone-blue" size={15} strokeWidth={1.75} /><span className="name">{row.module.name}</span><span className="detail">{row.module.gradle !== null && row.module.packaging === "pom" ? "" : row.module.packaging}</span></>}
-              {row.kind === "group" && <>{row.phases ? <Cog className="icon tone-plain" size={14} /> : <Library className="icon tone-plain" size={14} />}<span className="name">{row.label}</span></>}
-              {row.kind === "phase" && <><Cog className="icon tone-plain" size={13} /><span className="name">{row.phase}</span><button type="button" className="row-action" title={t("title.run")} onClick={() => start(row.phase, row.module.id)}><Play size={12} /></button></>}
-              {row.kind === "dependency" && <span className={`name ${row.dependency.missing ? "missing" : ""}`} title={`${row.dependency.name}:${row.dependency.version}`}>{row.dependency.name.split(":")[1]}<span className="detail">{row.dependency.version}{row.dependency.scope === "compile" ? "" : ` · ${row.dependency.scope}`}</span></span>}
+              {row.kind === "module" && <>{row.module.gradle !== null ? <Gradle className="icon" /> : <MavenSign className="icon" />}<span className="name">{row.module.name}</span><span className="detail">{row.module.gradle !== null && row.module.packaging === "pom" ? "" : row.module.packaging}</span></>}
+              {row.kind === "group" && <>{row.phases ? <Gear className="icon tone-plain" /> : <Books className="icon tone-plain" />}<span className="name">{row.label}</span></>}
+              {row.kind === "phase" && <><Gear className="icon tone-plain" /><span className="name">{row.phase}</span><button type="button" className="row-action" title={t("title.run")} onClick={() => start(row.phase, row.module.id)}><Play size={14} /></button></>}
+              {row.kind === "dependency" && <><Box className={`icon ${row.dependency.missing ? "tone-red" : "tone-plain"}`} /><span className={`name ${row.dependency.missing ? "missing" : ""}`} title={`${row.dependency.name}:${row.dependency.version}`}>{row.dependency.name.split(":")[1]}<span className="detail">{row.dependency.version}{row.dependency.scope === "compile" ? "" : ` · ${row.dependency.scope}`}</span></span></>}
             </div>
           );
         }}
@@ -178,8 +181,8 @@ function BuildProblems() {
   return (
     <div className="notice quiet">
       <button type="button" className="notice-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <TriangleAlert size={14} /> {t("buildProblem.count", { count: shown.length })}
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+        <TriangleAlert /> {t("buildProblem.count", { count: shown.length })}
       </button>
       {expanded && (
         <ul className="notice-list">
@@ -217,9 +220,9 @@ function MavenMissing() {
   const percent = download?.total ? `${Math.round((100 * download.received) / download.total)}%` : "";
   return (
     <div className="notice">
-      <strong><CircleAlert size={14} /> {t("maven.noTool")}</strong>
+      <strong><CircleAlert /> {t("maven.noTool")}</strong>
       <button type="button" className="button" disabled={busy} onClick={() => void install().catch(report)}>
-        <Download size={13} /> {busy ? t("maven.installing", { percent }) : t("maven.install", { version: "3.9" })}
+        <Download /> {busy ? t("maven.installing", { percent }) : t("maven.install", { version: "3.9" })}
       </button>
     </div>
   );

@@ -8,13 +8,14 @@ use crate::error::{HostError, Result};
 use crate::event::Event;
 use crate::files::{self, LineEnds, NewEntry};
 use crate::git;
+use crate::hierarchy::Spot;
 use crate::nav::{self, Cursor};
 use crate::refactor::code::Selection;
 use crate::refactor::rename::ExtraKind;
 use crate::run::{GradleRequest, MavenRequest};
 use crate::search::{self, SearchScope, TextQuery};
 use crate::settings::{
-    EditorSettings, GradleSettings, MavenSettings, ProjectSettings, ProjectTools, Settings,
+    AgentSettings, EditorSettings, GradleSettings, MavenSettings, ProjectSettings, ProjectTools, Settings,
 };
 use crate::testing::pair::NewTest;
 use crate::testing::{Again, TestRequest};
@@ -35,6 +36,8 @@ pub const METHODS: &[&str] = &[
     "app.info",
     "settings.get",
     "settings.appearance",
+    "settings.plugin",
+    "settings.agents",
     "settings.editor",
     "settings.maven",
     "settings.gradle",
@@ -51,16 +54,29 @@ pub const METHODS: &[&str] = &[
     "project.configure",
     "fs.list",
     "fs.read",
+    "fs.merge",
     "fs.write",
     "fs.create",
     "fs.rename",
     "fs.delete",
     "search.everywhere",
+    "project.graph",
     "search.text",
     "java.definition",
     "java.implementations",
     "java.references",
     "java.hover",
+    "java.occurrences",
+    "java.signatures",
+    "java.excerpts",
+    "java.overridden",
+    "java.hints",
+    "java.family",
+    "java.familyOf",
+    "java.callable",
+    "java.callers",
+    "java.impact",
+    "java.callees",
     "java.complete",
     "java.outline",
     "java.syntax",
@@ -83,6 +99,9 @@ pub const METHODS: &[&str] = &[
     "rename.apply",
     "changes.undo",
     "library.read",
+    "packages.read",
+    "packages.change",
+    "packages.catalog",
     "maven.modules",
     "maven.tools",
     "maven.install",
@@ -153,6 +172,56 @@ pub const METHODS: &[&str] = &[
     "git.stashes",
     "git.stashed",
     "git.blame",
+    "database.list",
+    "database.address",
+    "database.driver",
+    "database.download",
+    "database.test",
+    "database.save",
+    "database.remove",
+    "database.showHidden",
+    "database.connect",
+    "database.disconnect",
+    "database.schemas",
+    "database.showSchemas",
+    "database.tables",
+    "database.table",
+    "database.definition",
+    "database.template",
+    "database.condition",
+    "database.rows",
+    "database.count",
+    "database.value",
+    "database.edit",
+    "database.statements",
+    "database.format",
+    "database.execute",
+    "database.cancel",
+    "database.transaction",
+    "database.release",
+    "database.complete",
+    "database.meaning",
+    "database.consoles",
+    "database.openConsole",
+    "database.renameConsole",
+    "database.deleteConsole",
+    "database.target",
+    "database.sendTo",
+    "database.export",
+    "database.cancelExport",
+    "database.copy",
+    "database.entityDefaults",
+    "database.entity",
+    "mapper.tables",
+    "mapper.complete",
+    "mapper.meaning",
+    "activity.clients",
+    "activity.start",
+    "activity.status",
+    "activity.diff",
+    "activity.share",
+    "activity.stop",
+    "activity.clear",
     "terminal.open",
     "terminal.write",
     "terminal.resize",
@@ -216,6 +285,9 @@ pub struct SaveFile {
     /// The breakpoints of this file that are still there, and their lines.
     #[serde(default)]
     pub breakpoints: Option<Vec<(u32, u32)>>,
+    // Restore a deleted file only if the path is still free.
+    #[serde(default)]
+    pub create_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -238,16 +310,16 @@ impl Project {
     }
 }
 
-fn parse<T: DeserializeOwned>(params: &Value) -> Result<T> {
+pub(crate) fn parse<T: DeserializeOwned>(params: &Value) -> Result<T> {
     T::deserialize(params).map_err(|e| HostError::invalid(format!("bad parameters: {e}")))
 }
 
-fn field<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
+pub(crate) fn field<T: DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
     parse(params.get(name).unwrap_or(&Value::Null))
         .map_err(|e| HostError::invalid(format!("{name}: {}", e.message)))
 }
 
-fn reply<T: Serialize>(value: T) -> Result<Value> {
+pub(crate) fn reply<T: Serialize>(value: T) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| HostError::invalid(e.to_string()))
 }
 
@@ -267,6 +339,14 @@ impl Host {
             let (project, at) = (project()?, parse::<Cursor>(params)?);
             if at.library_type.is_none() {
                 files::resolve(&project.root, &at.path)?;
+            }
+            Ok((project, at))
+        };
+        let spot = || -> Result<(Arc<Project>, Spot)> {
+            let (project, at) = (project()?, parse::<Spot>(params)?);
+            match at.library_type {
+                Some(_) => project.check_archive(Path::new(&at.path))?,
+                None => drop(files::resolve(&project.root, &at.path)?),
             }
             Ok((project, at))
         };
@@ -315,6 +395,26 @@ impl Host {
                     s.language = language;
                 })?;
                 reply(settings)
+            }
+            "settings.plugin" => {
+                let plugin = field::<crate::settings::Plugin>(params, "plugin")?;
+                let enabled = field::<bool>(params, "enabled")?;
+                let settings = self.change_settings(|settings| {
+                    settings.disabled_plugins.retain(|p| *p != plugin);
+                    if !enabled {
+                        settings.disabled_plugins.push(plugin);
+                    }
+                })?;
+                if !enabled && plugin == crate::settings::Plugin::Activity {
+                    for project in self.projects.read().values() {
+                        project.clear_activity(None)?;
+                    }
+                }
+                reply(settings)
+            }
+            "settings.agents" => {
+                let agents = field::<AgentSettings>(params, "agents")?;
+                reply(self.change_settings(|s| s.agents = agents)?)
             }
             "settings.editor" => {
                 let editor = field::<EditorSettings>(params, "editor")?.cleaned();
@@ -403,21 +503,40 @@ impl Host {
                 let snapshot = project.snapshot();
                 reply(files::list(&dir, |p| snapshot.facts(p))?)
             }
-            "fs.read" => reply(files::read(&path()?.1)?),
+            "fs.read" => {
+                let path = project()?.editable(&field::<String>(params, "path")?)?;
+                reply(files::read(&path)?)
+            }
+            "fs.merge" => reply(crate::lines::merge(
+                &field::<String>(params, "base")?,
+                &field::<String>(params, "mine")?,
+                &field::<String>(params, "disk")?,
+            )),
             "fs.write" => {
                 let project = project()?;
                 let save: SaveFile = parse(params)?;
-                let path = files::resolve(&project.root, &save.path)?;
+                let path = project.editable(&save.path)?;
                 let expected = save.expected.as_deref();
-                let write = || files::write(&path, &save.text, &save.encoding, save.line_ends, expected);
+                let write = || {
+                    if save.create_only {
+                        files::restore(&path, &save.text, &save.encoding, save.line_ends)
+                    } else {
+                        files::write(&path, &save.text, &save.encoding, save.line_ends, expected)
+                    }
+                };
                 let written = project.while_writing(&path, &save.text, save.breakpoints.as_deref(), write)?;
                 project.saved(&path);
                 reply(written)
             }
             "fs.create" => {
-                let (_, path) = path()?;
+                let (project, path) = path()?;
                 let text = field::<Option<String>>(params, "text")?.unwrap_or_default();
-                reply(files::create(&path, field::<NewEntry>(params, "what")?, &text)?)
+                let kind = field::<NewEntry>(params, "what")?;
+                files::create(&path, kind, &text)?;
+                if kind == NewEntry::File {
+                    project.track_written(&path, &text);
+                }
+                reply(())
             }
             "fs.rename" => {
                 let (project, from) = path()?;
@@ -446,18 +565,22 @@ impl Host {
                     field::<SearchScope>(params, "scope")?,
                 );
                 let limit = if scope == SearchScope::All { 12 } else { 60 };
+                let include = field::<Option<bool>>(params, "includeLibraries")?.unwrap_or(true);
+                let empty = crate::project::Classes::default();
                 reply(search::everywhere(
                     &project.root,
                     &s.index,
-                    &s.classes,
+                    if include { &s.classes } else { &empty },
                     &query,
                     scope,
                     limit,
                 ))
             }
+            "project.graph" => reply(project()?.class_graph()),
             "search.text" => {
                 let project = project()?;
                 reply(search::in_files(
+                    &project.root,
                     &project.snapshot().index,
                     &parse::<TextQuery>(params)?,
                 )?)
@@ -467,6 +590,22 @@ impl Host {
             "java.implementations" => cursor().and_then(|(p, at)| reply(p.implementations(&at))),
             "java.references" => cursor().and_then(|(p, at)| reply(p.references(&at)?)),
             "java.hover" => cursor().and_then(|(p, at)| reply(p.hover(&at))),
+            "java.occurrences" => cursor().and_then(|(p, at)| reply(p.occurrences(&at))),
+            "java.signatures" => cursor().and_then(|(p, at)| reply(p.signatures(&at))),
+            "java.excerpts" => {
+                let (project, at) = cursor()?;
+                reply(project.excerpts(&at, field(params, "implementations")?))
+            }
+            "java.overridden" => cursor().and_then(|(p, at)| reply(p.overridden(&at))),
+            "java.hints" => cursor().and_then(|(p, at)| reply(p.hints(&at))),
+            "java.family" => cursor().and_then(|(p, at)| reply(p.family(&at)?)),
+            "java.familyOf" => spot().and_then(|(p, at)| reply(p.family_of(&at)?)),
+            "java.callable" => cursor().and_then(|(p, at)| reply(p.callable(&at)?)),
+            "java.callers" => spot().and_then(|(p, at)| reply(p.callers(&at)?)),
+            "java.impact" => {
+                spot().and_then(|(p, at)| reply(p.impact(&at, &field::<String>(params, "title")?)))
+            }
+            "java.callees" => spot().and_then(|(p, at)| reply(p.callees(&at)?)),
             "java.complete" => cursor().and_then(|(p, at)| reply(p.complete(&at))),
             "config.complete" => cursor().and_then(|(p, at)| reply(p.config_complete(&at))),
             "config.problems" => cursor().and_then(|(p, at)| reply(p.config_problems(&at))),
@@ -545,6 +684,9 @@ impl Host {
                 reply(project.library_text(&archive, &name))
             }
 
+            "packages.read" => reply(crate::packages::read(&path()?.1)?),
+            "packages.change" => reply(crate::packages::change(&path()?.1, parse(params)?)?),
+            "packages.catalog" => reply(project()?.package_catalog()),
             "maven.modules" => project().and_then(|p| reply(module_views(&p))),
             "maven.tools" => reply(project()?.maven_tools()),
             "maven.install" => {
@@ -770,13 +912,34 @@ impl Host {
                 field(params, "lineEnds")?,
             )?),
 
+            m if m.starts_with("database.") => crate::database::rpc::call(&project()?, m, params),
+            "mapper.tables" => {
+                let (path, text): (String, String) = (field(params, "path")?, field(params, "text")?);
+                reply(project()?.mapper_tables(&path, &text))
+            }
+            "mapper.complete" => cursor().and_then(|(p, at)| reply(p.mapper_complete(&at))),
+            "mapper.meaning" => cursor().and_then(|(p, at)| reply(p.mapper_meaning(&at))),
+
+            "activity.clients" => reply(project()?.agent_programs()),
+            "activity.start" => reply(project()?.start_activity(field(params, "kind")?)?),
+            "activity.status" => reply(project()?.activity.status()),
+            "activity.diff" => {
+                let (project, path) = path()?;
+                reply(project.activity.diff(field(params, "session")?, &path)?)
+            }
+            "activity.share" => {
+                reply(project()?.share_location(field(params, "session")?, field(params, "location")?)?)
+            }
+            "activity.stop" => reply(project()?.stop_activity(field(params, "session")?)?),
+            "activity.clear" => reply(project()?.clear_activity(Some(field(params, "session")?))?),
             "terminal.open" => {
-                let dir = path()?.1;
+                let (project, dir) = path()?;
                 reply(shared.terminals.open(
-                    shared,
+                    &project,
                     &dir,
                     field(params, "columns")?,
                     field(params, "rows")?,
+                    crate::terminal::shell(shared),
                 )?)
             }
             "terminal.write" => reply(

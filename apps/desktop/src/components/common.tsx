@@ -1,52 +1,31 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  Braces, Database, FileCode2, FileCog, FileText, Folder, FolderCheck, FolderCode, FolderCog, FolderDot, FolderOpen, Globe, Image, type LucideIcon, Package, Palette, Settings2, SquareTerminal,
-} from "lucide-react";
+import { Folder, FolderExcluded, FolderModule, FolderOpened, FolderPackage, FolderResources, FolderSources, FolderTestResources, FolderTests, type Icon } from "../icons";
 import type { FolderRole } from "../bindings/FolderRole";
 import type { HitKind } from "../bindings/HitKind";
-import { extensionOf } from "../host/platform";
+import { fileSign, type Sign, signs } from "../signs";
 import type { MenuItem } from "../state";
 
-const letters: Partial<Record<HitKind, string>> = {
-  class: "C", interface: "I", enum: "E", record: "R", annotation: "@", method: "m", field: "f", endpoint: "/",
-};
-
 /** What a panel says while it has nothing to show, in the middle of it. */
-export function Empty({ icon: Icon, spin, children }: { icon: LucideIcon; spin?: boolean; children: ReactNode }) {
+export function Empty({ icon: Icon, spin, action, children }: { icon: Icon; spin?: boolean; action?: ReactNode; children: ReactNode }) {
   return (
     <div className="empty middle">
-      <Icon className={spin ? "spin" : ""} size={20} strokeWidth={1.6} />
+      <span className="empty-icon"><Icon className={spin ? "spin" : ""} size={22} /></span>
       <p>{children}</p>
+      {action}
     </div>
   );
 }
 
-/** The round letter that stands for a kind of declaration, as in IDEA. */
-export function KindBadge({ kind }: { kind: HitKind }) {
-  return <span className={`badge badge-${kind}`}>{letters[kind]}</span>;
+/** The sign of a kind of declaration. */
+export function KindBadge({ kind, size }: { kind: Sign | "file"; size?: number }) {
+  const Sign = kind === "file" ? null : signs[kind];
+  return <span className="sign">{Sign && <Sign size={size} />}</span>;
 }
 
-const fileIcons: Record<string, [LucideIcon, string]> = {
-  xml: [FileCode2, "orange"], html: [FileCode2, "orange"], vue: [FileCode2, "green"],
-  yml: [Settings2, "purple"], yaml: [Settings2, "purple"], properties: [Settings2, "purple"], toml: [Settings2, "purple"], conf: [Settings2, "purple"],
-  json: [Braces, "yellow"], sql: [Database, "blue"], md: [FileText, "blue"],
-  js: [FileCode2, "yellow"], mjs: [FileCode2, "yellow"], ts: [FileCode2, "blue"], tsx: [FileCode2, "blue"], jsx: [FileCode2, "yellow"],
-  css: [Palette, "blue"], scss: [Palette, "purple"], less: [Palette, "purple"],
-  sh: [SquareTerminal, "green"], bat: [SquareTerminal, "green"], cmd: [SquareTerminal, "green"], png: [Image, "purple"], jpg: [Image, "purple"], svg: [Image, "purple"], gif: [Image, "purple"],
-  jar: [Package, "orange"], http: [Globe, "blue"], gradle: [FileCode2, "green"], groovy: [FileCode2, "green"], kts: [FileCode2, "purple"], kt: [FileCode2, "purple"],
-};
-
-/** Files that are known by their whole name. */
-const namedIcons: Record<string, [LucideIcon, string]> = {
-  "pom.xml": [Package, "blue"], "build.gradle": [Package, "blue"], "build.gradle.kts": [Package, "blue"],
-  "settings.gradle": [FileCog, "blue"], "settings.gradle.kts": [FileCog, "blue"],
-  gradlew: [SquareTerminal, "green"], mvnw: [SquareTerminal, "green"],
-};
-
-export function FileIcon({ name, kind }: { name: string; kind?: HitKind | null }) {
-  if (kind) return <KindBadge kind={kind} />;
-  const [Icon, tone] = namedIcons[name] ?? fileIcons[extensionOf(name)] ?? [FileText, "plain"];
-  return <Icon className={`icon tone-${tone}`} size={15} strokeWidth={1.75} />;
+export function FileIcon({ name, kind, size }: { name: string; kind?: HitKind | null; size?: number }) {
+  if (kind) return <KindBadge kind={kind} size={size} />;
+  const Sign = fileSign(name);
+  return <span className="sign"><Sign size={size} /></span>;
 }
 
 /** The tabs in a panel's header. They scroll sideways, the chosen one into view. */
@@ -82,16 +61,25 @@ export function Subtabs({ active, children }: { active: unknown; children: React
   return <div ref={box} className={`subtabs${edges}`} onScroll={measure}>{children}</div>;
 }
 
-const roleTones: Record<FolderRole, string> = { module: "accent", sources: "blue", tests: "green", resources: "purple", testResources: "yellow" };
-const roleIcons: Partial<Record<FolderRole, LucideIcon>> = { module: FolderDot, sources: FolderCode, tests: FolderCheck, resources: FolderCog, testResources: FolderCog };
+const roleIcons: Record<FolderRole, Icon> = { module: FolderModule, sources: FolderSources, tests: FolderTests, resources: FolderResources, testResources: FolderTestResources };
 
-export function FolderIcon({ open, excluded, role }: { open: boolean; excluded?: boolean; role?: FolderRole | null }) {
-  const Icon = (role && roleIcons[role]) ?? (open ? FolderOpen : Folder);
-  return <Icon className={`icon tone-${excluded ? "orange" : role ? roleTones[role] : "folder"}`} size={15} strokeWidth={1.75} />;
+export function FolderIcon({ open, excluded, role, isPackage }: { open: boolean; excluded?: boolean; role?: FolderRole | null; isPackage?: boolean }) {
+  const Icon = excluded ? FolderExcluded : role ? roleIcons[role] : isPackage ? FolderPackage : open ? FolderOpened : Folder;
+  return <span className="sign"><Icon /></span>;
+}
+
+/** Colours that projects are known by. A name always gets the same one. */
+export const toneOf = (name: string) => `var(--project-${[...name].reduce((sum, c) => (sum * 31 + (c.codePointAt(0) ?? 0)) % 997, 7) % 8})`;
+
+/** A project is known by its first letter, in a colour of its own. */
+export function Monogram({ name, small }: { name: string; small?: boolean }) {
+  const words = name.split(/[^\p{L}\p{N}]+|(?<=\p{Ll})(?=\p{Lu})/u).filter(Boolean);
+  const letters = words.slice(0, small ? 1 : 2).map((word) => [...word][0]?.toUpperCase()).join("") || "?";
+  return <span className={`monogram ${small ? "small" : ""}`} style={{ "--tone": toneOf(name) } as CSSProperties}>{letters}</span>;
 }
 
 export function IconButton({ icon: Icon, label, onClick, active, disabled }: {
-  icon: LucideIcon;
+  icon: Icon;
   label: string;
   onClick: (e: React.MouseEvent) => void;
   active?: boolean;
@@ -99,7 +87,7 @@ export function IconButton({ icon: Icon, label, onClick, active, disabled }: {
 }) {
   return (
     <button type="button" className={`icon-button ${active ? "active" : ""}`} title={label} aria-label={label} onClick={onClick} disabled={disabled}>
-      <Icon size={15} strokeWidth={1.9} />
+      <Icon />
     </button>
   );
 }
@@ -160,6 +148,11 @@ export function Rows<T>({ items, render, selected = -1, className = "", height =
     </div>
   );
 }
+
+/** For bars with buttons: after a click on one, the keys still go where they went before. */
+export const keepFocus = (e: React.MouseEvent) => {
+  if (!(e.target as Element).closest("input, label, select, textarea")) e.preventDefault();
+};
 
 export function Menu({ x, y, items, above, onClose }: {
   x: number;
@@ -273,9 +266,10 @@ export function Splitter({ vertical, size, reversed, min, max, onChange }: {
 export function Logo({ size = 24 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="logo">
-      <path className="logo-roof" d="M19 36.5C19 25.5 24.5 19 32.5 19S46 25.5 46 36.5Z" />
-      <path className="logo-hull" d="M5 33.5C9.5 37.2 18 39 32 39s22.500-1.800 27-5.500C56.500 43.500 47.500 49 32 49S7.500 43.500 5 33.500Z" />
-      <path className="logo-water" d="M13 55.500c3.200-1.700 6.300-1.700 9.500 0s6.300 1.700 9.500 0 6.300-1.700 9.500 0 6.300 1.700 9.500 0" />
+      <path className="logo-roof" d="M15.500 33.500C16 24.500 21.500 20 32 20S48 24.500 48.500 33.500C43.500 34.400 38 34.700 32 34.700S20.500 34.400 15.500 33.500Z" />
+      <path className="logo-ribs" d="M23.400 21.500C22.300 25.500 21.900 29.800 21.900 34M32 20V34.700M40.600 21.500C41.700 25.500 42.100 29.800 42.100 34" />
+      <path className="logo-hull" d="M4.500 30C9 34.200 17.500 36 32 36s23-1.800 27.500-6C58 41.500 48.500 47.500 32 47.500S6 41.500 4.500 30Z" />
+      <path className="logo-water" d="M12 54.500c3.300-1.800 6.700-1.800 10 0s6.700 1.800 10 0 6.700-1.800 10 0 6.700 1.800 10 0" />
     </svg>
   );
 }

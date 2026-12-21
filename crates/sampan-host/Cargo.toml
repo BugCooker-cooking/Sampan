@@ -7,16 +7,22 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+axum.workspace = true
 dirs.workspace = true
 getrandom.workspace = true
 encoding_rs.workspace = true
 ignore.workspace = true
+globset = "0.4"
 notify.workspace = true
 nucleo-matcher.workspace = true
 parking_lot.workspace = true
 portable-pty.workspace = true
 rayon.workspace = true
 regex.workspace = true
+roxmltree.workspace = true
+url = "2"
+sha2.workspace = true
+sampan-database.workspace = true
 sampan-debug.workspace = true
 sampan-git.workspace = true
 sampan-java.workspace = true
@@ -27,6 +33,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tree-sitter.workspace = true
 trash = "5"
 ts-rs.workspace = true
@@ -35,4 +42,4 @@ ts-rs.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_ProcessStatus", "Win32_System_Threading"] }

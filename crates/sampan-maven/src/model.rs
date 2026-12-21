@@ -240,15 +240,25 @@ impl Repository {
 
     /// The newest downloaded version inside a range.
     pub fn newest_in(&self, group: &str, artifact: &str, range: &str) -> Option<String> {
+        self.versions(group, artifact)
+            .into_iter()
+            .find(|v| version::in_range(range, v))
+    }
+
+    /// All versions that were downloaded, the newest first. Of some there may
+    /// only be the POM.
+    pub fn versions(&self, group: &str, artifact: &str) -> Vec<String> {
         let gradle = self.gradle.as_ref().map(|cache| cache.join(group).join(artifact));
-        [Some(self.dir(group, artifact)), gradle]
+        let mut all: Vec<String> = [Some(self.dir(group, artifact)), gradle]
             .into_iter()
             .flatten()
             .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
             .filter(|e| e.path().is_dir())
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|v| version::in_range(range, v))
-            .max_by(|a, b| version::compare(a, b))
+            .collect();
+        all.sort_by(|a, b| version::compare(b, a));
+        all.dedup();
+        all
     }
 }
 

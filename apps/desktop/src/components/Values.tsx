@@ -1,15 +1,16 @@
 // Values of a program that has stopped, as a tree.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Equal, Glasses, LoaderCircle, X, Zap } from "lucide-react";
+import { ChevronRight, Spinner, Watch, X } from "../icons";
 import type { Children } from "../bindings/Children";
 import type { Role } from "../bindings/Role";
 import type { Variable } from "../bindings/Variable";
 import { assign, type At, explainTrouble, isStill, Memory, reportUnlessGone, unfold, watch } from "../debugging";
 import { call } from "../host/api";
 import { useT } from "../i18n";
+import type { Sign } from "../signs";
 import { type MenuItem, set } from "../state";
-import { Rows } from "./common";
+import { KindBadge, Rows } from "./common";
 import { ExpressionField, type Scope } from "./ExpressionField";
 
 export interface Root {
@@ -36,15 +37,14 @@ interface Row {
   code: string | null;
 }
 
-const letters: Partial<Record<Role, string>> = { this: "t", parameter: "p", local: "v", field: "f", static: "s", statics: "S" };
+const kinds: Partial<Record<Role, Sign>> = { this: "class", parameter: "parameter", local: "variable", field: "field", static: "static", statics: "static", exception: "exception" };
 
 function Icon({ row }: { row: Row }) {
-  if (row.depth === 0 && row.root.remove) return <Glasses className="icon tone-blue" size={14} />;
+  if (row.depth === 0 && row.root.remove) return <Watch className="icon tone-blue" />;
   const role = row.value?.role;
-  if (role === "exception") return <Zap className="icon tone-red" size={14} />;
-  if (row.depth === 0 && row.root.expression) return <Equal className="icon tone-plain" size={14} />;
-  const letter = role && letters[role];
-  return letter ? <span className={`badge badge-${role}`}>{letter}</span> : null;
+  if (row.depth === 0 && row.root.expression) return <KindBadge kind="value" />;
+  const kind = role && kinds[role];
+  return kind ? <KindBadge kind={kind} /> : null;
 }
 
 /** How a part of a value is written in Java. */
@@ -218,7 +218,7 @@ export function Values({ roots, at, where, scope = null, fit, empty }: {
           onContextMenu={(e) => menu(row, e)}
         >
           <span className={`chevron ${open.has(row.key) ? "open" : ""}`} onClick={() => void toggle(row).catch(reportUnlessGone)}>
-            {row.value?.children && row.value.role !== "more" && <ChevronRight size={13} />}
+            {row.value?.children && row.value.role !== "more" && <ChevronRight />}
           </span>
           {editing === row.key ? (
             <Field
@@ -232,7 +232,7 @@ export function Values({ roots, at, where, scope = null, fit, empty }: {
               <Icon row={row} />
               <ValueText name={row.name} value={row.value} />
               {row.value?.cut && <button type="button" className="show-all" onClick={() => void showAll(row).catch(reportUnlessGone)}>{t("debug.showAll")}</button>}
-              {row.depth === 0 && row.root.remove && <button type="button" className="row-action remove" aria-label={t("debug.removeWatch")} onClick={row.root.remove}><X size={13} /></button>}
+              {row.depth === 0 && row.root.remove && <button type="button" className="row-action remove" aria-label={t("debug.removeWatch")} onClick={row.root.remove}><X /></button>}
             </>
           )}
         </div>
@@ -244,7 +244,7 @@ export function Values({ roots, at, where, scope = null, fit, empty }: {
 /** A name and what it stands for: `order = {Order} Order 1`. */
 export function ValueText({ name, value }: { name: string; value: Variable | null }) {
   const t = useT();
-  if (!value) return <><span className="value-name">{name}</span><LoaderCircle className="spin tone-plain" size={12} /></>;
+  if (!value) return <><span className="value-name">{name}</span><Spinner className="spin tone-plain" size={14} /></>;
   const { kind, text, typeName, trouble } = value;
   const isPlain = ["number", "boolean", "null"].includes(kind) || (kind === "text" && typeName !== "");
   const isGroup = value.role === "inside" || value.role === "statics";

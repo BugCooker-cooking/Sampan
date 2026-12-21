@@ -8,6 +8,7 @@ import type { TestMark } from "../bindings/TestMark";
 import type { TestState } from "../bindings/TestState";
 import { call } from "../host/api";
 import { t } from "../i18n";
+import { CircleCheck, CircleSlash, CircleX, type Icon, Play, PlayAll, Spinner } from "../icons";
 import { chooseTarget, runTarget } from "../running";
 import { get, type MenuItem, projectId, report, set, type Tab, toast, useStore } from "../state";
 import { lastState, runTests, useTests } from "../testing";
@@ -16,14 +17,17 @@ import { isFromDisk } from "./documents";
 
 const REFRESH_DELAY = 350;
 
-const shapes: Record<string, string> = {
-  play: '<path d="M4.5 2.8v10.4l8.5-5.2z" fill="currentColor"/>',
-  all: '<path d="M2 3.2v9.6l6.6-4.8z M8.4 3.2v9.6l6.6-4.8z" fill="currentColor"/>',
-  passed: '<circle cx="8" cy="8" r="6" fill="currentColor"/><path d="M5.2 8.2l2 2 3.7-4.2" fill="none" stroke="var(--editor)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
-  failed: '<circle cx="8" cy="8" r="6" fill="currentColor"/><path d="M8 4.7v4M8 11.2v.1" fill="none" stroke="var(--editor)" stroke-width="1.7" stroke-linecap="round"/>',
-  skipped: '<circle cx="8" cy="8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M4.4 11.6l7.2-7.2" stroke="currentColor" stroke-width="1.4"/>',
-  running: '<circle cx="8" cy="8" r="5.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="20 14"/>',
-};
+const shapes: Record<string, Icon> = { play: Play, all: PlayAll, passed: CircleCheck, failed: CircleX, skipped: CircleSlash, running: Spinner };
+
+/** The icon of a button that runs something. Over a result, the mouse shows what a click is for. */
+export function runIcon(look: string, idle: "play" | "all", title: string): HTMLElement {
+  const icon = document.createElement("span");
+  icon.className = `run-marker ${look}`;
+  icon.title = title;
+  const svg = (shape: string) => shapes[shape]?.markup() ?? "";
+  icon.innerHTML = look === "idle" ? svg(idle) : svg(look) + svg(idle);
+  return icon;
+}
 
 const looks: Partial<Record<TestState, string>> = { passed: "passed", failed: "failed", broken: "failed", skipped: "skipped", running: "running" };
 
@@ -48,15 +52,8 @@ class RunMarker extends GutterMarker {
   }
 
   override toDOM(): Node {
-    const icon = document.createElement("span");
-    icon.className = `run-marker ${this.look}`;
     const name = this.place.test?.name ?? this.place.target?.name ?? "";
-    icon.title = t("tests.runNamed", { name });
-    const svg = (shape: string) => `<svg viewBox="0 0 16 16" width="16" height="16">${shapes[shape]}</svg>`;
-    const idle = this.place.test && !this.place.test.method ? "all" : "play";
-    // Over a result, the mouse shows what a click is for.
-    icon.innerHTML = this.look === "idle" ? svg(idle) : svg(this.look) + svg(idle);
-    return icon;
+    return runIcon(this.look, this.place.test && !this.place.test.method ? "all" : "play", t("tests.runNamed", { name }));
   }
 }
 

@@ -90,19 +90,13 @@ pub fn generated_members(decl: &TypeDecl) -> Vec<Member> {
             if !written(&name, 1) {
                 let ty = if chain { this.clone() } else { TypeRef::new("void") };
                 let mut m = method(name, ty, field.span);
-                m.params.push(Param {
-                    name: field.name.clone(),
-                    ty: field.ty.clone(),
-                });
+                m.params.push(Param::new(field.name.clone(), field.ty.clone()));
                 out.push(m);
             }
         }
         if field.annotation("With").is_some() || has("With") {
             let mut m = method(format!("with{property}"), this.clone(), field.span);
-            m.params.push(Param {
-                name: field.name.clone(),
-                ty: field.ty.clone(),
-            });
+            m.params.push(Param::new(field.name.clone(), field.ty.clone()));
             out.push(m);
         }
     }
@@ -112,10 +106,7 @@ pub fn generated_members(decl: &TypeDecl) -> Vec<Member> {
         m.kind = MemberKind::Constructor;
         m.params = params
             .iter()
-            .map(|f| Param {
-                name: f.name.clone(),
-                ty: f.ty.clone(),
-            })
+            .map(|f| Param::new(f.name.clone(), f.ty.clone()))
             .collect();
         m
     };
@@ -177,10 +168,7 @@ pub fn builder_type(decl: &TypeDecl) -> Option<TypeDecl> {
         .iter()
         .filter(|m| m.kind == MemberKind::Field && !m.is_static())
         .map(|f| {
-            let param = Param {
-                name: f.name.clone(),
-                ty: f.ty.clone(),
-            };
+            let param = Param::new(f.name.clone(), f.ty.clone());
             method(&f.name, this.clone(), vec![param], f.span)
         })
         .collect();

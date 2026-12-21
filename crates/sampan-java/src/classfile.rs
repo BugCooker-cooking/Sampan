@@ -324,10 +324,14 @@ fn read_member<'a>(
         types.drain(..types.len().min(2));
     }
     let names = param_names(&attributes, pool, &types, access & ACC_STATIC != 0);
+    if names.is_none() {
+        flags |= Flags::UNNAMED;
+    }
+    let names = names.unwrap_or_else(|| invented_names(&types));
     let params = types
         .into_iter()
         .zip(names)
-        .map(|(ty, name)| Param { name, ty })
+        .map(|(ty, name)| Param::new(name, ty))
         .collect();
     Ok(Some(Member {
         name: if constructor {
@@ -386,7 +390,12 @@ fn annotations(attributes: &Attributes, pool: &Pool) -> Vec<Annotation> {
         .collect()
 }
 
-fn param_names(attributes: &Attributes, pool: &Pool, types: &[TypeRef], is_static: bool) -> Vec<String> {
+fn param_names(
+    attributes: &Attributes,
+    pool: &Pool,
+    types: &[TypeRef],
+    is_static: bool,
+) -> Option<Vec<String>> {
     let listed = || -> Option<Vec<String>> {
         let mut r = attributes.get("MethodParameters")?;
         let count = r.u1().ok()?;
@@ -432,7 +441,7 @@ fn param_names(attributes: &Attributes, pool: &Pool, types: &[TypeRef], is_stati
             })
             .collect()
     };
-    listed().or_else(debug).unwrap_or_else(|| invented_names(types))
+    listed().or_else(debug)
 }
 
 /// `(String, List<Order>)` to `(string, list)`, numbered where they repeat.

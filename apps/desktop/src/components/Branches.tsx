@@ -1,10 +1,10 @@
 // The branch in the title bar, and what opens below it.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CloudDownload, GitBranch, GitBranchPlus, GitCommitHorizontal, type LucideIcon, RefreshCw, Search, Server, Star, Tag, Upload } from "lucide-react";
+import { Branch as BranchIcon, BranchPlus, ChevronDown, ChevronRight, Cloud, Commit, Fetch, type Icon, Refresh, Search, Star, Tag, Upload } from "../icons";
 import type { GitBranch as Branch } from "../bindings/GitBranch";
 import type { GitRepository } from "../bindings/GitRepository";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import { act, currentRepository, newBranch, run, short, showCommit, showPush, startRepository, update, useGit } from "../git";
 import { type Key, useT } from "../i18n";
 import { type Answers, ask, type MenuItem, report, set, useStore } from "../state";
@@ -22,9 +22,9 @@ export function BranchWidget() {
   const repo = state ? currentRepository() : undefined;
   if (state && !repo) {
     const start = () => (state.version ? void startRepository().catch(report) : set({ left: "commit" }));
-    return <button type="button" className="chooser branch" title={t(state.version ? "git.init" : "git.missing")} onClick={start}><GitBranch size={14} /> <span className="faint">{t("git.noneShort")}</span></button>;
+    return <button type="button" className="chooser branch" title={t(state.version ? "git.init" : "git.missing")} onClick={start}><BranchIcon /> <span className="faint">{t("git.noneShort")}</span></button>;
   }
-  if (!repo) return atOpening && <span className="chooser branch"><GitBranch size={14} /> <span>{atOpening}</span></span>;
+  if (!repo) return atOpening && <span className="chooser branch"><BranchIcon /> <span>{atOpening}</span></span>;
   const { branch, commit, operation, upstream } = repo.status;
   const name = branch ?? operation?.branch ?? (commit ? short(commit) : "");
   return (
@@ -40,9 +40,9 @@ export function BranchWidget() {
           setAt(at ? null : { x: box.left, y: box.bottom + 4 });
         }}
       >
-        <GitBranch size={14} /> <span>{name}</span>
+        <BranchIcon /> <span>{name}</span>
         {operation && <span className="doing">{t(`git.doing.${operation.kind}` as Key)}</span>}
-        {upstream && !upstream.gone && <Distance branch={upstream} />} <ChevronDown size={13} />
+        {upstream && !upstream.gone && <Distance branch={upstream} />} <ChevronDown />
       </button>
       {at && <BranchPopover x={at.x} y={at.y} repo={repo} onClose={() => setAt(null)} />}
     </>
@@ -50,7 +50,7 @@ export function BranchWidget() {
 }
 
 type Item =
-  | { kind: "action"; icon: LucideIcon; label: string; hint?: string; run: () => void }
+  | { kind: "action"; icon: Icon; label: string; hint?: string; run: () => void }
   | { kind: "repository"; repo: GitRepository }
   | { kind: "title"; label: string }
   | { kind: "branch"; branch: Branch }
@@ -93,11 +93,11 @@ function BranchPopover({ x, y, repo: initial, onClose }: { x: number; y: number;
     const wanted = query.trim().toLowerCase();
     const fits = (text: string) => text.toLowerCase().includes(wanted);
     const actions: Item[] = [
-      { kind: "action", icon: RefreshCw, label: t("git.updateProject"), hint: shortcut("update"), run: () => void update().catch(report) },
-      { kind: "action", icon: GitCommitHorizontal, label: t("git.commitDots"), hint: shortcut("commit"), run: showCommit },
+      { kind: "action", icon: Refresh, label: t("git.updateProject"), hint: shortcut("update"), run: () => void update().catch(report) },
+      { kind: "action", icon: Commit, label: t("git.commitDots"), hint: shortcut("commit"), run: showCommit },
       { kind: "action", icon: Upload, label: t("git.pushDots"), hint: shortcut("push"), run: () => showPush(root) },
-      { kind: "action", icon: CloudDownload, label: t("git.fetch"), run: () => run(root, { kind: "fetch" }) },
-      { kind: "action", icon: GitBranchPlus, label: t("git.newBranchDots"), run: () => void newBranch(root).catch(report) },
+      { kind: "action", icon: Fetch, label: t("git.fetch"), run: () => run(root, { kind: "fetch" }) },
+      { kind: "action", icon: BranchPlus, label: t("git.newBranchDots"), run: () => void newBranch(root).catch(report) },
       { kind: "action", icon: Tag, label: t("git.checkoutRevision"), run: () => void checkoutRevision().catch(report) },
     ];
     const out: Item[] = actions.filter((item) => item.kind === "action" && fits(item.label));
@@ -160,7 +160,7 @@ function BranchPopover({ x, y, repo: initial, onClose }: { x: number; y: number;
         if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
       }}
     >
-      <div className="picker-input small"><Search size={14} /><input autoFocus value={query} placeholder={t("git.searchBranches")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} /></div>
+      <div className="picker-input small"><Search /><input autoFocus value={query} placeholder={t("git.searchBranches")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} /></div>
       <Rows
         items={items} selected={cursor} height={27} style={{ height: Math.min(items.length * 27 + 8, innerHeight * 0.66) }} empty={<p className="empty">{t("search.nothing")}</p>}
         render={(item, i, style) => {
@@ -169,12 +169,12 @@ function BranchPopover({ x, y, repo: initial, onClose }: { x: number; y: number;
           const props = { className: `row ${isSelected ? "selected" : ""}`, style: { ...style, paddingLeft: 12 }, onMouseMove: () => i !== cursor && setCursor(i) };
           if (item.kind === "action") {
             const Icon = item.icon;
-            return <div key={i} {...props} onClick={() => go(item)}><Icon className="icon tone-plain" size={14} /> <span className="name">{item.label}</span>{item.hint && <kbd>{item.hint}</kbd>}</div>;
+            return <div key={i} {...props} onClick={() => go(item)}><Icon className="icon tone-plain" /> <span className="name">{item.label}</span>{item.hint && <kbd>{item.hint}</kbd>}</div>;
           }
           if (item.kind === "repository") return <div key={i} {...props} onClick={() => go(item)}><span className={`radio ${item.repo.root === root ? "on" : ""}`} /> <span className="name">{item.repo.name}</span><span className="detail">{item.repo.status.branch}</span></div>;
-          if (item.kind === "tag") return <div key={i} {...props} onClick={(e) => go(item, e.currentTarget)}><Tag className="icon tone-plain" size={13} /> <span className="name">{item.name}</span><ChevronRight className="more-here" size={13} /></div>;
+          if (item.kind === "tag") return <div key={i} {...props} onClick={(e) => go(item, e.currentTarget)}><Tag className="icon tone-plain" /> <span className="name">{item.name}</span><ChevronRight className="more-here" /></div>;
           const { branch } = item;
-          const Icon = branch.current ? Star : branch.remote ? Server : GitBranch;
+          const Icon = branch.current ? Star : branch.remote ? Cloud : BranchIcon;
           return (
             <div
               key={i} {...props} title={branch.subject} onClick={(e) => go(item, e.currentTarget)}
@@ -184,11 +184,11 @@ function BranchPopover({ x, y, repo: initial, onClose }: { x: number; y: number;
                 run(root, { kind: "checkout", to: branch.remote ? { kind: "remoteBranch", remote: branch.remote, name: branch.name } : { kind: "branch", name: branch.name }, carry: false });
               }}
             >
-              <Icon className={`icon ${branch.current ? "tone-yellow" : "tone-plain"}`} size={13} fill={branch.current ? "currentColor" : "none"} />
+              <Icon className={`icon ${branch.current ? "tone-yellow" : "tone-plain"}`} fill={branch.current ? "currentColor" : "none"} />
               <span className="name">{branch.remote ? `${branch.remote}/${branch.name}` : branch.name}</span>
               <Distance branch={branch} />
               {branch.gone ? <span className="detail bad">{t("git.gone")}</span> : branch.upstream && <span className="detail faint">{branch.upstream}</span>}
-              <ChevronRight className="more-here" size={13} />
+              <ChevronRight className="more-here" />
             </div>
           );
         }}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { Search } from "../icons";
 import type { ClassMembers } from "../bindings/ClassMembers";
 import type { Generated } from "../bindings/Generated";
 import { closeDialog } from "../editor/documents";
@@ -105,7 +105,7 @@ export function Members({ what, members, done }: { what: Generated; members: Cla
       <div className="members" onKeyDown={keyDown}>
         {options.length > 8 && (
           <label className="members-filter">
-            <Search size={13} />
+            <Search />
             <input className="text" value={query} placeholder={t("members.filter")} spellCheck={false} onChange={(e) => { setQuery(e.target.value); setCursor(0); }} />
           </label>
         )}

@@ -4,7 +4,7 @@ import { java } from "@codemirror/lang-java";
 import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { Blocks, Coffee, Feather, FileSearch, FolderOpen, Keyboard, type LucideIcon, Palette, RefreshCw, RotateCcw, Search, Trash2, Type } from "lucide-react";
+import { Coffee, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, TextSize, Trash } from "../icons";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorSettings } from "../bindings/EditorSettings";
 import type { GradleSettings } from "../bindings/GradleSettings";
@@ -17,20 +17,23 @@ import type { MavenTool } from "../bindings/MavenTool";
 import type { Profile } from "../bindings/Profile";
 import type { ProjectSettings } from "../bindings/ProjectSettings";
 import type { ProjectTools } from "../bindings/ProjectTools";
-import { actions, shortcut } from "../actions";
+import { actions } from "../actions";
+import { shortcut } from "../shortcuts";
 import { closeDialog } from "../editor/documents";
 import { indentGuides } from "../editor/guides";
 import { installedFonts, standardLook, whitespace } from "../editor/look";
 import { readingLook } from "../editor/setup";
+import { useAgentPrograms } from "../activity";
 import { call, inDesktopApp } from "../host/api";
 import { folderOf, isMac, pickFile, pickFolder } from "../host/platform";
 import { type Key, languageOf, useT } from "../i18n";
 import { report, set, useStore } from "../state";
+import { enablePlugin, pluginIds } from "../tools";
 import { shortPath } from "./Dialogs";
 import { IconButton } from "./common";
 import { Modal, Segments } from "./Modal";
 
-type SectionId = "appearance" | "editor" | "keymap" | "jdk" | "maven" | "gradle";
+type SectionId = "appearance" | "editor" | "keymap" | "jdk" | "maven" | "gradle" | "plugins";
 
 interface Row {
   key: string;
@@ -42,7 +45,7 @@ interface Row {
 interface Section {
   id: SectionId;
   title: string;
-  icon: LucideIcon;
+  icon: Icon;
   rows: Row[];
   /** Shown above the rows, whatever is searched. */
   intro?: ReactNode;
@@ -143,7 +146,7 @@ function PathField({ label, value, placeholder, file, onDone }: { label: string;
   return (
     <div className="path-field">
       <LazyText label={label} value={value ?? ""} placeholder={placeholder} onDone={(v) => onDone(v || null)} />
-      {inDesktopApp && <IconButton icon={file ? FileSearch : FolderOpen} label={t(file ? "settings.chooseFile" : "settings.chooseFolder")} onClick={() => void choose().catch(report)} />}
+      {inDesktopApp && <IconButton icon={file ? PageSearch : OpenFolder} label={t(file ? "settings.chooseFile" : "settings.chooseFolder")} onClick={() => void choose().catch(report)} />}
     </div>
   );
 }
@@ -156,12 +159,13 @@ const originNames: Record<JdkOrigin, string> = {
 const sizes = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 const heights = [1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 2];
 
-export function SettingsDialog() {
+export function SettingsDialog({ plugins }: { plugins?: boolean }) {
   const t = useT();
   const { settings, project } = useStore();
   const look = settings.editor;
   const [query, setQuery] = useState("");
-  const [chosenSection, choose] = useState<SectionId>("appearance");
+  const [chosenSection, choose] = useState<SectionId>(plugins ? "plugins" : "appearance");
+  const programs = useAgentPrograms(chosenSection === "plugins" && !settings.disabledPlugins.includes("activity"));
   const [jdks, setJdks] = useState<Jdk[] | null>(null);
   const [tools, setTools] = useState<MavenTool[]>([]);
   const [chosen, setChosen] = useState<ProjectSettings | null>(null);
@@ -208,6 +212,11 @@ export function SettingsDialog() {
     set({ settings: { ...settings, gradle } });
     void call("settings.gradle", { gradle }).then((s) => set({ settings: s }), report);
   };
+  const changeAgents = (change: Partial<typeof settings.agents>) => {
+    const agents = { ...settings.agents, ...change };
+    set({ settings: { ...settings, agents } });
+    void call("settings.agents", { agents }).then((s) => set({ settings: s }), report);
+  };
   const removeJdk = async (home: string) => {
     setJdks(await call("jdk.remove", { home }));
     if (chosen?.jdk === home) await configure({ jdk: null });
@@ -230,7 +239,7 @@ export function SettingsDialog() {
     key, words: `${label} ${words}`,
     node: <div className="form-row" key={key}><span>{label}</span>{control}</div>,
   });
-  const check = (key: "ligatures" | "wrap" | "whitespace" | "guides", label: string, hint: string): Row => ({
+  const check = (key: "ligatures" | "wrap" | "whitespace" | "guides" | "parameterHints" | "typeHints" | "chainHints" | "stickyLines", label: string, hint: string): Row => ({
     key, words: `${label} ${hint}`,
     node: <Check key={key} checked={look[key]} label={label} hint={hint} onChange={(on) => changeLook({ [key]: on })} />,
   });
@@ -264,7 +273,7 @@ export function SettingsDialog() {
       ],
     },
     {
-      id: "editor", title: t("settings.editor"), icon: Type,
+      id: "editor", title: t("settings.editor"), icon: TextSize,
       rows: [
         row("font", t("settings.font"), <Choice label={t("settings.font")} value={look.font} choices={[["", t("settings.fontBuiltIn")], ...[...new Set([...fonts, ...(look.font ? [look.font] : [])])].map((f) => [f, f] as const)]} onChange={(font) => changeLook({ font })} />, fonts.join(" ")),
         row("size", t("settings.fontSize"), <Choice label={t("settings.fontSize")} value={look.fontSize} choices={[...new Set([...sizes, look.fontSize])].sort((a, b) => a - b).map((s) => [s, String(s)] as const)} onChange={(fontSize) => changeLook({ fontSize })} />),
@@ -273,13 +282,18 @@ export function SettingsDialog() {
         check("wrap", t("settings.wrap"), t("settings.wrapHint")),
         check("whitespace", t("settings.whitespace"), t("settings.whitespaceHint")),
         check("guides", t("settings.guides"), t("settings.guidesHint")),
+        check("stickyLines", t("settings.stickyLines"), t("settings.stickyLinesHint")),
+        heading("hints", t("settings.hints")),
+        check("parameterHints", t("settings.parameterHints"), t("settings.parameterHintsHint")),
+        check("typeHints", t("settings.typeHints"), t("settings.typeHintsHint")),
+        check("chainHints", t("settings.chainHints"), t("settings.chainHintsHint")),
         {
           key: "preview", words: t("settings.preview"),
           node: (
             <div className="settings-preview-box" key="preview">
               <div className="settings-preview-head">
                 <span>{t("settings.preview")}</span>
-                <button type="button" className="settings-restore" disabled={isStandard} onClick={() => changeLook(standardLook)}><RotateCcw size={12} /> {t("settings.restore")}</button>
+                <button type="button" className="settings-restore" disabled={isStandard} onClick={() => changeLook(standardLook)}><RotateCcw size={14} /> {t("settings.restore")}</button>
               </div>
               <Preview />
             </div>
@@ -311,20 +325,20 @@ export function SettingsDialog() {
           <div className="jdk-list" key="jdks">
             {jdks?.map((j) => (
               <div key={j.home} className="jdk-row">
-                <Coffee size={15} className="icon tone-orange" />
+                <Coffee className="icon tone-orange" />
                 <div className="jdk-what">
                   <span><b>{j.version}</b> {j.vendor}{j.arch && <small> {j.arch}</small>}</span>
                   <small>{shortPath(j.home)}</small>
                 </div>
                 {j.home === inUse && <span className="tag good">{t("settings.inUse")}</span>}
                 <span className="tag">{origins[j.origin] ? t(origins[j.origin]!) : originNames[j.origin]}</span>
-                {j.origin === "manual" ? <IconButton icon={Trash2} label={t("settings.jdkRemove")} onClick={() => void removeJdk(j.home).catch(report)} /> : <span className="jdk-spacer" />}
+                {j.origin === "manual" ? <IconButton icon={Trash} label={t("settings.jdkRemove")} onClick={() => void removeJdk(j.home).catch(report)} /> : <span className="jdk-spacer" />}
               </div>
             ))}
             {jdks?.length === 0 && <p className="empty">{t("settings.noJdk")}</p>}
             <div className="inline">
               <button type="button" className="button" onClick={() => void addJdk().catch(report)}>{t("settings.jdkAdd")}</button>
-              <button type="button" className="button" onClick={() => void call("jdk.list", { refresh: true }).then(setJdks, report)}><RefreshCw size={13} /> {t("settings.refresh")}</button>
+              <button type="button" className="button" onClick={() => void call("jdk.list", { refresh: true }).then(setJdks, report)}><Refresh /> {t("settings.refresh")}</button>
             </div>
           </div>
         ),
@@ -340,7 +354,7 @@ export function SettingsDialog() {
   };
   const isMaven = project !== null && project.gradleModules < project.modules;
   sections.push({
-    id: "maven", title: "Maven", icon: Feather,
+    id: "maven", title: "Maven", icon: MavenIcon,
     rows: [
       heading("mavenAll", t("settings.forAll")),
       explained("userSettings", t("settings.userSettings"), <PathField label={t("settings.userSettings")} value={maven.userSettings} placeholder={defaults ? shortPath(defaults.userSettings) : ""} file={["xml"]} onDone={(userSettings) => changeMaven({ userSettings })} />, t("settings.userSettingsHint"), "settings.xml"),
@@ -399,7 +413,7 @@ export function SettingsDialog() {
   const isGradle = project !== null && project.gradleModules > 0;
   const wrapper = gradleTools?.wrapper;
   sections.push({
-    id: "gradle", title: "Gradle", icon: Blocks,
+    id: "gradle", title: "Gradle", icon: Gradle,
     rows: [
       heading("gradleAll", t("settings.forAll")),
       explained("gradleHome", t("settings.gradleUserHome"), <PathField label={t("settings.gradleUserHome")} value={gradle.userHome} placeholder="~/.gradle" onDone={(userHome) => changeGradle({ userHome })} />, t("settings.gradleUserHomeHint"), "GRADLE_USER_HOME"),
@@ -440,6 +454,29 @@ export function SettingsDialog() {
     ],
   });
 
+  sections.push({
+    id: "plugins", title: t("plugins.title"), icon: Puzzle,
+    intro: <p className="settings-note">{t("plugins.note")}</p>,
+    rows: [
+      ...pluginIds.map((id) => option(id, t(`tools.${id}`), t(`plugins.${id}`), !settings.disabledPlugins.includes(id),
+        (on) => void enablePlugin(id, on).catch(report))),
+      ...(!settings.disabledPlugins.includes("activity") ? [
+        heading("agents", t("activity.programs")),
+        ...(["codex", "claude"] as const).map((kind) => {
+          const label = t(`activity.${kind}`);
+          const configured = settings.agents.programs;
+          const executable = programs?.[kind];
+          return explained(`program-${kind}`, label, <PathField label={label}
+            value={configured[kind]} placeholder={executable ?? t("activity.autoDetect")} file={isMac ? [] : ["exe", "cmd", "ps1"]}
+            onDone={(path) => changeAgents({ programs: { ...configured, [kind]: path } })} />,
+            executable === null ? t("activity.notInstalled") : t("activity.programHint"), "MCP CLI Agent");
+        }),
+        option("autoFollow", t("activity.autoFollow"), t("activity.autoFollowHint"), !settings.agents.startPaused,
+          (on) => changeAgents({ startPaused: !on })),
+      ] : []),
+    ],
+  });
+
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (r: Row) => words.every((w) => r.words.toLowerCase().includes(w));
   const shown = sections.map((s) => ({ ...s, rows: s.title.toLowerCase().includes(words.join(" ")) ? s.rows : s.rows.filter(fits) })).filter((s) => s.rows.length > 0);
@@ -450,7 +487,7 @@ export function SettingsDialog() {
       <div className="settings">
         <nav>
           <label className="settings-search">
-            <Search size={13} />
+            <Search />
             <input value={query} placeholder={t("settings.search")} aria-label={t("settings.search")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
           </label>
           {shown.map((s) => (

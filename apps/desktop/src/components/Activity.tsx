@@ -1,0 +1,167 @@
+// A review beside the code. The terminal remains usable underneath both.
+import { useState } from "react";
+import {
+  markReviewed, reviewNext, setFollowing, shareable, shareLocation, showLocation, startActivity, stopActivity, useActivity, useAgentPrograms,
+} from "../activity";
+import { reviewed } from "../activityModel";
+import type { Activity } from "../bindings/Activity";
+import type { ActivityFile } from "../bindings/ActivityFile";
+import type { ActivityKind } from "../bindings/ActivityKind";
+import { baseName, folderOf, relativePath } from "../host/platform";
+import { useT } from "../i18n";
+import {
+  ArrowUpRight, Check, ChevronRight, Circle, CircleCheck, CircleDot, Console, DiffFile, EditFile, Eye, EyeOff, Filter, History,
+  type Icon, Info, Locate, Send, Sparkles, Spinner, Stop, Trash, X,
+} from "../icons";
+import { report, set, useStore } from "../state";
+import { Empty, FileIcon, IconButton, Rows } from "./common";
+import { Hide } from "./Hide";
+import { PanelHeader } from "./PanelHeader";
+import "./Activity.css";
+
+const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
+
+function Launcher() {
+  const t = useT();
+  const pending = useActivity((s) => s.pending);
+  const loading = useStore((s) => s.project?.loading);
+  const programs = useAgentPrograms();
+  const settings = () => set({ dialog: { kind: "settings", plugins: true } });
+  if (pending || loading) return <Empty icon={Spinner} spin>{t(pending ? "activity.starting" : "status.loading")}</Empty>;
+  return (
+    <div className="activity-launch">
+      <p>{t("activity.intro")}</p>
+      {starts.map(([kind, Icon]) => {
+        const path = kind === "codex" || kind === "claude" ? programs?.[kind] : undefined;
+        return <button key={kind} type="button" data-launch={kind} title={path ?? undefined}
+          onClick={() => path === null ? settings() : void startActivity(kind)}>
+          <Icon className={kind === "claude" ? "tone-orange" : "tone-accent"} size={18} />
+          <span>{t(`activity.${kind}`)}<small>{t(path === null ? "activity.chooseProgram" : `activity.hint.${kind}`)}</small></span>
+          <ChevronRight />
+        </button>;
+      })}
+      <p>{t("activity.privacy")} <button type="button" className="link" onClick={settings}>{t("activity.programs")}</button></p>
+    </div>
+  );
+}
+
+function Agent({ state }: { state: Activity }) {
+  const t = useT();
+  const { terminal, location, progress, shared } = state;
+  const available = useStore((s) => s.terminals.some((x) => x.id === terminal));
+  const [expanded, expand] = useState(false);
+  const latest = progress[0];
+  const hasLocation = useStore((s) => !s.tool && shareable(s.tabs.find((x) => x.id === s.active), s.project?.root));
+  const root = useStore((s) => s.project?.root ?? "");
+  return (
+    <div className="activity-agent">
+      <div className="activity-source">
+        <strong>{t(`activity.${state.kind}`)}</strong>
+        {terminal !== null && state.running && <IconButton icon={Info} label={t("activity.prompt")} onClick={() =>
+          set({ dialog: { kind: "text", title: t("activity.promptTitle"), text: t("activity.promptText") } })
+        } />}
+        <span className={state.running ? "live" : ""} title={t("activity.scope")}>
+          {state.running ? <CircleDot size={13} /> : <CircleCheck size={13} />}
+          {t(state.running ? state.connected ? "activity.connected" : "activity.running" : "activity.ended")}
+        </span>
+        {available && <IconButton icon={Console} label={t("activity.showTerminal")} onClick={() => set({ activeTerminal: terminal, bottom: "terminal" })} />}
+      </div>
+      {latest && <div className="activity-progress" aria-live="polite">
+        <div>
+          <span>{latest.message}</span>
+          {latest.total !== null && <small>{latest.step} / {latest.total}</small>}
+          {progress.length > 1 && <IconButton icon={History} active={expanded} label={t("activity.steps")} onClick={() => expand(!expanded)} />}
+        </div>
+        {latest.total !== null && <progress aria-label={t("activity.steps")} value={latest.step ?? 0} max={latest.total} />}
+        {expanded && progress.length > 1 && <ol>{progress.slice(1).map((item, i) => (
+          <li key={i}>{item.total !== null && <small>{item.step} / {item.total} </small>}{item.message}</li>
+        ))}</ol>}
+      </div>}
+      {location && <button type="button" className="activity-location" title={location.path} onClick={() => void showLocation(location).catch(report)}>
+        <Locate /><span>{baseName(location.path)}:{location.line}:{location.column}</span><ArrowUpRight size={13} />
+      </button>}
+      {terminal !== null && state.running && <div className="activity-share">
+        {shared && <div className="activity-shared">
+          <Check size={13} /><span title={relativePath(root, shared.path)}>{t("activity.shared", { name: baseName(shared.path), range: shared.startLine === shared.endLine ? String(shared.startLine) : `${shared.startLine}–${shared.endLine}` })}</span>
+          <IconButton icon={X} label={t("activity.unshare")} onClick={() => void shareLocation(true).catch(report)} />
+        </div>}
+        <button type="button" className="link" disabled={!hasLocation} title={t("activity.shareHint")} onClick={() => void shareLocation().catch(report)}>
+          <Send size={13} />{t("activity.share")}
+        </button>
+      </div>}
+    </div>
+  );
+}
+
+function Counts({ added, removed }: { added: number; removed: number }) {
+  return <span className="activity-counts"><span>+{added}</span><span>−{removed}</span></span>;
+}
+
+function Files({ state }: { state: Activity }) {
+  const t = useT();
+  const [unseen, filter] = useState(false);
+  const active = useStore((s) => s.tabs.find((x) => x.id === s.active)?.path);
+  const root = useStore((s) => s.project?.root ?? "");
+  const seen = useActivity((s) => s.seen);
+  const { files } = state;
+  const todo = files.filter((file) => !reviewed(seen, file));
+  const list = unseen ? todo : files;
+  const sum = (key: "added" | "removed") => files.reduce((n, file) => n + file[key], 0);
+  return (
+    <>
+      <div className="activity-summary" title={t("activity.scope")}>
+        <strong>{t("activity.files", { count: files.length })}</strong>
+        {files.length > 0 && <Counts added={sum("added")} removed={sum("removed")} />}
+        <div className="tools"><IconButton icon={Filter} active={unseen} label={t("activity.onlyUnseen", { count: todo.length })} onClick={() => filter(!unseen)} /></div>
+      </div>
+      <Rows<ActivityFile> items={list} className="activity-files" height={48}
+        selected={list.findIndex((file) => file.path === active)}
+        empty={<Empty icon={files.length > 0 ? CircleCheck : DiffFile}>{t(files.length ? "activity.allSeen" : state.running ? "activity.waiting" : "activity.empty")}</Empty>}
+        render={(file, _, style) => {
+          const { path, kind } = file;
+          const checked = reviewed(seen, file);
+          const name = baseName(path);
+          return (
+            <div key={path} className={`row activity-file ${active === path ? "selected" : ""} ${checked ? "seen" : ""}`} style={style}>
+              <button type="button" className="activity-review" title={`${t(`activity.${kind}`)} · ${relativePath(root, path)}`}
+                onClick={() => void reviewNext(path, 0).catch(report)}>
+                <FileIcon name={path} />
+                <span className="activity-filename">
+                  <span className={`mark-${kind}`}>{name}</span>
+                  <small>{relativePath(root, folderOf(path)) || "."}</small>
+                </span>
+                <Counts added={file.added} removed={file.removed} />
+              </button>
+              {kind !== "deleted" && <IconButton icon={EditFile} label={t("git.openFile")} onClick={() => void showLocation(file).catch(report)} />}
+              <IconButton icon={checked ? CircleCheck : Circle} active={checked} label={t(checked ? "activity.unseen" : "activity.seen")} onClick={() => markReviewed(file)} />
+            </div>
+          );
+        }}
+      />
+      {state.skipped > 0 && <p className="activity-skipped" title={t("activity.limits")}>{t("activity.skipped", { count: state.skipped })}</p>}
+    </>
+  );
+}
+
+export default function ChangeTracker() {
+  const t = useT();
+  const { current, pending, following } = useActivity();
+  return (
+    <section className="panel activity">
+      <PanelHeader title={t("tools.activity")}>
+        {current?.running && <>
+          <IconButton icon={following ? Eye : EyeOff} label={t(following ? "activity.pause" : "activity.follow")} active={following} onClick={() => setFollowing(!following)} />
+          <IconButton icon={Stop} label={t("activity.stop")} disabled={pending} onClick={() => void stopActivity()} />
+        </>}
+        {current && !current.running && <IconButton icon={Trash} label={t("activity.clear")} disabled={pending} onClick={() => void stopActivity(true)} />}
+        <Hide side="right" />
+      </PanelHeader>
+      {!current ? <Launcher /> : <>
+        <Agent key={current.session} state={current} />
+        {current.running && !following && <button type="button" className="activity-resume" onClick={() => setFollowing(true)}><EyeOff size={14} />{t("activity.paused")}<span>{t("activity.resume")}</span></button>}
+        <Files key={`files-${current.session}`} state={current} />
+        {!current.running && <div className="activity-restart"><button type="button" className="button small" disabled={pending} onClick={() => void stopActivity(true)}>{t("activity.new")}</button></div>}
+      </>}
+    </section>
+  );
+}

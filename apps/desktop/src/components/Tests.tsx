@@ -5,8 +5,8 @@ import { MergeView } from "@codemirror/merge";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
-  ArrowDown, ArrowDownWideNarrow, ArrowUp, Ban, CheckCheck, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleAlert, CircleCheck, CircleMinus, CircleSlash, CircleX, ListRestart, LoaderCircle,
-} from "lucide-react";
+  ArrowDown, ArrowUp, CheckAll, ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, CircleSlash, CircleX, CollapseAll, ExpandAll, RerunFailed, Sort, Spinner,
+} from "../icons";
 import type { RunInfo } from "../bindings/RunInfo";
 import type { TestComparison } from "../bindings/TestComparison";
 import type { TestNode } from "../bindings/TestNode";
@@ -21,7 +21,7 @@ import { RunOutput } from "./RunOutput";
 
 export function TestStateIcon({ state, size = 14 }: { state: TestState; size?: number }) {
   switch (state) {
-    case "running": return <LoaderCircle className="icon spin tone-blue" size={size} />;
+    case "running": return <Spinner className="icon spin tone-blue" size={size} />;
     case "passed": return <CircleCheck className="icon tone-green" size={size} />;
     case "failed": return <CircleX className="icon tone-red" size={size} />;
     case "broken": return <CircleAlert className="icon tone-red" size={size} />;
@@ -41,7 +41,7 @@ export function TestRunIcon({ run }: { run: RunInfo }) {
 export function FailedAgain({ run }: { run: RunInfo }) {
   const t = useT();
   const failed = useTests((s) => s.trees[run.id]?.summary.failed ?? 0);
-  return <IconButton icon={ListRestart} label={t("tests.failedAgain")} disabled={failed === 0 || run.state !== "exited"} onClick={() => void runTestsAgain(run, { kind: "failed" }).catch(report)} />;
+  return <IconButton icon={RerunFailed} label={t("tests.failedAgain")} disabled={failed === 0 || run.state !== "exited"} onClick={() => void runTestsAgain(run, { kind: "failed" }).catch(report)} />;
 }
 
 function Summary({ tree }: { tree: Tree }) {
@@ -49,9 +49,9 @@ function Summary({ tree }: { tree: Tree }) {
   const { total, passed, failed, skipped, millis } = tree.summary;
   return (
     <span className="tests-summary">
-      <b className="tone-green" hidden={passed === 0}><CircleCheck size={13} /> {t("tests.passed", { count: passed })}</b>
-      <b className="tone-red" hidden={failed === 0}><CircleX size={13} /> {t("tests.failed", { count: failed })}</b>
-      <b className="tone-plain" hidden={skipped === 0}><CircleSlash size={13} /> {t("tests.skipped", { count: skipped })}</b>
+      <b className="tone-green" hidden={passed === 0}><CircleCheck /> {t("tests.passed", { count: passed })}</b>
+      <b className="tone-red" hidden={failed === 0}><CircleX /> {t("tests.failed", { count: failed })}</b>
+      <b className="tone-plain" hidden={skipped === 0}><CircleSlash /> {t("tests.skipped", { count: skipped })}</b>
       <span className="faint">{t("tests.total", { total })} · {seconds(millis)}</span>
     </span>
   );
@@ -115,12 +115,12 @@ export function Tests({ run }: { run: RunInfo }) {
   return (
     <div className="tests">
       <div className="tests-bar">
-        <IconButton icon={CheckCheck} label={t("tests.showPassed")} active={passed} onClick={() => setPassed(!passed)} />
-        <IconButton icon={Ban} label={t("tests.showSkipped")} active={skipped} onClick={() => setSkipped(!skipped)} />
-        <IconButton icon={ArrowDownWideNarrow} label={t("tests.byTime")} active={byTime} onClick={() => setByTime(!byTime)} />
+        <IconButton icon={CheckAll} label={t("tests.showPassed")} active={passed} onClick={() => setPassed(!passed)} />
+        <IconButton icon={CircleSlash} label={t("tests.showSkipped")} active={skipped} onClick={() => setSkipped(!skipped)} />
+        <IconButton icon={Sort} label={t("tests.byTime")} active={byTime} onClick={() => setByTime(!byTime)} />
         <i />
-        <IconButton icon={ChevronsUpDown} label={t("tests.openAll")} onClick={() => toggleAll(true)} />
-        <IconButton icon={ChevronsDownUp} label={t("tests.closeAll")} onClick={() => toggleAll(false)} />
+        <IconButton icon={ExpandAll} label={t("tests.openAll")} onClick={() => toggleAll(true)} />
+        <IconButton icon={CollapseAll} label={t("tests.closeAll")} onClick={() => toggleAll(false)} />
         <i />
         <IconButton icon={ArrowUp} label={t("tests.previousFailure")} disabled={tree.summary.failed === 0} onClick={() => toFailure(-1)} />
         <IconButton icon={ArrowDown} label={t("tests.nextFailure")} disabled={tree.summary.failed === 0} onClick={() => toFailure(1)} />
@@ -140,7 +140,7 @@ export function Tests({ run }: { run: RunInfo }) {
                 style={{ ...style, paddingLeft: 6 + depth * 15 }} title={node.message || undefined}
                 onClick={() => select(node.id)} onDoubleClick={() => jump(node)} onContextMenu={(e) => menu(e, node)}
               >
-                <span className="chevron" onClick={(e) => { e.stopPropagation(); if (isOpen !== null) toggle(node.id, !isOpen); }}>{isOpen !== null && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}</span>
+                <span className="chevron" onClick={(e) => { e.stopPropagation(); if (isOpen !== null) toggle(node.id, !isOpen); }}>{isOpen !== null && (isOpen ? <ChevronDown /> : <ChevronRight />)}</span>
                 <TestStateIcon state={node.state} />
                 <span className="name">{node.name}</span>
                 {node.message && isOpen !== true && <span className={`said ${isBad(node.state) ? "bad" : ""}`}>{node.message.replace(/\s+/g, " ")}</span>}

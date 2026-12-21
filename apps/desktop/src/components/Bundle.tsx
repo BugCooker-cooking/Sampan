@@ -2,7 +2,7 @@
 // each language, what is missing marked, and all of it editable in place.
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, FileText, Languages, Plus, Search, Table2, X } from "lucide-react";
+import { CircleCheck, Page, Plus, Search, Table, Translate, TriangleAlert, X } from "../icons";
 import type { Bundle } from "../bindings/Bundle";
 import type { BundleKey } from "../bindings/BundleKey";
 import { activeTab, onDiskChange, open, reloadFiles, reveal, saveAll, showBundle } from "../editor/documents";
@@ -60,11 +60,11 @@ export function BundleModes({ tab }: { tab: Tab }) {
       <div className="mode-bar">
         <div className="segments" role="tablist">
           <button type="button" role="tab" aria-selected={!tab.bundle} className={tab.bundle ? "" : "active"} onClick={() => void showBundle(tab.id, false)}>
-            <FileText size={12} />
+            <Page size={14} />
             {t("bundle.text")}
           </button>
           <button type="button" role="tab" aria-selected={tab.bundle === true} className={tab.bundle ? "active" : ""} onClick={() => void showBundle(tab.id, true)}>
-            <Table2 size={12} />
+            <Table size={14} />
             {t("bundle.table")}
           </button>
         </div>
@@ -163,12 +163,12 @@ function BundleTable({ bundle, change, tab }: { bundle: Bundle; change: (job: ()
   return (
     <div className="bundle">
       <div className="bundle-bar">
-        <Languages size={15} className="icon tone-blue" />
+        <Translate className="icon tone-blue" />
         <b>{bundle.name}</b>
         <span className="bundle-count">{t("bundle.keys", { count: keys.length })}</span>
         {files.some((f) => f.escapes) && <span className="tag" title={t("bundle.escapedHint")}>{t("bundle.escaped")}</span>}
         <label className="field bundle-search">
-          <Search size={13} />
+          <Search />
           <input value={query} placeholder={t("bundle.search")} aria-label={t("bundle.search")} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQuery("")} />
           {query && <IconButton icon={X} label={t("bundle.clear")} onClick={() => setQuery("")} />}
         </label>
@@ -176,11 +176,11 @@ function BundleTable({ bundle, change, tab }: { bundle: Bundle; change: (job: ()
           type="button" className={`bundle-filter ${missing ? "warn" : "good"} ${missingOnly ? "active" : ""}`} aria-pressed={missingOnly}
           title={t("bundle.missingOnly")} disabled={missing === 0} onClick={() => setMissingOnly(!missingOnly)}
         >
-          {missing ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} />}
+          {missing ? <TriangleAlert /> : <CircleCheck />}
           {missing ? t("bundle.missingCount", { count: missing }) : t("bundle.complete")}
         </button>
         <button type="button" className="button" onClick={() => { setAdding(true); setEditing(null); }}>
-          <Plus size={14} />
+          <Plus />
           {t("bundle.addKey")}
         </button>
       </div>
@@ -193,7 +193,7 @@ function BundleTable({ bundle, change, tab }: { bundle: Bundle; change: (job: ()
               {f.locale && <code>{f.locale}</code>}
               {(missingIn[i] ?? 0) > 0 && <span className="tag warn">{t("bundle.missingIn", { count: missingIn[i] ?? 0 })}</span>}
               <span className="bundle-spacer" />
-              <IconButton icon={FileText} label={t("bundle.openFile", { file: baseName(f.path) })} onClick={() => void showText(f.path, null).catch(report)} />
+              <IconButton icon={Page} label={t("bundle.openFile", { file: baseName(f.path) })} onClick={() => void showText(f.path, null).catch(report)} />
             </div>
           ))}
         </div>

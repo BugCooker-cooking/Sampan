@@ -1,10 +1,14 @@
-// The bars around the editor: title, tool strip and status.
+// The bars around the editor: title, tool strips and status.
 
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import {
-  Bug, ChevronDown, CircleAlert, Coffee, FolderTree, GitBranch, GitCommitHorizontal, ListTree, LoaderCircle, type LucideIcon, Package, Play, Search, SquareTerminal, TextSearch, TriangleAlert, X,
-} from "lucide-react";
-import { shortcut, showTerminal, toggleBottom } from "../actions";
+  BranchPlus, ChevronDown, CircleAlert, Coffee, CommitTool, DatabaseTool, DebugTool, FindTool, Gear, GitTool, GradleTool, GraphTool, HierarchyTool, type Icon, MavenTool, OpenFolder, PluginsTool, ProblemsTool, ProjectTool, RunTool, Search,
+  ActivityTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
+} from "../icons";
+import { showTerminal, toggleBottom, toggleLeft, toggleRight } from "../actions";
+import { useActivity } from "../activity";
+import { shortcut } from "../shortcuts";
+import type { Plugin } from "../bindings/Plugin";
 import type { ProjectStatus } from "../bindings/ProjectStatus";
 import { useDebug } from "../debugging";
 import { convert } from "../editor/documents";
@@ -12,37 +16,47 @@ import { cancelWork, showConsole, useGit } from "../git";
 import { call } from "../host/api";
 import { type Key, useT } from "../i18n";
 import { type MenuItem, report, set, type Tab, useStore } from "../state";
-import { closeProject } from "../sync";
+import { openTool, pluginIds } from "../tools";
+import { closeProject, openProject } from "../sync";
 import { chooseProject } from "./Welcome";
 import { BranchWidget } from "./Branches";
-import { Logo, Menu } from "./common";
+import { IconButton, Menu, Monogram, toneOf } from "./common";
+import { Crumbs } from "./Crumbs";
+import { projectName } from "./Dialogs";
+import { MapperStatus } from "./MapperTables";
 import { RunWidget } from "./RunWidget";
 
 export function TitleBar() {
   const t = useT();
-  const project = useStore((s) => s.project);
+  const name = useStore((s) => s.project?.name ?? "");
+  const root = useStore((s) => s.project?.root);
+  const recent = useStore((s) => s.settings.recent);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const others = recent.filter((path) => path !== root).slice(0, 8);
   return (
-    <header className="title-bar" data-tauri-drag-region>
+    <header className="title-bar" data-tauri-drag-region style={{ "--tone": toneOf(name) } as CSSProperties}>
       <button
-        type="button" className="chooser"
+        type="button" className={`chooser project ${menu ? "open" : ""}`}
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
           setMenu({ x: box.left, y: box.bottom + 4 });
         }}
       >
-        <Logo size={18} /> <strong>{project?.name}</strong> <ChevronDown size={13} />
+        <Monogram name={name} small /> <strong>{name}</strong> <ChevronDown />
       </button>
       <BranchWidget />
       <button type="button" className="search-box" onClick={() => set({ dialog: { kind: "search", scope: "all" } })}>
-        <Search size={14} /> <span>{t("title.search")}</span> <kbd>{shortcut("search")}</kbd>
+        <Search /> <span>{t("title.search")}</span> <kbd>{shortcut("search")}</kbd>
       </button>
       <RunWidget />
+      <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
       {menu && (
         <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-          { label: t("app.open"), run: () => void chooseProject(t("app.choose")).catch(report) },
-          { label: t("git.cloneDots"), run: () => set({ dialog: { kind: "clone" } }) },
-          { label: t("app.closeProject"), separated: true, run: () => void closeProject().catch(report) },
+          { label: t("app.open"), icon: <OpenFolder />, run: () => void chooseProject(t("app.choose")).catch(report) },
+          { label: t("git.cloneDots"), icon: <BranchPlus />, run: () => set({ dialog: { kind: "clone" } }) },
+          ...others.map((path, i) => ({ label: projectName(path), icon: <Monogram name={projectName(path)} small />, separated: i === 0, run: () => void openProject(path).catch(report) })),
+          { label: t("packages.title"), icon: <Box />, hint: shortcut("packages"), separated: true, run: () => set({ dialog: { kind: "packages" } }) },
+          { label: t("app.closeProject"), icon: <X />, separated: true, run: () => void closeProject().catch(report) },
         ]} />
       )}
     </header>
@@ -56,36 +70,79 @@ function buildPanelTitle(t: ReturnType<typeof useT>, project: ProjectStatus | nu
   return t(gradle === project?.modules ? "panel.gradle" : "panel.build");
 }
 
+/** A number, or a light in one of the colours. */
+type Mark = { count: number; tone: "calm" | "bad" } | { light: "on" | "warn" };
+
+function ToolButton({ icon: Icon, label, keys, active, panel, mark, onClick }: {
+  icon: Icon;
+  label: string;
+  /** The action with the same shortcut. */
+  keys?: string;
+  active: boolean;
+  /** Which part of the window it opens, to show where one is. */
+  panel?: string;
+  mark?: Mark | false;
+  onClick: () => void;
+}) {
+  const isFocused = useStore((s) => active && s.focused === panel);
+  return (
+    <button type="button" className={`${active ? "active" : ""} ${isFocused ? "focused" : ""}`} title={`${label} ${keys ? shortcut(keys) : ""}`.trim()} aria-label={label} aria-pressed={active} onClick={onClick}>
+      <Icon />
+      {mark && ("light" in mark ? <i className={`mark ${mark.light}`} /> : <i className={`mark ${mark.tone}`}>{mark.count > 99 ? "99+" : mark.count}</i>)}
+    </button>
+  );
+}
+
 export function Strip() {
   const t = useT();
-  const { left, bottom, maven, problems, runs, project } = useStore();
+  const { left, bottom, problems, runs } = useStore();
   const errors = problems.filter((p) => p.severity === "error").length;
   const debugged = runs.filter((r) => r.debug && r.state !== "exited").map((r) => r.id);
   const changes = useGit((s) => s.state?.repositories.reduce((sum, repo) => sum + repo.status.changes.length, 0) ?? 0);
   const isUnfinished = useGit((s) => s.state?.repositories.some((repo) => repo.status.operation !== null) ?? false);
   const hasStopped = useDebug((s) => debugged.some((id) => s.sessions[id]?.state.status.stop));
-  const item = (icon: LucideIcon, label: string, id: string, active: boolean, onClick: () => void, mark?: string | number | false, tone = "") => {
-    const Icon = icon;
-    return (
-      <button type="button" className={active ? "active" : ""} title={`${label} ${shortcut(id)}`.trim()} aria-label={label} aria-pressed={active} onClick={onClick}>
-        <Icon size={18} strokeWidth={1.7} />
-        {mark && <i className={`mark ${typeof mark === "string" ? mark : tone}`}>{typeof mark !== "number" ? "" : mark > 99 ? "99+" : mark}</i>}
-      </button>
-    );
-  };
+  const isRunning = runs.some((r) => !r.debug && r.state !== "exited");
+  const ofChanges: Mark | false = isUnfinished ? { light: "warn" } : changes > 0 && { count: changes, tone: "calm" };
   return (
     <nav className="strip">
-      {item(FolderTree, t("panel.project"), "project", left === "project", () => set({ left: left === "project" ? null : "project" }))}
-      {item(GitCommitHorizontal, t("panel.commit"), "commitPanel", left === "commit", () => set({ left: left === "commit" ? null : "commit" }), isUnfinished ? "warn" : changes > 0 && changes, "calm")}
-      {item(ListTree, t("panel.structure"), "outline", left === "structure", () => set({ left: left === "structure" ? null : "structure" }))}
-      {item(Package, buildPanelTitle(t, project), "maven", maven, () => set({ maven: !maven }), (project?.missing.length ?? 0) > 0 && "warn")}
+      <ToolButton icon={ProjectTool} label={t("panel.project")} keys="project" panel="project" active={left === "project"} onClick={toggleLeft("project")} />
+      <ToolButton icon={CommitTool} label={t("panel.commit")} keys="commitPanel" panel="commit" active={left === "commit"} mark={ofChanges} onClick={toggleLeft("commit")} />
+      <ToolButton icon={StructureTool} label={t("panel.structure")} keys="outline" panel="structure" active={left === "structure"} onClick={toggleLeft("structure")} />
       <span className="space" />
-      {item(Play, t("panel.run"), "runPanel", bottom === "run", toggleBottom("run"), runs.some((r) => !r.debug && r.state !== "exited") && "on")}
-      {item(Bug, t("panel.debug"), "debugPanel", bottom === "debug", toggleBottom("debug"), debugged.length > 0 && (hasStopped ? "warn" : "on"))}
-      {item(CircleAlert, t("panel.problems"), "problems", bottom === "problems", toggleBottom("problems"), errors > 0 && errors)}
-      {item(TextSearch, t("panel.find"), "find", bottom === "find", toggleBottom("find"))}
-      {item(SquareTerminal, t("panel.terminal"), "terminal", bottom === "terminal", () => void showTerminal().catch(report))}
-      {item(GitBranch, t("panel.git"), "gitPanel", bottom === "git", toggleBottom("git"))}
+      <ToolButton icon={RunTool} label={t("panel.run")} keys="runPanel" panel="run" active={bottom === "run"} mark={isRunning && { light: "on" }} onClick={toggleBottom("run")} />
+      <ToolButton icon={DebugTool} label={t("panel.debug")} keys="debugPanel" panel="debug" active={bottom === "debug"} mark={debugged.length > 0 && { light: hasStopped ? "warn" : "on" }} onClick={toggleBottom("debug")} />
+      <ToolButton icon={ProblemsTool} label={t("panel.problems")} keys="problems" panel="problems" active={bottom === "problems"} mark={errors > 0 && { count: errors, tone: "bad" }} onClick={toggleBottom("problems")} />
+      <ToolButton icon={FindTool} label={t("panel.find")} keys="find" panel="find" active={bottom === "find"} onClick={toggleBottom("find")} />
+      {bottom === "hierarchy" && <ToolButton icon={HierarchyTool} label={t("panel.hierarchy")} keys="hierarchy" panel="hierarchy" active onClick={toggleBottom("hierarchy")} />}
+      <ToolButton icon={TerminalTool} label={t("panel.terminal")} keys="terminal" panel="terminal" active={bottom === "terminal"} onClick={() => void showTerminal().catch(report)} />
+      <ToolButton icon={GitTool} label={t("panel.git")} keys="gitPanel" panel="git" active={bottom === "git"} onClick={toggleBottom("git")} />
+    </nav>
+  );
+}
+
+const toolIcons: Record<Plugin, Icon> = { database: DatabaseTool, graph: GraphTool, deployment: ServicesTool, activity: ActivityTool };
+
+export function ToolStrip() {
+  const t = useT();
+  const tool = useStore((s) => s.tool);
+  const right = useStore((s) => s.right);
+  const project = useStore((s) => s.project);
+  const disabled = useStore((s) => s.settings.disabledPlugins);
+  const activity = useActivity((s) => s.current);
+  const unseen = useActivity((s) => s.current?.files.filter((f) => s.seen[f.path] !== f.revision).length ?? 0);
+  const mark: Mark | false = unseen ? { count: unseen, tone: "calm" } : !!activity?.running && { light: "on" };
+  const isGradle = (project?.gradleModules ?? 0) > 0 && project?.gradleModules === project?.modules;
+  return (
+    <nav className="strip tool-strip" aria-label={t("plugins.title")}>
+      <ToolButton icon={isGradle ? GradleTool : MavenTool} label={buildPanelTitle(t, project)} keys="maven" panel="maven" active={right === "maven"} mark={(project?.missing.length ?? 0) > 0 && { light: "warn" }} onClick={toggleRight("maven")} />
+      {pluginIds.filter((id) => !disabled.includes(id)).map((id) => {
+        const side = id === "database" || id === "activity";
+        const isOpen = side ? right === id : tool === id;
+        const toggle = side ? toggleRight(id) : () => (isOpen ? set({ tool: null }) : openTool(id));
+        return <ToolButton key={id} icon={toolIcons[id]} label={t(`tools.${id}`)} keys={id} panel={id} mark={id === "activity" && mark} active={isOpen} onClick={toggle} />;
+      })}
+      <span className="space" />
+      <ToolButton icon={PluginsTool} label={t("plugins.title")} active={false} onClick={() => set({ dialog: { kind: "settings", plugins: true } })} />
     </nav>
   );
 }
@@ -106,9 +163,9 @@ function Working() {
   const known = ["commit", "merge", "rebase", "cherryPick", "revert", "checkout", "fetch", "pull", "push", "pushTag"];
   return (
     <span className="working">
-      <LoaderCircle className="spin" size={12} />
+      <Spinner className="spin" size={14} />
       <button type="button" onClick={showConsole} title={work.said}>{t((known.includes(work.kind) ? `git.doing.${work.kind}` : "git.doing.other") as Key)}</button>
-      <button type="button" title={t("prompt.cancel")} aria-label={t("prompt.cancel")} onClick={() => cancelWork(work.task)}><X size={12} /></button>
+      <button type="button" title={t("prompt.cancel")} aria-label={t("prompt.cancel")} onClick={() => cancelWork(work.task)}><X size={14} /></button>
     </span>
   );
 }
@@ -146,6 +203,7 @@ export function StatusBar() {
   const problems = useStore((s) => s.problems);
   const cursor = useStore((s) => s.cursor);
   const tab = useStore((s) => s.tabs.find((x) => x.id === s.active));
+  const tool = useStore((s) => s.tool);
   const memory = useStore((s) => s.info?.memory ?? 0);
   useEffect(() => {
     const update = () => {
@@ -157,18 +215,20 @@ export function StatusBar() {
   }, []);
   if (!project) return null;
   const errors = problems.filter((p) => p.severity === "error").length;
+  const isBusy = project.loading || building;
   return (
     <footer className="status-bar">
-      <span>
-        {project.loading || building ? <><LoaderCircle className="spin" size={12} /> {t(building ? "problems.building" : "status.loading")}</> : t("status.ready", { files: project.files, types: project.types })}
-      </span>
-      {errors > 0 && <button type="button" className="bad" onClick={() => set({ bottom: "problems" })}><CircleAlert size={12} /> {errors}</button>}
-      {project.missing.length > 0 && <button type="button" className="warn" onClick={() => set({ maven: true })}><TriangleAlert size={12} /> {t("maven.missing", { count: project.missing.length })}</button>}
+      {tab && !tool && <Crumbs tab={tab} />}
       <span className="space" />
+      {isBusy ? <span className="busy"><Spinner className="spin" size={14} /> {t(building ? "problems.building" : "status.loading")}</span>
+        : <span className={tab ? "counts quiet" : "counts"} title={t("status.ready", { files: project.files, types: project.types })}>{t("status.ready", { files: project.files, types: project.types })}</span>}
+      {errors > 0 && <button type="button" className="bad" onClick={() => set({ bottom: "problems" })}><CircleAlert size={14} /> {errors}</button>}
+      {project.missing.length > 0 && <button type="button" className="warn" onClick={() => set({ right: "maven" })}><TriangleAlert size={14} /> {t("maven.missing", { count: project.missing.length })}</button>}
       <Working />
-      {tab && <span>{t("status.line", cursor)}</span>}
-      {tab && !tab.libraryType && <Format tab={tab} />}
-      <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings" } })}><Coffee size={12} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
+      {tab && <MapperStatus key={tab.id} tab={tab} />}
+      {tab && !tab.table && <span className="place">{t("status.line", cursor)}</span>}
+      {tab && !tab.libraryType && !tab.table && <Format tab={tab} />}
+      <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings" } })}><Coffee size={14} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
       {memory > 0 && <span title={t("status.memoryHint")}>{t("status.memory", { size: megabytes(memory) })}</span>}
     </footer>
   );

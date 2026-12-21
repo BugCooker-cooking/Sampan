@@ -1,8 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0d6b73"/>
-  <g transform="translate(6.400 4) scale(.8)">
-    <path fill="#f0a468" d="M19 36.500C19 25.500 24.500 19 32.500 19S46 25.500 46 36.500Z"/>
-    <path fill="#fff" d="M5 33.500C9.500 37.200 18 39 32 39s22.500-1.800 27-5.500C56.500 43.500 47.500 49 32 49S7.500 43.500 5 33.500Z"/>
-    <path fill="none" stroke="#7fc3c8" stroke-linecap="round" stroke-width="2.600" d="M13 56c3.200-1.700 6.300-1.700 9.500 0s6.300 1.700 9.500 0 6.300-1.700 9.500 0 6.300 1.700 9.500 0"/>
-  </g>
+  <defs>
+    <linearGradient id="river" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#25a3a8"/>
+      <stop offset=".58" stop-color="#0c6f7b"/>
+      <stop offset="1" stop-color="#07404c"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc98f"/>
+      <stop offset="1" stop-color="#e27f3d"/>
+    </linearGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cbe4e7"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14.4" fill="url(#river)"/>
+  <circle cx="47" cy="16.500" r="4.800" fill="#ffe7c8"/>
+  <path fill="url(#roof)" d="M16 34.200C16.500 25.600 22 21.200 32 21.200S47.500 25.600 48 34.200C43 35.100 37.700 35.400 32 35.400S21 35.100 16 34.200Z"/>
+  <path fill="none" stroke="#a9521d" stroke-opacity=".5" stroke-width="1.500" d="M23.600 22.700C22.600 26.600 22.200 30.700 22.200 34.700M32 21.200V35.400M40.400 22.700C41.400 26.600 41.800 30.700 41.800 34.700"/>
+  <path fill="url(#hull)" d="M6.500 31.200C10.500 35 18.500 36.600 32 36.600S53.500 35 57.500 31.200C56 41.400 47.500 47 32 47S8 41.400 6.500 31.200Z"/>
+  <path fill="none" stroke="#bfe9ec" stroke-linecap="round" stroke-width="2.200" d="M12 52.800c3.300-1.800 6.700-1.800 10 0s6.700 1.800 10 0 6.700-1.800 10 0 6.700 1.800 10 0"/>
+  <path fill="none" stroke="#bfe9ec" stroke-linecap="round" stroke-opacity=".42" stroke-width="2" d="M22 58.200c3.300-1.700 6.700-1.700 10 0s6.700 1.700 10 0"/>
 </svg>

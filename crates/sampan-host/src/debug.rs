@@ -952,8 +952,8 @@ impl Project {
     }
 
     /// Waits for a JVM that will connect to this listener.
-    pub(crate) fn await_program(self: &Arc<Self>, run: u32, part: PartId, listener: TcpListener) {
-        let (program, changes) = self.expect_program(run, Some(part));
+    pub(crate) fn await_program(self: &Arc<Self>, run: u32, part: Option<PartId>, listener: TcpListener) {
+        let (program, changes) = self.expect_program(run, part);
         let project = self.clone();
         std::thread::spawn(move || {
             let shared = project.shared.clone();

@@ -3,14 +3,13 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownToDot, ArrowUpFromDot, Bug, ChevronDown, ChevronRight, CircleCheck, CircleDot, CirclePause, CircleSlash, Flame, Layers, ListTodo, LoaderCircle, OctagonX,
-  PanelRight, Pause, Plus, RedoDot, RotateCw, Square, SquareTerminal, StepForward, TextCursor, Undo2, X, Zap,
-} from "lucide-react";
+  Bolt, BreakpointList, Bug, ChevronDown, ChevronRight, CircleCheck, CircleDot, CirclePause, Console, DropFrame, HotSwap, Layers, MuteBreakpoints, OctagonX, PanelRight, Pause, Plus, Rerun, Resume, RunToCursor, Spinner, StepInto, StepOut, StepOver, Stop, X,
+} from "../icons";
 import type { Frame } from "../bindings/Frame";
 import type { RunInfo } from "../bindings/RunInfo";
 import type { StopReason } from "../bindings/StopReason";
 import type { ThreadStatus } from "../bindings/ThreadStatus";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import {
   evaluate, explainTrouble, moreFrames, pause, popFrame, reportUnlessGone, resume, runToCursor, selectFrame, selectThread, type Session, toggleMute,
   setWatches, showRun, step, swapCode, useDebug, watch, whereabouts,
@@ -23,6 +22,7 @@ import { forgetRun, runAgain, stopRun } from "../running";
 import { report, set, useStore } from "../state";
 import { Empty, IconButton, Rows, Splitter, Subtabs, useSize } from "./common";
 import { ExpressionField, type ExpressionHandle, type Scope } from "./ExpressionField";
+import { Hide } from "./Hide";
 import { RunOutput } from "./RunOutput";
 import { FailedAgain, TestRunIcon, Tests } from "./Tests";
 import { type Root, Values } from "./Values";
@@ -56,32 +56,32 @@ export function Debug() {
           {runs.map((r) => (
             <div key={r.id} className={`subtab ${r.id === run?.id ? "active" : ""}`} title={r.title} onClick={() => showRun(r.id)}>
               <SessionIcon run={r} session={sessions[r.id]} /> <span>{r.title}</span>
-              {r.state === "exited" && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); forgetRun(r.id); }}><X size={12} /></button>}
+              {r.state === "exited" && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); forgetRun(r.id); }}><X size={14} /></button>}
             </div>
           ))}
         </Subtabs>
         {run && run.state !== "exited" && (
           <div className="stepping">
-            {isStopped ? action(StepForward, "debug.resume", "resume", resume) : action(Pause, "debug.pause", "pause", pause, isAlive)}
+            {isStopped ? action(Resume, "debug.resume", "resume", resume) : action(Pause, "debug.pause", "pause", pause, isAlive)}
             <i />
-            {action(RedoDot, "debug.over", "stepOver", step("over"))}
-            {action(ArrowDownToDot, "debug.into", "stepInto", step("into"))}
-            {action(ArrowUpFromDot, "debug.out", "stepOut", step("out"))}
-            {action(TextCursor, "debug.runToCursor", "runToCursor", runToCursor)}
-            {action(Undo2, "debug.popFrame", "popFrame", popFrame, isStopped && (session?.total ?? 0) > session!.frame + 1)}
+            {action(StepOver, "debug.over", "stepOver", step("over"))}
+            {action(StepInto, "debug.into", "stepInto", step("into"))}
+            {action(StepOut, "debug.out", "stepOut", step("out"))}
+            {action(RunToCursor, "debug.runToCursor", "runToCursor", runToCursor)}
+            {action(DropFrame, "debug.popFrame", "popFrame", popFrame, isStopped && (session?.total ?? 0) > session!.frame + 1)}
             {outdated > 0 && (
-              <button type="button" className="swap" title={t("debug.swapHint")} onClick={() => void swapCode().catch(report)}><Flame size={13} /> {t("debug.swap")}</button>
+              <button type="button" className="swap" title={t("debug.swapHint")} onClick={() => void swapCode().catch(report)}><HotSwap /> {t("debug.swap")}</button>
             )}
           </div>
         )}
         <div className="tools">
           {run && <StatusText run={run} session={session} />}
-          <IconButton icon={ListTodo} label={`${t("debug.breakpoints")} ${shortcut("breakpoints")}`} onClick={() => set({ dialog: { kind: "breakpoints", id: null } })} />
-          <IconButton icon={CircleSlash} label={t("debug.mute")} active={muted} onClick={() => void toggleMute().catch(report)} />
+          <IconButton icon={BreakpointList} label={`${t("debug.breakpoints")} ${shortcut("breakpoints")}`} onClick={() => set({ dialog: { kind: "breakpoints", id: null } })} />
+          <IconButton icon={MuteBreakpoints} label={t("debug.mute")} active={muted} onClick={() => void toggleMute().catch(report)} />
           <i />
-          {run && <IconButton icon={RotateCw} label={t("run.again")} onClick={() => void runAgain(run).catch(report)} />}
+          {run && <IconButton icon={Rerun} label={t("run.again")} onClick={() => void runAgain(run).catch(report)} />}
           {run?.tests && <FailedAgain run={run} />}
-          {run && run.state !== "exited" && <IconButton icon={Square} label={t(run.state === "stopping" ? "run.kill" : run.mainClass || run.tests ? "title.stop" : "debug.detach")} onClick={() => void stopRun(run.id).catch(report)} />}
+          {run && run.state !== "exited" && <IconButton icon={Stop} label={t(run.state === "stopping" ? "run.kill" : run.mainClass || run.tests ? "title.stop" : "debug.detach")} onClick={() => void stopRun(run.id).catch(report)} />}
           <IconButton
             icon={PanelRight} label={t("debug.console")} active={withConsole}
             onClick={() => {
@@ -97,16 +97,11 @@ export function Debug() {
   );
 }
 
-const Hide = () => {
-  const t = useT();
-  return <IconButton icon={ChevronDown} label={t("panel.hide")} onClick={() => set({ bottom: null })} />;
-};
-
 function SessionIcon({ run, session }: { run: RunInfo; session: Session | undefined }) {
-  if (run.state === "building" || run.state === "stopping") return <LoaderCircle className="spin" size={13} />;
+  if (run.state === "building" || run.state === "stopping") return <Spinner className="spin" />;
   if (run.state === "exited" && run.tests) return <TestRunIcon run={run} />;
-  if (run.state === "exited") return run.exitCode === null || run.exitCode === 0 ? <CircleCheck className="tone-plain" size={13} /> : <OctagonX className="tone-red" size={13} />;
-  return session?.state.status.stop ? <CirclePause className="tone-orange" size={13} /> : <CircleDot className="tone-green" size={13} />;
+  if (run.state === "exited") return run.exitCode === null || run.exitCode === 0 ? <CircleCheck className="tone-plain" /> : <OctagonX className="tone-red" />;
+  return session?.state.status.stop ? <CirclePause className="tone-orange" /> : <CircleDot className="tone-green" />;
 }
 
 const reasons: Record<StopReason["kind"], Key> = {
@@ -137,7 +132,7 @@ function Body({ run, session, withConsole }: { run: RunInfo; session: Session | 
     if (run.tests) return <Tests run={run} />;
     // Until it stops, what a program prints is all there is to see.
     if (withConsole || run.state === "exited") return <RunOutput key={run.id} id={run.id} />;
-    return session ? <Empty icon={CircleDot}>{t("debug.running")}</Empty> : <Empty icon={LoaderCircle} spin>{t("debug.connecting")}</Empty>;
+    return session ? <Empty icon={CircleDot}>{t("debug.running")}</Empty> : <Empty icon={Spinner} spin>{t("debug.connecting")}</Empty>;
   }
   return (
     <div className="debug-body">
@@ -148,7 +143,7 @@ function Body({ run, session, withConsole }: { run: RunInfo; session: Session | 
         <>
           <Splitter reversed size={consoleSize} min={160} max={900} onChange={setConsoleSize} />
           <div className="debug-console" style={{ width: consoleSize }}>
-            <div className="console-head"><SquareTerminal size={13} /> {t("debug.consoleTitle")}</div>
+            <div className="console-head"><Console /> {t("debug.consoleTitle")}</div>
             <RunOutput key={run.id} id={run.id} calm />
           </div>
         </>
@@ -214,7 +209,7 @@ function Frames({ session }: { session: Session }) {
   return (
     <>
       <button type="button" className="thread" title={t("debug.threads")} onClick={(e) => void chooseThread(e).catch(reportUnlessGone)}>
-        <Layers size={13} /> <span>{session.threadName}</span> <ChevronDown size={12} />
+        <Layers /> <span>{session.threadName}</span> <ChevronDown size={14} />
       </button>
       <Rows
         items={rows} selected={index} tabIndex={0} role="listbox" onKeyDown={onKeyDown} className="frames"
@@ -228,7 +223,7 @@ function Frames({ session }: { session: Session }) {
           </div>
         ) : (
           <div key={`g${i}`} className="row fold" style={style} onClick={() => act(row)}>
-            <ChevronRight size={12} /> {t(row.kind === "folded" ? "debug.foreignFrames" : "debug.moreFrames", { count: row.count })}
+            <ChevronRight size={14} /> {t(row.kind === "folded" ? "debug.foreignFrames" : "debug.moreFrames", { count: row.count })}
           </div>
         )}
       />
@@ -257,11 +252,11 @@ function Reason({ reason }: { reason: StopReason }) {
   const line = (className: string, icon: ReactNode, text: ReactNode) => <p className={`reason ${className}`}>{icon}<span>{text}</span></p>;
   switch (reason.kind) {
     case "exception":
-      return line("bad", <Zap size={13} />, <><b>{reason.typeName.split(".").pop()}</b> {reason.text.replace(/^[\w.$]+(: )?/, "")}<small>{t(reason.caught ? "debug.caught" : "debug.uncaught")}</small></>);
+      return line("bad", <Bolt />, <><b>{reason.typeName.split(".").pop()}</b> {reason.text.replace(/^[\w.$]+(: )?/, "")}<small>{t(reason.caught ? "debug.caught" : "debug.uncaught")}</small></>);
     case "field":
-      return line("", <CircleDot size={13} />, <><b>{reason.name}</b> {reason.old} → {reason.new}</>);
+      return line("", <CircleDot />, <><b>{reason.name}</b> {reason.old} → {reason.new}</>);
     case "breakpoint":
-      return reason.trouble && line("bad", <OctagonX size={13} />, t("debug.badCondition", { why: explainTrouble(reason.trouble) }));
+      return reason.trouble && line("bad", <OctagonX />, t("debug.badCondition", { why: explainTrouble(reason.trouble) }));
     default:
       return null;
   }
@@ -292,7 +287,7 @@ function Variables({ session }: { session: Session }) {
     <>
       <Ask scope={scope} />
       {stop && frame === 0 && <Reason reason={stop.reason} />}
-      {isOld && <p className="reason"><Flame size={13} /><span>{t("debug.obsoleteHint")}</span></p>}
+      {isOld && <p className="reason"><HotSwap /><span>{t("debug.obsoleteHint")}</span></p>}
       {seen && <Values roots={roots} at={seen.at} where={whereabouts(session)} scope={scope} empty={<p className="empty">{t("debug.noVariables")}</p>} />}
     </>
   );

@@ -1,13 +1,14 @@
 //! "Search Everywhere" and "Find in Files".
 
 use crate::error::{HostError, Result};
-use crate::files::decode;
+use crate::files::{self, decode};
 use crate::index::{Index, source_path};
 use crate::project::Classes;
+use globset::{GlobBuilder, GlobSetBuilder};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use rayon::prelude::*;
-use sampan_java::decl::{Flags, MemberKind, Span, TypeKind};
+use sampan_java::decl::{Annotation, Flags, MemberKind, Span, TypeDecl, TypeKind};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashSet;
@@ -122,8 +123,12 @@ fn best<T: Send>(
             Some((score, item))
         })
         .collect();
-    scored.sort_by(|(x, a), (y, b)| (Reverse(x), name(a)).cmp(&(Reverse(y), name(b))));
-    scored.truncate(limit);
+    let order = |(x, a): &(i32, T), (y, b): &(i32, T)| (Reverse(x), name(a)).cmp(&(Reverse(y), name(b)));
+    if scored.len() > limit {
+        scored.select_nth_unstable_by(limit, order);
+        scored.truncate(limit);
+    }
+    scored.sort_by(order);
     scored
 }
 
@@ -140,8 +145,9 @@ pub fn everywhere(
     scope: SearchScope,
     limit: usize,
 ) -> Vec<Hit> {
-    let query = query.trim();
-    if query.is_empty() {
+    let normalized = query.trim().replace('\\', "/");
+    let query = normalized.as_str();
+    if query.is_empty() && scope != SearchScope::Endpoints {
         return Vec::new();
     }
     let wants = |s: SearchScope| scope == SearchScope::All || scope == s;
@@ -151,6 +157,7 @@ pub fn everywhere(
         hits.extend(found.into_iter().map(|hit| (i32::MAX, hit)));
     }
     let scorer = Scorer::new(query);
+    let qualified = query.contains('.');
     let mut files_of_types = HashSet::new();
 
     if wants(SearchScope::Types) && !query.contains('/') {
@@ -158,7 +165,13 @@ pub fn everywhere(
             .types()
             .filter(|t| !t.decl.flags.contains(Flags::GENERATED))
             .collect();
-        let found = best(own.into_par_iter(), &scorer, limit, |t| t.decl.simple_name());
+        let found = best(own.into_par_iter(), &scorer, limit, |t| {
+            if qualified {
+                &t.decl.name
+            } else {
+                t.decl.simple_name()
+            }
+        });
         let shown: HashSet<String> = found.iter().map(|(_, t)| t.decl.name.clone()).collect();
         hits.extend(found.into_iter().map(|(score, t)| {
             let path = source_path(t).unwrap_or(root).to_string_lossy().into_owned();
@@ -214,7 +227,20 @@ pub fn everywhere(
             .flat_map(|t| t.decl.members.iter().map(move |m| (t, m)))
             .filter(|(_, m)| !m.flags.contains(Flags::GENERATED) && m.kind != MemberKind::Constructor)
             .collect();
-        let found = best(members.into_par_iter(), &scorer, limit, |(_, m)| &m.name);
+        let qualified_member = query.rsplit_once(['#', '.']);
+        let member_scorer = Scorer::new(qualified_member.map_or(query, |(_, name)| name));
+        let members = members.into_par_iter().filter(|(t, _)| {
+            qualified_member.is_none_or(|(owner, _)| {
+                let full = &t.decl.name;
+                full.eq_ignore_ascii_case(owner)
+                    || full
+                        .get(..full.len().saturating_sub(owner.len()))
+                        .is_some_and(|prefix| {
+                            prefix.ends_with('.') && full[prefix.len()..].eq_ignore_ascii_case(owner)
+                        })
+            })
+        });
+        let found = best(members, &member_scorer, limit, |(_, m)| &m.name);
         hits.extend(found.into_iter().map(|(score, (t, m))| {
             let hit = Hit {
                 kind: if m.kind.is_callable() {
@@ -232,7 +258,9 @@ pub fn everywhere(
         }));
     }
     // Whatever kind of thing it is: what fits best comes first.
-    hits.sort_by_key(|(score, _)| Reverse(*score));
+    hits.sort_by(|(x, a), (y, b)| {
+        (Reverse(*x), &a.name, &a.path, a.span.line).cmp(&(Reverse(*y), &b.name, &b.path, b.span.line))
+    });
     hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
@@ -252,7 +280,11 @@ fn library_hits(
         .collect();
     // Some of the best names turn out not to be public, so a few more are taken.
     let found = best(names.into_par_iter(), scorer, limit * 4, |(n, _)| {
-        n.rsplit('.').next().unwrap_or(n)
+        if scorer.query.contains('.') {
+            n
+        } else {
+            n.rsplit('.').next().unwrap_or(n)
+        }
     });
     let mut seen = HashSet::new();
     found
@@ -309,53 +341,79 @@ pub struct Endpoint {
 pub fn endpoints(index: &Index) -> Vec<Endpoint> {
     let mut found = Vec::new();
     for t in index.types() {
-        let is_controller = ["RestController", "Controller", "FeignClient"]
-            .iter()
-            .any(|a| t.decl.annotation(a).is_some());
-        if !is_controller {
-            continue;
-        }
-        let urls = |a: &sampan_java::decl::Annotation| -> Vec<String> {
-            let text = a.arg("value").or_else(|| a.arg("path")).unwrap_or("");
-            let parts: Vec<String> = text.split('"').skip(1).step_by(2).map(str::to_owned).collect();
-            if parts.is_empty() {
-                vec![String::new()]
-            } else {
-                parts
+        collect_endpoints(
+            &t.decl,
+            source_path(t).unwrap_or(Path::new("")),
+            &mut found,
+            usize::MAX,
+        );
+    }
+    found.sort_by(|a, b| (&a.url, &a.method).cmp(&(&b.url, &b.method)));
+    found
+}
+
+/// Search can use a partial list. Comparing two versions requires a complete
+/// list on both sides, or an unresolved expression could look like a deletion.
+pub(crate) fn collect_endpoints(
+    decl: &TypeDecl,
+    path: &Path,
+    found: &mut Vec<Endpoint>,
+    limit: usize,
+) -> bool {
+    if !["RestController", "Controller", "FeignClient"]
+        .iter()
+        .any(|a| decl.annotation(a).is_some())
+    {
+        return true;
+    }
+    let base = decl.annotation("RequestMapping");
+    let Some(bases) = mapping_paths(base) else {
+        return false;
+    };
+    let Some(class_verbs) = request_methods(base.and_then(|a| a.arg("method"))) else {
+        return false;
+    };
+    let mut complete = true;
+    for m in decl.members.iter().filter(|m| m.kind == MemberKind::Method) {
+        for a in &m.annotations {
+            let methods = match a.simple_name() {
+                "GetMapping" => Some(vec!["GET"]),
+                "PostMapping" => Some(vec!["POST"]),
+                "PutMapping" => Some(vec!["PUT"]),
+                "DeleteMapping" => Some(vec!["DELETE"]),
+                "PatchMapping" => Some(vec!["PATCH"]),
+                "RequestMapping" => request_methods(a.arg("method")),
+                _ => continue,
+            };
+            let (Some(mut methods), Some(paths)) = (methods, mapping_paths(Some(a))) else {
+                complete = false;
+                continue;
+            };
+            if !class_verbs.is_empty() {
+                methods.extend_from_slice(&class_verbs);
+                methods.sort_unstable();
+                methods.dedup();
             }
-        };
-        let bases = t
-            .decl
-            .annotation("RequestMapping")
-            .map_or_else(|| vec![String::new()], urls);
-        for m in t.decl.members.iter().filter(|m| m.kind == MemberKind::Method) {
-            for a in &m.annotations {
-                let method = match a.simple_name() {
-                    "GetMapping" => "GET",
-                    "PostMapping" => "POST",
-                    "PutMapping" => "PUT",
-                    "DeleteMapping" => "DELETE",
-                    "PatchMapping" => "PATCH",
-                    "RequestMapping" => {
-                        let named = a.arg("method").unwrap_or("");
-                        ["GET", "POST", "PUT", "DELETE", "PATCH"]
-                            .into_iter()
-                            .find(|v| named.contains(v))
-                            .unwrap_or("ANY")
-                    }
-                    _ => continue,
-                };
-                for base in &bases {
-                    for url in urls(a) {
-                        let joined = format!("/{}/{}", base.trim_matches('/'), url.trim_matches('/'));
+            if methods.is_empty() {
+                methods.push("ANY");
+            }
+            for base in &bases {
+                for url in &paths {
+                    let parts = [base.trim_matches('/'), url.trim_matches('/')];
+                    let joined = parts
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    for method in &methods {
+                        if found.len() >= limit {
+                            return false;
+                        }
                         found.push(Endpoint {
-                            method: method.to_owned(),
-                            url: joined.replace("//", "/").trim_end_matches('/').to_owned(),
-                            handler: format!("{}.{}", t.decl.simple_name(), m.name),
-                            path: source_path(t)
-                                .unwrap_or(Path::new(""))
-                                .to_string_lossy()
-                                .into_owned(),
+                            method: (*method).to_owned(),
+                            url: format!("/{joined}"),
+                            handler: format!("{}.{}", decl.simple_name(), m.name),
+                            path: path.to_string_lossy().into_owned(),
                             span: m.span,
                         });
                     }
@@ -363,8 +421,57 @@ pub fn endpoints(index: &Index) -> Vec<Endpoint> {
             }
         }
     }
-    found.sort_by(|a, b| (&a.url, &a.method).cmp(&(&b.url, &b.method)));
-    found
+    complete
+}
+
+fn array_contents(s: &str) -> &str {
+    s.strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .unwrap_or(s)
+        .trim()
+}
+
+/// Only literal paths are known. A comma inside a quoted pattern is part of the path.
+fn mapping_paths(a: Option<&Annotation>) -> Option<Vec<&str>> {
+    let Some(raw) = a.and_then(|a| a.arg("value").or_else(|| a.arg("path"))) else {
+        return Some(vec![""]);
+    };
+    let mut rest = array_contents(raw);
+    let mut paths = Vec::new();
+    while !rest.is_empty() {
+        let (value, tail) = rest.strip_prefix('"')?.split_once('"')?;
+        if value.contains('\\') || value.contains("${") || value.contains("#{") {
+            return None;
+        }
+        paths.push(value);
+        rest = tail.trim();
+        if !rest.is_empty() {
+            rest = rest.strip_prefix(',')?.trim();
+        }
+    }
+    if paths.is_empty() {
+        paths.push("");
+    }
+    Some(paths)
+}
+
+fn request_methods(raw: Option<&str>) -> Option<Vec<&str>> {
+    array_contents(raw.unwrap_or(""))
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let method = s
+                .strip_prefix("org.springframework.web.bind.annotation.")
+                .unwrap_or(s);
+            let method = method.strip_prefix("RequestMethod.").unwrap_or(method);
+            matches!(
+                method,
+                "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "TRACE"
+            )
+            .then_some(method)
+        })
+        .collect()
 }
 
 fn endpoint_hits(index: &Index, query: &str, limit: usize) -> Vec<Hit> {
@@ -410,8 +517,11 @@ pub struct TextQuery {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
-    /// File name endings, such as `java,xml`. Empty means all files.
+    /// Comma separated masks. `java` is short for `*.java`; `!` excludes.
     pub extensions: String,
+    /// Project-relative folder. Empty searches the entire project.
+    #[serde(default)]
+    pub directory: String,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -439,7 +549,7 @@ pub struct TextMatches {
 const MAX_MATCHES: usize = 2000;
 const MAX_SEARCHED_FILE: u64 = 2 * 1024 * 1024;
 
-pub fn in_files(index: &Index, query: &TextQuery) -> Result<TextMatches> {
+pub fn in_files(root: &Path, index: &Index, query: &TextQuery) -> Result<TextMatches> {
     if query.text.is_empty() {
         return Ok(TextMatches {
             matches: Vec::new(),
@@ -459,39 +569,84 @@ pub fn in_files(index: &Index, query: &TextQuery) -> Result<TextMatches> {
         .multi_line(true)
         .build()
         .map_err(|e| HostError::invalid(e.to_string()))?;
-    let extensions: Vec<&str> = query
+    let directory = root.join(query.directory.trim().replace('\\', "/"));
+    let directory = files::resolve(root, &directory.to_string_lossy())?;
+    let mut include = GlobSetBuilder::new();
+    let mut exclude = GlobSetBuilder::new();
+    let invalid = |e: globset::Error| HostError::invalid(e.to_string());
+    for mask in query
         .extensions
-        .split(',')
-        .map(|e| e.trim().trim_start_matches(['*', '.']))
-        .filter(|e| !e.is_empty())
-        .collect();
-
-    let mut files: Vec<_> = index.files().collect();
-    files.sort();
-    let mut matches: Vec<TextMatch> = files
-        .into_par_iter()
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (builder, mask) = match mask.strip_prefix('!') {
+            Some(skip) => (&mut exclude, skip.trim()),
+            None => (&mut include, mask),
+        };
+        let mask = mask.replace('\\', "/");
+        let glob = if !mask.contains(['*', '?', '[', '/']) && !mask.trim_start_matches('.').contains('.') {
+            format!("*.{}", mask.trim_start_matches('.'))
+        } else {
+            mask
+        };
+        let full = if glob.contains('/') {
+            glob
+        } else {
+            format!("**/{glob}")
+        };
+        builder.add(
+            GlobBuilder::new(&full)
+                .case_insensitive(true)
+                .literal_separator(true)
+                .build()
+                .map_err(invalid)?,
+        );
+    }
+    let (include, exclude) = (
+        include.build().map_err(invalid)?,
+        exclude.build().map_err(invalid)?,
+    );
+    let mut files: Vec<_> = index
+        .files()
         .filter(|p| {
-            extensions.is_empty()
-                || p.extension()
-                    .is_some_and(|x| extensions.iter().any(|e| x.eq_ignore_ascii_case(e)))
+            let rel = p.strip_prefix(root).unwrap_or(p);
+            p.starts_with(&directory)
+                && (include.is_empty() || include.is_match(rel))
+                && !exclude.is_match(rel)
         })
-        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= MAX_SEARCHED_FILE))
-        .filter_map(|p| Some((p, decode(std::fs::read(p).ok()?)?.0)))
-        .flat_map_iter(|(path, text)| find_in(&text, &pattern, &path.to_string_lossy()))
         .collect();
+    files.sort();
+    // Preserve file order and stop walking once we know the list is full.
+    // A common one-letter search used to allocate every match in the project.
+    let mut matches = Vec::new();
+    for batch in files.chunks(16) {
+        let remaining = MAX_MATCHES + 1 - matches.len();
+        let found = batch
+            .par_iter()
+            .map(|path| {
+                let path = files::resolve(root, &path.to_string_lossy()).ok()?;
+                if std::fs::metadata(&path).ok()?.len() > MAX_SEARCHED_FILE {
+                    return None;
+                }
+                let text = decode(std::fs::read(&path).ok()?)?.0;
+                Some(find_in(&text, &pattern, &path.to_string_lossy(), remaining))
+            })
+            .collect::<Vec<_>>();
+        matches.extend(found.into_iter().flatten().flatten().take(remaining));
+        if matches.len() > MAX_MATCHES {
+            break;
+        }
+    }
     let truncated = matches.len() > MAX_MATCHES;
     matches.truncate(MAX_MATCHES);
     Ok(TextMatches { matches, truncated })
 }
 
-fn find_in(text: &str, pattern: &regex::Regex, path: &str) -> Vec<TextMatch> {
+fn find_in(text: &str, pattern: &regex::Regex, path: &str, limit: usize) -> Vec<TextMatch> {
     let mut out = Vec::new();
     let (mut line, mut counted) = (0u32, 0usize);
-    for found in pattern
-        .find_iter(text)
-        .filter(|m| !m.is_empty())
-        .take(MAX_MATCHES)
-    {
+    for found in pattern.find_iter(text).filter(|m| !m.is_empty()).take(limit) {
         line += text[counted..found.start()].matches('\n').count() as u32;
         counted = found.start();
         let line_start = text[..found.start()].rfind('\n').map_or(0, |i| i + 1);
@@ -574,6 +729,12 @@ mod tests {
         assert_eq!(names("osi", SearchScope::Types)[0], "OrderServiceImpl");
         assert_eq!(names("a/Border", SearchScope::Files), ["BorderStyle.java"]);
         assert_eq!(names("create", SearchScope::Members), ["createOrder()"]);
+        assert_eq!(
+            names("OrderService#create", SearchScope::Members),
+            ["createOrder()"]
+        );
+        assert_eq!(names("a.OrderService", SearchScope::Types)[0], "OrderService");
+        assert_eq!(names("a\\Border", SearchScope::Files), ["BorderStyle.java"]);
     }
 
     #[test]
@@ -644,8 +805,56 @@ mod tests {
     }
 
     #[test]
+    fn literal_root_paths_method_arrays_and_partial_mappings() {
+        let (_tmp, index) = index(&[(
+            "Api.java",
+            r#"
+            @Controller class Api {
+                @GetMapping void home() {}
+                @RequestMapping(path = "/a,b", method = {RequestMethod.HEAD, RequestMethod.GET}) void one() {}
+                @PostMapping(PREFIX + "/bar") void unresolved() {}
+                @RequestMapping(method = SOMETHING) void unknownVerb() {}
+            }"#,
+        )]);
+        let all: Vec<_> = endpoints(&index)
+            .into_iter()
+            .map(|e| format!("{} {}", e.method, e.url))
+            .collect();
+        assert_eq!(all, ["GET /", "GET /a,b", "HEAD /a,b"]);
+    }
+
+    #[test]
+    fn scopes_masks_and_limits_are_applied_before_returning_results() {
+        let many = "hit\n".repeat(MAX_MATCHES + 2);
+        let (tmp, index) = index(&[
+            ("app/A.java", "hit"),
+            ("app/ATest.java", "hit"),
+            ("app/B.xml", "hit"),
+            ("other/file.txt", &many),
+        ]);
+        let mut q = TextQuery {
+            text: "hit".into(),
+            case_sensitive: true,
+            whole_word: false,
+            regex: false,
+            extensions: "*.java,!*Test.java,xml".into(),
+            directory: "app".into(),
+        };
+        let result = in_files(tmp.path(), &index, &q).unwrap();
+        assert_eq!(result.matches.len(), 2);
+        assert!(result.matches[0].path.ends_with("A.java"));
+        q.directory = "../other".into();
+        assert!(in_files(tmp.path(), &index, &q).is_err());
+        q.directory.clear();
+        q.extensions = "txt".into();
+        let result = in_files(tmp.path(), &index, &q).unwrap();
+        assert_eq!(result.matches.len(), MAX_MATCHES);
+        assert!(result.truncated);
+    }
+
+    #[test]
     fn text_search() {
-        let (_tmp, index) = index(&[
+        let (tmp, index) = index(&[
             ("a.txt", "first\n\t订单 Order orders\nORDER"),
             ("b.xml", "<order/>"),
         ]);
@@ -655,22 +864,23 @@ mod tests {
             whole_word: word,
             regex,
             extensions: ext.into(),
+            directory: String::new(),
         };
         assert_eq!(
-            in_files(&index, &query("order", false, false, false, ""))
+            in_files(tmp.path(), &index, &query("order", false, false, false, ""))
                 .unwrap()
                 .matches
                 .len(),
             4
         );
         assert_eq!(
-            in_files(&index, &query("order", false, true, false, "txt"))
+            in_files(tmp.path(), &index, &query("order", false, true, false, "txt"))
                 .unwrap()
                 .matches
                 .len(),
             2
         );
-        let m = &in_files(&index, &query("Ord.r", true, false, true, ""))
+        let m = &in_files(tmp.path(), &index, &query("Ord.r", true, false, true, ""))
             .unwrap()
             .matches[0];
         assert_eq!((m.span.line, m.span.column, m.span.end_column), (1, 4, 9));
@@ -678,6 +888,6 @@ mod tests {
             (m.line_text.as_str(), m.start, m.end),
             ("订单 Order orders", 3, 8)
         );
-        assert!(in_files(&index, &query("(", false, false, true, "")).is_err());
+        assert!(in_files(tmp.path(), &index, &query("(", false, false, true, "")).is_err());
     }
 }

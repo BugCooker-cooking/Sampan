@@ -31,4 +31,20 @@ whitespace: boolean,
 /**
  * A thin line down each level of indentation.
  */
-guides: boolean, };
+guides: boolean, 
+/**
+ * The names of parameters before arguments that do not say what they are.
+ */
+parameterHints: boolean, 
+/**
+ * The types of variables that are declared with `var`.
+ */
+typeHints: boolean, 
+/**
+ * What each line of a chain of calls returns.
+ */
+chainHints: boolean, 
+/**
+ * The class and the method stay in sight while their code is scrolled.
+ */
+stickyLines: boolean, };

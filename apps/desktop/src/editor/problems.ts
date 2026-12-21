@@ -79,7 +79,9 @@ class Problems {
     }
     const issues = await call("java.syntax", { text: doc.toString() });
     // Meanwhile the text may have changed; another check is on its way then.
-    if (this.alive && this.view.state.doc === doc) set((s) => ({ syntax: { ...s.syntax, [this.tab.id]: issues } }));
+    if (this.alive && this.view.state.doc === doc && get().tabs.some((tab) => tab.id === this.tab.id)) {
+      set((s) => ({ syntax: { ...s.syntax, [this.tab.id]: issues } }));
+    }
   }
 
   /** Shows the problems, the new ones of the compiler or of a configuration file if there are. */

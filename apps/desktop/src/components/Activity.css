@@ -1,0 +1,64 @@
+/* The editor and PTY stay visible while the review is open. */
+.activity { container-type: inline-size; }
+.activity > .panel-header { border-bottom: 1px solid var(--border); }
+.activity-launch { overflow: auto; padding: 0 7px 8px; }
+.activity-launch p, .activity-skipped { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.activity-launch p { padding: 12px 8px; }
+.activity-launch p:last-child { margin-top: 8px; border-top: 1px solid var(--border); }
+.activity-launch > button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 7px; font-weight: 550; text-align: left; }
+.activity-launch > button:hover, .activity-location:hover, .activity-resume:hover { background: var(--hover); }
+.activity-launch button > :last-child { margin-left: auto; color: var(--faint); }
+.activity-launch small, .activity-filename small { display: block; margin-top: 3px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.activity-agent { flex: none; max-height: 45%; overflow-y: auto; padding: 8px 12px 9px; border-bottom: 1px solid var(--border); }
+.activity-source, .activity-summary, .activity-progress > div, .activity-shared, .activity-location, .activity-share .link, .activity-resume { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.activity-source { min-height: 26px; }
+.activity-source strong { font-size: 13px; }
+.activity-source > span { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--muted); }
+.activity-source .live { color: var(--good); }
+.activity-progress { margin: 5px 0 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.activity-progress > div > span { flex: 1; user-select: text; }
+.activity-progress small { white-space: nowrap; color: var(--muted); font: 11px var(--mono); }
+.activity-progress progress { display: block; appearance: none; width: 100%; height: 4px; overflow: hidden; margin-top: 5px; border: 0; border-radius: 2px; }
+.activity-progress progress::-webkit-progress-bar { background: var(--over); }
+.activity-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 2px; }
+.activity-progress ol { list-style: none; padding: 2px 0; color: var(--muted); font-size: 12px; }
+.activity-progress li { padding: 5px 0; border-bottom: 1px solid var(--border); user-select: text; }
+.activity-location { width: 100%; padding: 5px 0; border-radius: 5px; color: var(--accent); }
+.activity-location span, .activity-shared span, .activity-filename > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity-share .link { min-height: 23px; }
+.activity-share .link:disabled { color: var(--muted); opacity: 0.8; }
+.activity-shared { color: var(--muted); }
+.activity-shared .icon-button { margin-left: auto; }
+.activity-resume { flex: none; padding: 7px 12px; color: var(--muted); background: var(--well); }
+.activity-resume span { margin-left: auto; color: var(--accent); }
+.activity-summary { flex: none; min-height: 34px; gap: 10px; padding: 0 7px 0 14px; }
+.activity-counts { display: inline-flex; flex: none; gap: 6px; font: 11.5px var(--mono); }
+.activity-counts > :first-child { color: var(--good); }
+.activity-counts > :last-child { color: var(--bad); }
+.activity-files { min-height: 0; }
+.activity-file { gap: 0; padding: 0 3px 0 9px; }
+.activity-review { display: flex; flex: 1; height: 100%; align-items: center; gap: 8px; min-width: 0; padding-right: 5px; text-align: left; }
+.activity-filename { flex: 1; min-width: 0; }
+.activity-filename small { color: var(--muted); font-size: 11px; direction: rtl; text-align: left; unicode-bidi: plaintext; }
+.activity-file .icon-button { width: 22px; }
+.activity-file .icon-button.active { background: none; color: var(--good); }
+.activity-file.seen .activity-review { opacity: 0.68; }
+.activity-file:not(:hover, :focus-within) .icon-button:not(:last-child) { display: none; }
+.activity-skipped, .activity-restart { flex: none; padding: 7px 12px; border-top: 1px solid var(--border); }
+.activity-restart { text-align: center; }
+@container (max-width: 250px) {
+  .activity-file .icon-button:not(:last-child), .activity-review .sign { display: none; }
+  .activity-resume { flex-wrap: wrap; }
+  .activity-source { gap: 3px; font-size: 11px; }
+  .activity-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .activity-source > span { flex: none; }
+  .activity-launch button > :last-child { display: none; }
+  .activity-restart .button { height: auto; padding: 4px; white-space: normal; }
+}
+@media (max-height: 650px) {
+  .activity-agent { padding: 4px 9px; }
+  .activity-progress { margin: 2px 0 3px; }
+  .activity-location { padding: 2px 0; }
+  .activity-summary { min-height: 28px; padding-left: 10px; }
+  .activity-restart, .activity-skipped, .activity-resume { padding: 4px 8px; }
+}

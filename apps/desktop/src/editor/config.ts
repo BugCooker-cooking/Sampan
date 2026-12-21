@@ -1,7 +1,7 @@
 // What the editor can do with Spring Boot's configuration files: keys and
 // values to choose from, what a key means, and where it is read.
 
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, pickedCompletion, startCompletion } from "@codemirror/autocomplete";
+import { type Completion, type CompletionContext, type CompletionResult, pickedCompletion, startCompletion } from "@codemirror/autocomplete";
 import type { Diagnostic } from "@codemirror/lint";
 import type { Extension, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -11,6 +11,7 @@ import { call } from "../host/api";
 import { type Key, t } from "../i18n";
 import { projectId, type Tab } from "../state";
 import { describe, documentation, links } from "./java";
+import { type Suggested, suggestions } from "./suggest";
 
 /** The files Spring Boot reads its configuration from. */
 export function isConfig(path: string): boolean {
@@ -22,7 +23,7 @@ const at = (tab: Tab, text: string, offset: number) => ({ project: projectId(), 
 
 // ---- completion ------------------------------------------------------------
 
-interface Option extends Completion {
+interface Option extends Suggested {
   item: ConfigItem;
 }
 
@@ -74,6 +75,7 @@ async function complete(tab: Tab, context: CompletionContext): Promise<Completio
     // As in IDEA, what should not be used any more comes last.
     section: item.deprecated === null ? undefined : deprecated(),
     apply: accept(item, context.pos),
+    sign: item.kind === "key" ? "property" : "value",
     item,
   }));
   return { from: result.from, options, validFor: /^[\w.[\]-]*$/ };
@@ -82,25 +84,7 @@ async function complete(tab: Tab, context: CompletionContext): Promise<Completio
 const deprecated = () => ({ name: t("config.deprecated"), rank: 1 });
 
 const completion = (tab: Tab): Extension =>
-  autocompletion({
-    override: [(context) => complete(tab, context)],
-    icons: false,
-    activateOnTypingDelay: 60,
-    maxRenderedOptions: 80,
-    optionClass: (option) => ((option as Option).item.deprecated === null ? "" : "cm-deprecated"),
-    addToOptions: [
-      {
-        position: 10,
-        render: (option) => {
-          const { kind } = (option as Option).item;
-          const badge = document.createElement("span");
-          badge.className = `badge badge-${kind === "key" ? "property" : "value"}`;
-          badge.textContent = kind === "key" ? "k" : "=";
-          return badge;
-        },
-      },
-    ],
-  });
+  suggestions([(context) => complete(tab, context)], { optionClass: (option) => ((option as Option).item.deprecated === null ? "" : "cm-deprecated") });
 
 // ---- problems --------------------------------------------------------------
 

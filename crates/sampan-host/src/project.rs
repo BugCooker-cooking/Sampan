@@ -5,10 +5,10 @@ use crate::error::{ErrorCode, HostError, Result};
 use crate::event::Event;
 use crate::files::{Facts, FolderRole, is_excluded_dir};
 use crate::git::Repositories;
-use crate::index::{Index, source_path};
+use crate::index::{Index, nature_of, source_path};
 use crate::refactor::changes::Undo;
 use crate::refactor::rename::Prepared;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecursiveMode, Watcher};
 use parking_lot::{Mutex, RwLock};
 use rayon::prelude::*;
 use sampan_java::library::{Archive, Library, Visible};
@@ -79,11 +79,14 @@ impl Snapshot {
     /// What the tree of files shows besides names.
     pub fn facts(&self, path: &Path) -> Facts {
         let unit = self.index.unit(path);
-        let kind = unit.and_then(|u| u.types.first()).map(|t| t.kind.into());
+        let declared = unit.and_then(|u| u.types.first());
+        let kind = declared.map(|t| t.kind.into());
+        let nature = declared.and_then(nature_of);
         let Some(module) = self.reactor.module_of(path) else {
             let has_tests = kind.is_none() && self.reactor.modules.iter().any(|m| m.dir.starts_with(path));
             return Facts {
                 kind,
+                nature,
                 has_tests,
                 role: None,
             };
@@ -104,6 +107,7 @@ impl Snapshot {
         });
         Facts {
             kind,
+            nature,
             role,
             has_tests,
         }
@@ -118,7 +122,9 @@ pub struct Project {
     status: Mutex<ProjectStatus>,
     /// Held while Maven is read, so that two changes do not do it at once.
     importing: Mutex<()>,
-    pub watcher: Mutex<Option<RecommendedWatcher>>,
+    pub watcher: Mutex<Option<Box<dyn Watcher + Send>>>,
+    closed: std::sync::atomic::AtomicBool,
+    pub(crate) activity: crate::activity::Tracker,
     pub builder: Mutex<crate::compile::Builder>,
     /// Files whose lines matter to someone, as they were when last looked at.
     pub noted: Mutex<HashMap<PathBuf, Arc<str>>>,
@@ -129,6 +135,8 @@ pub struct Project {
     pub renames: Mutex<Option<Prepared>>,
     /// What is known about configuration properties.
     pub config: crate::config::Cache,
+    pub(crate) relations: crate::relations::Cache,
+    pub databases: Arc<crate::database::Databases>,
 }
 
 impl Project {
@@ -162,12 +170,16 @@ impl Project {
             status: Mutex::new(status),
             importing: Mutex::default(),
             watcher: Mutex::default(),
+            closed: Default::default(),
+            activity: Default::default(),
             builder: Mutex::new(crate::compile::Builder::new(output)),
             noted: Mutex::default(),
             git: Repositories::default(),
             undos: Mutex::default(),
             renames: Mutex::default(),
             config: Default::default(),
+            relations: Default::default(),
+            databases: Default::default(),
         });
         let background = project.clone();
         std::thread::spawn(move || {
@@ -400,17 +412,33 @@ impl Project {
 
     fn watch(self: &Arc<Self>) {
         let (send, receive) = channel();
-        let Ok(mut watcher) = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let changed = move |event: notify::Result<notify::Event>| {
             if let Ok(event) = event
                 && !event.kind.is_access()
             {
                 let _ = send.send(event.paths);
             }
-        }) else {
-            return;
         };
-        if watcher.watch(&self.root, RecursiveMode::Recursive).is_ok() {
-            *self.watcher.lock() = Some(watcher);
+        let start = |mut watcher: Box<dyn Watcher + Send>| {
+            watcher.watch(&self.root, RecursiveMode::Recursive)?;
+            Ok::<_, notify::Error>(watcher)
+        };
+        // Some volumes and restricted processes cannot subscribe to native
+        // events. Fall back to metadata polling without following links.
+        let watcher = notify::recommended_watcher(changed.clone())
+            .and_then(|w| start(Box::new(w)))
+            .or_else(|_| {
+                let config = notify::Config::default()
+                    .with_follow_symlinks(false)
+                    .with_poll_interval(Duration::from_secs(1));
+                start(Box::new(notify::PollWatcher::new(changed, config)?))
+            });
+        if let Ok(watcher) = watcher {
+            let mut active = self.watcher.lock();
+            if self.is_closed() {
+                return;
+            }
+            *active = Some(watcher);
             let project = Arc::downgrade(self);
             std::thread::spawn(move || follow_changes(&receive, &project));
         }
@@ -440,11 +468,12 @@ impl Project {
         if relevant.is_empty() {
             return;
         }
-        {
+        let indexed = {
             let mut state = self.state.write();
-            Arc::make_mut(&mut state.index).refresh(&self.root, &relevant);
-        }
+            Arc::make_mut(&mut state.index).refresh(&self.root, &relevant)
+        };
         self.changed_outside(&relevant);
+        self.track_changes(&relevant, &indexed);
         let paths = relevant
             .iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -462,7 +491,13 @@ impl Project {
     }
 
     pub fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::Release);
+        self.activity.close();
         *self.watcher.lock() = None;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn jdk(&self) -> Result<Jdk> {

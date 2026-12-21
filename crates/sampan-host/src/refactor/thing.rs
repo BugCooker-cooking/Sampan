@@ -118,6 +118,29 @@ pub fn family(snapshot: &Snapshot, found: &Found) -> Family {
 /// A method, and its full name if it is one of a library.
 type Named = (Thing, Option<String>);
 
+/// A call through a supertype may reach this implementation. Calling a
+/// sibling implementation directly cannot, even though renaming them
+/// would require changing the same interface.
+pub(crate) fn overridden(snapshot: &Snapshot, owner: &TypeEntry, member: &Member) -> Vec<Thing> {
+    if member.kind != MemberKind::Method
+        || member.flags.intersects(Flags::PRIVATE | Flags::STATIC)
+        || (owner.decl.superclass.is_none() && owner.decl.interfaces.is_empty())
+    {
+        return Vec::new();
+    }
+    let Origin::Source { path, .. } = &owner.origin else {
+        return Vec::new();
+    };
+    let own = Thing::Own(path.clone(), member.span.offset);
+    same_methods(snapshot, owner, &member.name, member.params.len())
+        .into_iter()
+        .filter(|group| group.iter().any(|(thing, _)| *thing == own))
+        .flatten()
+        .filter(|(thing, library)| library.is_none() && *thing != own)
+        .map(|(thing, _)| thing)
+        .collect()
+}
+
 /// The methods with a name that a type has or inherits, those with the same
 /// signature together. Only groups with several methods are of interest.
 fn same_methods(snapshot: &Snapshot, t: &TypeEntry, name: &str, arity: usize) -> Vec<Vec<Named>> {
@@ -233,7 +256,10 @@ impl Wanted {
         if !self.names.iter().any(|n| text.contains(n.as_str())) {
             return None;
         }
-        let document = Document::new(snapshot, &path, text, false);
+        Some(self.look_at(&Document::new(snapshot, &path, text, false), path))
+    }
+
+    fn look_at(&self, document: &Document, path: Arc<Path>) -> InFile {
         let analysis = document.analysis();
         let (mut hits, mut unsure) = (Vec::new(), Vec::new());
         for name in &self.names {
@@ -266,12 +292,12 @@ impl Wanted {
         }
         hits.sort_by_key(|h| h.range.start);
         unsure.sort_by_key(|r| r.start);
-        Some(InFile {
+        InFile {
             path,
-            text: document.text.into(),
+            text: document.text.as_str().into(),
             hits,
             unsure,
-        })
+        }
     }
 
     fn is(&self, symbol: &Symbol, path: &Arc<Path>) -> bool {

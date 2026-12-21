@@ -3,12 +3,25 @@
 
 use crate::breakpoints::DebugSettings;
 use crate::configs::RunConfiguration;
+use crate::database::DatabaseSettings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
 const MAX_RECENT: usize = 20;
+
+/// Built-in extensions have stable ids. No third-party code is discovered
+/// or loaded from a project, its settings, or the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Plugin {
+    Graph,
+    Database,
+    Deployment,
+    Activity,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -26,9 +39,31 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Keyed by the folder of the project.
     pub projects: BTreeMap<String, ProjectSettings>,
+    pub disabled_plugins: Vec<Plugin>,
+    /// The keys of actions that do not have their usual ones, by the id of the
+    /// action: combinations such as `Mod+Shift+F`, with a space between them.
+    pub keymap: BTreeMap<String, String>,
     pub editor: EditorSettings,
     pub maven: MavenSettings,
     pub gradle: GradleSettings,
+    pub agents: AgentSettings,
+}
+
+/// Machine-local paths. Projects can never supply a command or arguments.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct AgentPrograms {
+    pub codex: Option<String>,
+    pub claude: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct AgentSettings {
+    pub programs: AgentPrograms,
+    pub start_paused: bool,
 }
 
 /// How Maven is used, in every project.
@@ -109,6 +144,14 @@ pub struct EditorSettings {
     pub whitespace: bool,
     /// A thin line down each level of indentation.
     pub guides: bool,
+    /// The names of parameters before arguments that do not say what they are.
+    pub parameter_hints: bool,
+    /// The types of variables that are declared with `var`.
+    pub type_hints: bool,
+    /// What each line of a chain of calls returns.
+    pub chain_hints: bool,
+    /// The class and the method stay in sight while their code is scrolled.
+    pub sticky_lines: bool,
 }
 
 impl Default for EditorSettings {
@@ -121,6 +164,10 @@ impl Default for EditorSettings {
             wrap: false,
             whitespace: false,
             guides: true,
+            parameter_hints: true,
+            type_hints: true,
+            chain_hints: true,
+            sticky_lines: true,
         }
     }
 }
@@ -177,6 +224,7 @@ pub struct ProjectSettings {
     #[ts(skip)]
     pub runs: BTreeMap<String, RunOptions>,
     pub debug: DebugSettings,
+    pub database: DatabaseSettings,
 }
 
 /// What a project is built with, as the settings window changes it.

@@ -2,6 +2,10 @@
 
 export type TextQuery = { text: string, caseSensitive: boolean, wholeWord: boolean, regex: boolean, 
 /**
- * File name endings, such as `java,xml`. Empty means all files.
+ * Comma separated masks. `java` is short for `*.java`; `!` excludes.
  */
-extensions: string, };
+extensions: string, 
+/**
+ * Project-relative folder. Empty searches the entire project.
+ */
+directory: string, };

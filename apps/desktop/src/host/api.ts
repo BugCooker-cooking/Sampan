@@ -2,33 +2,62 @@
 // browser, to the local server.
 
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import type { Activity } from "../bindings/Activity";
+import type { ActivityDiff } from "../bindings/ActivityDiff";
+import type { ActivityKind } from "../bindings/ActivityKind";
+import type { AgentPrograms } from "../bindings/AgentPrograms";
+import type { AgentSettings } from "../bindings/AgentSettings";
+import type { SharedLocation } from "../bindings/SharedLocation";
+import type { AddressParts } from "../bindings/AddressParts";
 import type { Again } from "../bindings/Again";
 import type { AppInfo } from "../bindings/AppInfo";
 import type { Breakpoint } from "../bindings/Breakpoint";
 import type { BuildReport } from "../bindings/BuildReport";
 import type { Bundle } from "../bindings/Bundle";
+import type { Call } from "../bindings/Call";
+import type { Impact } from "../bindings/Impact";
+import type { Cell } from "../bindings/Cell";
 import type { Children } from "../bindings/Children";
+import type { ClassGraph } from "../bindings/ClassGraph";
 import type { ClassMembers } from "../bindings/ClassMembers";
 import type { CodeAction } from "../bindings/CodeAction";
 import type { CodeChange } from "../bindings/CodeChange";
 import type { CodeValue } from "../bindings/CodeValue";
+import type { ColumnValue } from "../bindings/ColumnValue";
 import type { Completions } from "../bindings/Completions";
 import type { Configurations } from "../bindings/Configurations";
 import type { ConfigCompletions } from "../bindings/ConfigCompletions";
 import type { ConfigProblem } from "../bindings/ConfigProblem";
+import type { Console } from "../bindings/Console";
+import type { CopyRequest } from "../bindings/CopyRequest";
 import type { Counterpart } from "../bindings/Counterpart";
 import type { Cursor } from "../bindings/Cursor";
+import type { DatabaseAbout } from "../bindings/DatabaseAbout";
+import type { DatabaseAddress } from "../bindings/DatabaseAddress";
+import type { DatabaseKind } from "../bindings/DatabaseKind";
+import type { DatabaseList } from "../bindings/DatabaseList";
+import type { DatabaseTable } from "../bindings/DatabaseTable";
 import type { DebugSettings } from "../bindings/DebugSettings";
 import type { DebugState } from "../bindings/DebugState";
 import type { DirEntry } from "../bindings/DirEntry";
 import type { Done } from "../bindings/Done";
+import type { DriverStatus } from "../bindings/DriverStatus";
 import type { EditorSettings } from "../bindings/EditorSettings";
+import type { EditRequest } from "../bindings/EditRequest";
+import type { EntityDefaults } from "../bindings/EntityDefaults";
+import type { EntityDraft } from "../bindings/EntityDraft";
+import type { EntityRequest } from "../bindings/EntityRequest";
 import type { ErrorCode } from "../bindings/ErrorCode";
 import type { Event } from "../bindings/Event";
+import type { Excerpt } from "../bindings/Excerpt";
+import type { Exported } from "../bindings/Exported";
+import type { ExportRequest } from "../bindings/ExportRequest";
 import type { Expression } from "../bindings/Expression";
 import type { Extracted } from "../bindings/Extracted";
 import type { Extraction } from "../bindings/Extraction";
 import type { ExtraKind } from "../bindings/ExtraKind";
+import type { Family } from "../bindings/Family";
+import type { FileTarget } from "../bindings/FileTarget";
 import type { FrameAt } from "../bindings/FrameAt";
 import type { Frames } from "../bindings/Frames";
 import type { Generated } from "../bindings/Generated";
@@ -57,6 +86,9 @@ import type { Location } from "../bindings/Location";
 import type { GradleRequest } from "../bindings/GradleRequest";
 import type { GradleSettings } from "../bindings/GradleSettings";
 import type { GradleTools } from "../bindings/GradleTools";
+import type { Hint } from "../bindings/Hint";
+import type { MapperCompletions } from "../bindings/MapperCompletions";
+import type { MapperTables } from "../bindings/MapperTables";
 import type { MavenDefaults } from "../bindings/MavenDefaults";
 import type { MavenRequest } from "../bindings/MavenRequest";
 import type { MavenSettings } from "../bindings/MavenSettings";
@@ -64,25 +96,44 @@ import type { MavenTool } from "../bindings/MavenTool";
 import type { ModuleView } from "../bindings/ModuleView";
 import type { NewEntry } from "../bindings/NewEntry";
 import type { NewTest } from "../bindings/NewTest";
+import type { Occurrence } from "../bindings/Occurrence";
 import type { OutlineItem } from "../bindings/OutlineItem";
+import type { PackageCatalog } from "../bindings/PackageCatalog";
+import type { PackageChange } from "../bindings/PackageChange";
+import type { PackageFile } from "../bindings/PackageFile";
+import type { Plugin } from "../bindings/Plugin";
 import type { Profile } from "../bindings/Profile";
 import type { ProjectSettings } from "../bindings/ProjectSettings";
 import type { ProjectTools } from "../bindings/ProjectTools";
 import type { ProjectStatus } from "../bindings/ProjectStatus";
 import type { RenamePlan } from "../bindings/RenamePlan";
 import type { RenameStart } from "../bindings/RenameStart";
+import type { RowsRequest } from "../bindings/RowsRequest";
 import type { RunInfo } from "../bindings/RunInfo";
 import type { RunConfiguration } from "../bindings/RunConfiguration";
 import type { RunTarget } from "../bindings/RunTarget";
 import type { RunText } from "../bindings/RunText";
 import type { SaveFile } from "../bindings/SaveFile";
+import type { SchemaInfo } from "../bindings/SchemaInfo";
 import type { SearchScope } from "../bindings/SearchScope";
 import type { Selection } from "../bindings/Selection";
 import type { Settings } from "../bindings/Settings";
+import type { Signatures } from "../bindings/Signatures";
+import type { SourceDraft } from "../bindings/SourceDraft";
+import type { Spot } from "../bindings/Spot";
+import type { SqlCompletions } from "../bindings/SqlCompletions";
+import type { SqlMeaning } from "../bindings/SqlMeaning";
+import type { SqlRequest } from "../bindings/SqlRequest";
+import type { SqlRun } from "../bindings/SqlRun";
+import type { SqlStatement } from "../bindings/SqlStatement";
+import type { TextEdit } from "../bindings/TextEdit";
 import type { Step } from "../bindings/Step";
 import type { Surrounding } from "../bindings/Surrounding";
 import type { Swap } from "../bindings/Swap";
 import type { SyntaxIssue } from "../bindings/SyntaxIssue";
+import type { TableDetail } from "../bindings/TableDetail";
+import type { TableRows } from "../bindings/TableRows";
+import type { Template } from "../bindings/Template";
 import type { TestComparison } from "../bindings/TestComparison";
 import type { TestMark } from "../bindings/TestMark";
 import type { TestRequest } from "../bindings/TestRequest";
@@ -93,16 +144,26 @@ import type { TextQuery } from "../bindings/TextQuery";
 import type { ThreadInfo } from "../bindings/ThreadInfo";
 import type { Trouble } from "../bindings/Trouble";
 import type { Usages } from "../bindings/Usages";
+import type { ValueRequest } from "../bindings/ValueRequest";
 import type { Variable } from "../bindings/Variable";
 
 type None = Record<string, never>;
 type P = { project: number };
 type Run = { run: number };
 type Terminal = { terminal: number };
+type Session = P & { session: number };
 /** A repository of the project, named by its folder. */
 type Repo = { project: number; repo: string };
 /** Work that can be cancelled. The user interface counts it. */
 type Task = { task: number };
+/** A database of the project, named by its id. */
+type Source = P & { source: string };
+type InSchema = Source & { schema: string };
+type InTable = InSchema & { table: string };
+/** A file with statements, which has a connection and a transaction of its own. */
+type InConsole = Source & { console: string };
+/** Code in an editor. `source` is empty if it belongs to no database. With a `table`, it is only what follows `WHERE`. */
+type SqlCursor = InSchema & { kind: DatabaseKind; text: string; offset: number; table?: string };
 /** A line of a file or of library code, counted from 0. */
 type Line = { path: string; libraryType: string | null; line: number };
 
@@ -114,6 +175,8 @@ export interface Methods {
   /** `system`: the language of the system, for what the host has to say. */
   "settings.get": [{ system: string }, Settings];
   "settings.appearance": [{ theme: string; language: string }, Settings];
+  "settings.plugin": [{ plugin: Plugin; enabled: boolean }, Settings];
+  "settings.agents": [{ agents: AgentSettings }, Settings];
   "settings.editor": [{ editor: EditorSettings }, Settings];
   "settings.maven": [{ maven: MavenSettings }, Settings];
   "settings.gradle": [{ gradle: GradleSettings }, Settings];
@@ -130,16 +193,33 @@ export interface Methods {
   "project.configure": [P & ProjectTools, null];
   "fs.list": [P & { path: string }, DirEntry[]];
   "fs.read": [P & { path: string }, TextFile];
+  "fs.merge": [{ base: string; mine: string; disk: string }, string | null];
   "fs.write": [P & SaveFile, string];
   "fs.create": [P & { path: string; what: NewEntry; text?: string }, null];
   "fs.rename": [P & { path: string; to: string }, null];
   "fs.delete": [P & { path: string }, null];
-  "search.everywhere": [P & { query: string; scope: SearchScope }, Hit[]];
+  "search.everywhere": [P & { query: string; scope: SearchScope; includeLibraries?: boolean }, Hit[]];
+  "project.graph": [P, ClassGraph];
   "search.text": [P & TextQuery, TextMatches];
   "java.definition": [P & Cursor, Location[]];
   "java.implementations": [P & Cursor, Location[]];
   "java.references": [P & Cursor, Usages];
   "java.hover": [P & Cursor, Hover | null];
+  /** Where else the file uses the name at the cursor. */
+  "java.occurrences": [P & Cursor, Occurrence[]];
+  "java.signatures": [P & Cursor, Signatures | null];
+  /** The text of what the name stands for, or of what implements it. */
+  "java.excerpts": [P & Cursor & { implementations: boolean }, Excerpt[]];
+  "java.overridden": [P & Cursor, Location[]];
+  "java.hints": [P & Cursor, Hint[]];
+  /** The classes above and below the one at the cursor, or the one around it. */
+  "java.family": [P & Cursor, Family];
+  "java.familyOf": [P & Spot, Family];
+  /** The method at the cursor, or the one around it. */
+  "java.callable": [P & Cursor, Call];
+  "java.callers": [P & Spot, Call[]];
+  "java.impact": [P & Spot & { title: string }, Impact];
+  "java.callees": [P & Spot, Call[]];
   "java.complete": [P & Cursor, Completions];
   "java.outline": [{ text: string }, OutlineItem[]];
   "java.syntax": [{ text: string }, SyntaxIssue[]];
@@ -171,6 +251,9 @@ export interface Methods {
   "rename.apply": [P & Renaming, Done];
   "changes.undo": [P & { undo: number }, Done];
   "library.read": [P & { archive: string; type: string }, LibraryText];
+  "packages.read": [P & { path: string }, PackageFile];
+  "packages.change": [P & { path: string } & PackageChange, CodeChange];
+  "packages.catalog": [P, PackageCatalog];
   "maven.modules": [P, ModuleView[]];
   "maven.tools": [P, MavenTool[]];
   "maven.install": [None, MavenTool];
@@ -245,6 +328,72 @@ export interface Methods {
   "git.stashes": [Repo, GitStash[]];
   "git.stashed": [Repo & { id: string }, GitChange[]];
   "git.blame": [Repo & { path: string; text: string; encoding: string; lineEnds: LineEnds }, GitBlame];
+  "database.list": [P, DatabaseList];
+  /** Takes an address apart, or puts one together. */
+  "database.address": [P & ({ url: string } | { address: DatabaseAddress }), AddressParts];
+  "database.driver": [P & { draft: SourceDraft }, DriverStatus];
+  /** Downloads the driver for a kind of database from Maven Central. */
+  "database.download": [P & { kind: DatabaseKind }, null];
+  "database.test": [P & { draft: SourceDraft }, DatabaseAbout];
+  /** Returns the id. */
+  "database.save": [P & { draft: SourceDraft }, string];
+  /** Forgets what was changed, or hides one that the configuration names. */
+  "database.remove": [Source, null];
+  "database.showHidden": [P, null];
+  /** `keep`: the system should remember the password. */
+  "database.connect": [Source & { password?: string | null; keep?: boolean }, DatabaseAbout];
+  "database.disconnect": [Source, null];
+  "database.schemas": [Source, SchemaInfo[]];
+  "database.showSchemas": [Source & { schemas: string[] }, null];
+  /** Without their columns. */
+  "database.tables": [InSchema & { refresh?: boolean }, DatabaseTable[]];
+  "database.table": [InTable, TableDetail];
+  /** The statement that makes it. */
+  "database.definition": [InTable, string];
+  /** A statement to begin with. `home`: the schema that names without one mean. */
+  "database.template": [InTable & { home: string; what: Template }, string];
+  /** What follows `WHERE` to find the rows with these values, or all others. */
+  "database.condition": [InTable & { values: ColumnValue[]; not: boolean }, string];
+  "database.rows": [P & RowsRequest, TableRows];
+  /** `query`: counts what it returns instead of the rows of a table. */
+  "database.count": [P & RowsRequest & { query?: string }, number];
+  "database.value": [P & ValueRequest, Cell];
+  /** Returns the statements. */
+  "database.edit": [P & EditRequest, string[]];
+  "database.statements": [P & { text: string; kind: DatabaseKind }, SqlStatement[]];
+  "database.format": [P & { text: string; kind: DatabaseKind; from: number; to: number }, TextEdit[]];
+  "database.execute": [P & SqlRequest, SqlRun];
+  "database.cancel": [InConsole, null];
+  "database.transaction": [InConsole & { what: "manual" | "commit" | "rollback" | "automatic" }, null];
+  /** Ends the connection of a console, and with it what was not committed. */
+  "database.release": [InConsole, null];
+  "database.complete": [P & SqlCursor, SqlCompletions];
+  "database.meaning": [P & SqlCursor, SqlMeaning | null];
+  "database.consoles": [P, Console[]];
+  /** With a text it is a new one, and otherwise the one there is. */
+  "database.openConsole": [InSchema & { text?: string }, Console];
+  "database.renameConsole": [P & { path: string; name: string }, Console];
+  "database.deleteConsole": [P & { path: string }, null];
+  /** The database a file was tied to. */
+  "database.target": [P & { path: string }, FileTarget];
+  "database.sendTo": [P & { path: string; target: FileTarget | null }, null];
+  "database.export": [P & ExportRequest, Exported];
+  "database.cancelExport": [InConsole & Task, null];
+  "database.copy": [P & CopyRequest, string];
+  "database.entityDefaults": [Source & { table: string }, EntityDefaults];
+  "database.entity": [P & EntityRequest, EntityDraft];
+  /** Where the tables of a mapper are known from. It never connects to anything. */
+  "mapper.tables": [P & { path: string; text: string }, MapperTables];
+  /** What fits the SQL or an attribute at a place in a mapper, or a statement in an annotation. */
+  "mapper.complete": [P & Cursor, MapperCompletions];
+  "mapper.meaning": [P & Cursor, SqlMeaning | null];
+  "activity.clients": [P, AgentPrograms];
+  "activity.start": [P & { kind: ActivityKind }, Activity];
+  "activity.status": [P, Activity | null];
+  "activity.diff": [Session & { path: string }, ActivityDiff];
+  "activity.share": [Session & { location: SharedLocation | null }, Activity];
+  "activity.stop": [Session, Activity];
+  "activity.clear": [Session, null];
   "terminal.open": [P & { path: string; columns: number; rows: number }, number];
   "terminal.write": [Terminal & { text: string }, null];
   "terminal.resize": [Terminal & { columns: number; rows: number }, null];

@@ -13,8 +13,22 @@ impl LineMap {
     pub fn new(old: &str, new: &str) -> Self {
         let before: Vec<&str> = old.lines().map(str::trim_end).collect();
         let after: Vec<&str> = new.lines().map(str::trim_end).collect();
+        Self::from_lines(&before, &after)
+    }
+
+    /// Count the lines that have no counterpart, including changes in
+    /// whitespace and the final newline. Breakpoints deliberately ignore both.
+    pub(crate) fn counts(old: &str, new: &str) -> (usize, usize) {
+        let before: Vec<_> = old.split_inclusive('\n').collect();
+        let after: Vec<_> = new.split_inclusive('\n').collect();
+        let map = Self::from_lines(&before, &after);
+        let same = map.now.iter().flatten().count();
+        (after.len() - same, before.len() - same)
+    }
+
+    fn from_lines(before: &[&str], after: &[&str]) -> Self {
         let mut now = vec![None; before.len()];
-        for (a, b) in anchors(&before, &after) {
+        for (a, b) in anchors(before, after) {
             now[a] = Some(b as u32);
         }
         // Around lines that are the same, more of them can be. The start and the
@@ -29,14 +43,14 @@ impl LineMap {
                     Some(p) => now[p].map(|b| b as usize + 1),
                     None => edges.then_some(0),
                 };
-                grow(&before, &after, &mut now, &mut taken, a, previous);
+                grow(before, after, &mut now, &mut taken, a, previous);
             }
             for a in (0..before.len()).rev() {
                 let next = match now.get(a + 1) {
                     Some(next) => next.and_then(|b| (b as usize).checked_sub(1)),
                     None => after.len().checked_sub(1).filter(|_| edges),
                 };
-                grow(&before, &after, &mut now, &mut taken, a, next);
+                grow(before, after, &mut now, &mut taken, a, next);
             }
         }
         LineMap {
@@ -143,9 +157,112 @@ fn anchors(before: &[&str], after: &[&str]) -> Vec<(usize, usize)> {
     row
 }
 
+/// Three-way merge for an editor racing a disk change. Only propose a
+/// result for distinct line ranges. In particular an insertion at either
+/// end of another edit can belong to that edit, so leave it to the user.
+pub(crate) fn merge(base: &str, mine: &str, disk: &str) -> Option<String> {
+    if mine == disk || disk == base {
+        return Some(mine.to_owned());
+    }
+    if mine == base {
+        return Some(disk.to_owned());
+    }
+    // Bound the cost of comparing three versions, including short lines.
+    if [base, mine, disk]
+        .iter()
+        .any(|s| s.len() > 1024 * 1024 || s.lines().count() > 50_000)
+    {
+        return None;
+    }
+    #[derive(PartialEq, Eq)]
+    struct Edit {
+        start: usize,
+        end: usize,
+        text: String,
+    }
+    let original: Vec<_> = base.split_inclusive('\n').collect();
+    let mut edits = Vec::new();
+    for version in [mine, disk] {
+        let other: Vec<_> = version.split_inclusive('\n').collect();
+        let map = LineMap::from_lines(&original, &other);
+        let (mut a, mut b) = (0, 0);
+        for i in 0..=original.len() {
+            let j = if i == original.len() {
+                other.len()
+            } else if let Some(j) = map.exact(i as u32) {
+                j as usize
+            } else {
+                continue;
+            };
+            // Ambiguous repeated lines can produce crossing matches.
+            if j < b {
+                return None;
+            }
+            if a != i || b != j {
+                edits.push(Edit {
+                    start: a,
+                    end: i,
+                    text: other[b..j].concat(),
+                });
+            }
+            (a, b) = (i + 1, j + 1);
+        }
+    }
+    edits.sort_by_key(|e| (e.start, e.end));
+    edits.dedup();
+    let mut merged = String::new();
+    let mut at = 0;
+    let mut previous_insertion = None;
+    for edit in edits {
+        let insertion = edit.start == edit.end;
+        if edit.start < at
+            || (at == edit.start && previous_insertion.is_some_and(|inserted| inserted || insertion))
+        {
+            return None;
+        }
+        merged.extend(original[at..edit.start].iter().copied());
+        merged.push_str(&edit.text);
+        at = edit.end;
+        previous_insertion = Some(insertion);
+    }
+    merged.extend(original[at..].iter().copied());
+    Some(merged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinct_edits_can_be_combined_without_normalizing_the_text() {
+        let base = "one\nkeep\nthree";
+        for (mine, disk, expected) in [
+            ("1\nkeep\nthree", "one\nkeep\n3", "1\nkeep\n3"),
+            ("keep\nthree", "one\nkeep\nthree\n", "keep\nthree\n"),
+            ("zero\none\nkeep\nthree", "one\nkeep\n四 ", "zero\none\nkeep\n四 "),
+            ("1\nkeep\nthree", "1\nkeep\n三", "1\nkeep\n三"),
+            ("one\nnew\nthree", "one\nkeep\n3", "one\nnew\n3"),
+        ] {
+            assert_eq!(merge(base, mine, disk).as_deref(), Some(expected));
+            assert_eq!(merge(base, disk, mine).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn overlapping_edits_are_never_combined() {
+        let base = "a\nb\nc\n";
+        for (mine, disk) in [
+            ("A\nb\nc\n", "B\nb\nc\n"),
+            ("a\nc\n", "a\nB\nc\n"),
+            ("x\na\nb\nc\n", "y\na\nb\nc\n"),
+            ("x\na\nb\nc\n", "A\nb\nc\n"),
+            ("b\nc\n", "a\nnew\nb\nc\n"),
+            ("", "a\nb\nC\n"),
+        ] {
+            assert!(merge(base, mine, disk).is_none(), "{mine:?} and {disk:?}");
+            assert!(merge(base, disk, mine).is_none());
+        }
+    }
 
     fn map(old: &str, new: &str) -> LineMap {
         let split = |t: &str| t.split(' ').collect::<Vec<_>>().join("\n");

@@ -2,7 +2,7 @@
 // and what a commit has changed.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Cloud, CloudDownload, Copy, GitBranch, GitCommitHorizontal, Search, Server, Tag, X } from "lucide-react";
+import { Branch as BranchIcon, ChevronDown, ChevronRight, Cloud, Commit, Copy, Fetch, Search, Tag, X } from "../icons";
 import type { GitBranch as Branch } from "../bindings/GitBranch";
 import type { GitChange } from "../bindings/GitChange";
 import type { GitCommit } from "../bindings/GitCommit";
@@ -77,7 +77,7 @@ function Labels({ labels, max = Infinity }: { labels: GitLabel[]; max?: number }
     <>
       {shown.map(({ kind, name }) => {
         const twin = twins.get(name);
-        return <span key={kind + name} className={`label label-${kind} ${name.length < 12 ? "short" : ""}`} title={twin ? `${name}\n${t("git.inStep", { name: twin })}` : name}>{twin && <Cloud size={10} />}{name}</span>;
+        return <span key={kind + name} className={`label label-${kind} ${name.length < 12 ? "short" : ""}`} title={twin ? `${name}\n${t("git.inStep", { name: twin })}` : name}>{twin && <Cloud />}{name}</span>;
       })}
       {more.length > 0 && <span className="label label-remote short" title={more.map(({ name }) => name).join("\n")}>+{more.length}</span>}
     </>
@@ -193,11 +193,11 @@ export function Log({ view }: { view: LogView }) {
       )}
       <div className="log-commits">
         <div className="log-filters">
-          <div className="field"><Search size={13} className="tone-plain" /><input value={view.text} placeholder={t("git.searchText")} spellCheck={false} onChange={(e) => change({ text: e.target.value })} /></div>
+          <div className="field"><Search className="tone-plain" /><input value={view.text} placeholder={t("git.searchText")} spellCheck={false} onChange={(e) => change({ text: e.target.value })} /></div>
           <div className="field narrow"><input value={view.author} placeholder={t("git.searchAuthor")} spellCheck={false} onChange={(e) => change({ author: e.target.value })} /></div>
-          {view.revision && <button type="button" className="chip" onClick={() => change({ revision: "" })}><span>{view.revision.split("..").map(short).join("..")}</span> <X size={12} /></button>}
+          {view.revision && <button type="button" className="chip" onClick={() => change({ revision: "" })}><span>{view.revision.split("..").map(short).join("..")}</span> <X size={14} /></button>}
           {repositories > 1 && <span className="faint">{repo.name}</span>}
-          {view.path === null && <div className="tools"><IconButton icon={CloudDownload} label={t("git.fetch")} onClick={() => run(view.repo, { kind: "fetch" })} /></div>}
+          {view.path === null && <div className="tools"><IconButton icon={Fetch} label={t("git.fetch")} onClick={() => run(view.repo, { kind: "fetch" })} /></div>}
         </div>
         <Rows
           items={commits ?? []} selected={at} tabIndex={0} onKeyDown={keyDown} onEnd={more} className="commits" empty={commits && <p className="empty">{t(isFiltered || view.revision ? "git.noCommitFound" : "git.noCommits")}</p>}
@@ -221,7 +221,7 @@ export function Log({ view }: { view: LogView }) {
       </div>
       <Splitter reversed size={detail} min={200} max={760} onChange={setDetail} />
       <div className="log-details" style={{ width: detail }}>
-        {view.selected ? <Details key={view.selected} view={view} id={view.selected} known={commit} onMenu={setMenu} /> : <Empty icon={GitCommitHorizontal}>{t("git.noneSelected")}</Empty>}
+        {view.selected ? <Details key={view.selected} view={view} id={view.selected} known={commit} onMenu={setMenu} /> : <Empty icon={Commit}>{t("git.noneSelected")}</Empty>}
       </div>
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
@@ -279,7 +279,7 @@ function Details({ view, id, known, onMenu }: { view: LogView; id: string; known
         <p className="commit-who"><b>{commit.author}</b> <span className="faint">{commit.email}</span> · {exactly(commit.time)}</p>
         {(committer !== commit.author || Math.abs(committed - commit.time) > 60) && <p className="commit-who faint">{t("git.committedBy", { name: committer, time: exactly(committed) })}</p>}
         <p className="commit-who">
-          <button type="button" className="link mono" title={t("git.copyId")} onClick={() => void navigator.clipboard.writeText(id)}>{short(id)} <Copy size={11} /></button>
+          <button type="button" className="link mono" title={t("git.copyId")} onClick={() => void navigator.clipboard.writeText(id)}>{short(id)} <Copy size={12} /></button>
           {commit.parents.length > 0 && <span className="faint">{t("git.parents")}</span>}
           {commit.parents.map((parent) => <button key={parent} type="button" className="link mono" onClick={() => changeView(view.id, { selected: parent })}>{short(parent)}</button>)}
         </p>
@@ -329,7 +329,7 @@ function Refs({ view, repo, refs, onMenu }: { view: LogView; repo: GitRepository
     if (!next.delete(key)) next.add(key);
     return next;
   });
-  const icons = { local: GitBranch, remote: Server, tag: Tag };
+  const icons = { local: BranchIcon, remote: Cloud, tag: Tag };
   return (
     <>
       <div className={`row all ${view.revision === "" ? "selected" : ""}`} onClick={() => changeView(view.id, { revision: "" })}><span className="name">{t("git.allBranches")}</span></div>
@@ -340,7 +340,7 @@ function Refs({ view, repo, refs, onMenu }: { view: LogView; repo: GitRepository
             const Icon = icons[row.icon];
             return (
               <div key={row.key} className="row group" style={{ ...style, paddingLeft: 6 }} onClick={() => toggle(row.key)}>
-                <span className="chevron">{row.open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
+                <span className="chevron">{row.open ? <ChevronDown /> : <ChevronRight />}</span>
                 <Icon className="icon tone-plain" size={13} /> <span className="name">{row.label}</span> <span className="count">{row.count}</span>
               </div>
             );

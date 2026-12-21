@@ -6,6 +6,8 @@ import { isConfig } from "../editor/config";
 import { markOf, repositoryOf, useGit } from "../git";
 import { extensionOf, isMac } from "../host/platform";
 import { type Key, t } from "../i18n";
+import { tablesOf } from "../mappers";
+import { isSql } from "../sqlRuns";
 import type { MenuItem, Tab } from "../state";
 
 /** A right click outside of the selection puts the cursor there, as in IDEA. */
@@ -55,9 +57,17 @@ export function editorMenu(tab: Tab, view: EditorView): MenuItem[] {
     action("implementations");
     action("usages");
     if (isOwn) action("test");
+  } else if (isSql(tab)) {
+    action("runSql");
+    action("runAllSql");
+    action("explainSql");
+    next();
+    action("definition", { label: "database.rows" });
   } else if (isOwn && isConfig(tab.path)) {
     action("definition");
     action("usages");
+  } else if (isOwn && tablesOf(tab.path)) {
+    action("definition");
   }
   next();
   const keys = (letter: string) => (isMac ? `⌘${letter}` : `Ctrl+${letter}`);
@@ -65,10 +75,11 @@ export function editorMenu(tab: Tab, view: EditorView): MenuItem[] {
   add({ label: t("editor.cut"), hint: keys("X"), disabled: !canWrite, run: () => clipboard(view, "cut") });
   add({ label: t("editor.copy"), hint: keys("C"), run: () => clipboard(view, "copy") });
   add({ label: t("editor.paste"), hint: keys("V"), disabled: !canWrite, run: () => clipboard(view, "paste") });
-  if (isJava && canWrite) {
+  if (actions.find((a) => a.id === "shareLocation")?.when?.()) action("shareLocation");
+  if ((isJava || isSql(tab)) && canWrite) {
     next();
     action("reformat", { label: hasSelection ? "editor.reformatSelection" : undefined });
-    action("optimizeImports");
+    if (isJava) action("optimizeImports");
   }
   if (isJava && isOwn) {
     next();

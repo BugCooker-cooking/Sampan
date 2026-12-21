@@ -1,28 +1,26 @@
-import { useEffect, useState } from "react";
+import type { Access } from "../bindings/Access";
 import type { OutlineItem } from "../bindings/OutlineItem";
-import { activeTab, reveal, textOf } from "../editor/documents";
-import { isJava } from "../editor/languages";
-import { call } from "../host/api";
+import { reveal } from "../editor/documents";
 import { useT } from "../i18n";
+import { type Icon, PackageMark, PrivateMark, ProtectedMark, PublicMark, StructureTool } from "../icons";
+import { useOutline } from "../outline";
 import { useStore } from "../state";
-import { KindBadge, Rows } from "./common";
+import { Empty, Rows } from "./common";
+import { TypeSign } from "./EntryIcon";
+import { Hide } from "./Hide";
 import { PanelHeader } from "./PanelHeader";
 
-/** What the active file declares. It follows the text with a short delay. */
-export function useOutline(): OutlineItem[] {
-  const active = useStore((s) => s.active);
-  // The syntax is checked after every change, which makes a good signal.
-  const checked = useStore((s) => (s.active ? s.syntax[s.active] : undefined));
-  const [items, setItems] = useState<OutlineItem[]>([]);
-  useEffect(() => {
-    const tab = activeTab();
-    const text = tab && isJava(tab.path, tab.libraryType) ? textOf(tab.id) : undefined;
-    if (text === undefined) return setItems([]);
-    let current = true;
-    void call("java.outline", { text }).then((found) => current && setItems(found), () => {});
-    return () => void (current = false);
-  }, [active, checked]);
-  return items;
+const marks: Record<Access, Icon> = { public: PublicMark, protected: ProtectedMark, package: PackageMark, private: PrivateMark };
+
+/** The sign of a declaration, and beside it who may use it. */
+export function DeclarationSign({ item, withAccess = false }: { item: OutlineItem; withAccess?: boolean }) {
+  const Mark = marks[item.access];
+  return (
+    <>
+      <span className={`declaration ${item.isStatic ? "is-static" : ""}`}><TypeSign kind={item.kind} nature={item.nature ?? null} /></span>
+      {withAccess && <Mark className="access" size={12} />}
+    </>
+  );
 }
 
 export function Structure() {
@@ -32,13 +30,13 @@ export function Structure() {
   const inside = items.findLastIndex((item) => item.span.line < line);
   return (
     <section className="panel">
-      <PanelHeader title={t("panel.structure")} />
+      <PanelHeader title={t("panel.structure")}><Hide side="left" /></PanelHeader>
       <Rows
-        items={items} selected={inside}
+        items={items} selected={inside} empty={<Empty icon={StructureTool}>{t("structure.none")}</Empty>}
         render={(item, i, style) => (
           <div key={i} className={`row ${i === inside ? "selected" : ""}`} style={{ ...style, paddingLeft: 10 + item.depth * 15 }} onClick={() => reveal(item.span)}>
-            <KindBadge kind={item.kind} />
-            <span className="name">{item.name}</span>
+            <DeclarationSign item={item} withAccess />
+            <span className={`name ${item.isDeprecated ? "deprecated" : ""}`}>{item.name}</span>
             <span className="detail">{item.detail}</span>
           </div>
         )}

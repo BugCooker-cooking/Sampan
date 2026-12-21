@@ -22,6 +22,7 @@ pub enum RunKind {
     #[default]
     Application,
     SpringBoot,
+    Tomcat,
     Junit,
     Maven,
     Gradle,
@@ -72,7 +73,11 @@ pub struct RunConfiguration {
     pub jdk: Option<PathBuf>,
     /// Application and Spring Boot: compiled before it starts.
     pub build_first: bool,
-    /// Remote: where the program waits for the debugger.
+    /// A standalone Tomcat distribution. The web application is in the project.
+    pub tomcat_home: String,
+    pub artifact: String,
+    pub context_path: String,
+    /// Remote: where the program waits for the debugger. Tomcat uses port for HTTP.
     pub host: String,
     pub port: u16,
 }
@@ -99,6 +104,9 @@ impl Default for RunConfiguration {
             build_first: true,
             host: "localhost".to_owned(),
             port: 5005,
+            tomcat_home: String::new(),
+            artifact: String::new(),
+            context_path: "/".into(),
         }
     }
 }
@@ -165,7 +173,7 @@ pub fn cleaned(list: Vec<RunConfiguration>) -> Vec<RunConfiguration> {
             host => host.to_owned(),
         };
         if c.port == 0 {
-            c.port = 5005;
+            c.port = if c.kind == RunKind::Tomcat { 8080 } else { 5005 };
         }
         let base = c.name.trim().to_owned();
         let base = if base.is_empty() { default_name(&c) } else { base };
@@ -196,6 +204,7 @@ fn default_name(c: &RunConfiguration) -> String {
         RunKind::Junit if !c.test_class.is_empty() => simple_name(&c.test_class).to_owned(),
         RunKind::Maven if !c.command.trim().is_empty() => format!("mvn {}", c.command.trim()),
         RunKind::Gradle if !c.command.trim().is_empty() => format!("gradle {}", c.command.trim()),
+        RunKind::Tomcat => format!("Tomcat :{}", c.port),
         RunKind::Remote => format!("{}:{}", c.host.trim(), c.port),
         _ => "Unnamed".to_owned(),
     }
@@ -249,6 +258,7 @@ impl Project {
                 };
                 self.run_gradle_with(&request, Some((&config.name, &launch)))
             }
+            RunKind::Tomcat => self.run_tomcat(&config, launch, debug),
             RunKind::Remote => {
                 let address = format!("{}:{}", config.host, config.port);
                 self.attach_with(&address, Some((config.id.clone(), config.name.clone())))

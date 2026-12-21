@@ -9,4 +9,4 @@ expected: string | null,
 /**
  * The breakpoints of this file that are still there, and their lines.
  */
-breakpoints: Array<[number, number]> | null, };
+breakpoints: Array<[number, number]> | null, createOnly: boolean, };

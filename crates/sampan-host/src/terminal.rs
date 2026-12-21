@@ -1,21 +1,46 @@
 //! Terminals, so that Git, Claude Code and the rest run inside the IDE.
 
-use crate::Shared;
 use crate::error::{ErrorCode, HostError, Result};
 use crate::event::Event;
 use crate::run::Utf8Stream;
+use crate::{Project, Shared};
 use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Weak, mpsc};
+use std::time::Duration;
 
 struct Terminal {
+    project: u32,
+    owner: Weak<Project>,
+    pid: Option<u32>,
     master: Box<dyn MasterPty + Send>,
-    input: Box<dyn Write + Send>,
+    input: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+}
+
+impl Terminal {
+    fn close(mut self) {
+        // The login shell and the foreground job can have separate process
+        // groups. Closing the shell alone leaves a CLI waiting on the PTY.
+        #[cfg(unix)]
+        if let Some(foreground) = self.master.process_group_leader()
+            && Some(foreground as u32) != self.pid
+        {
+            crate::run::kill_tree(foreground as u32, true);
+        }
+        if let Some(pid) = self.pid {
+            crate::run::kill_tree(pid, true);
+            // The process handle also works if taskkill was unavailable.
+            #[cfg(windows)]
+            let _ = self.killer.kill();
+        } else {
+            let _ = self.killer.kill();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -29,7 +54,17 @@ fn failed(e: impl std::fmt::Display) -> HostError {
 }
 
 impl Terminals {
-    pub fn open(&self, shared: &Arc<Shared>, dir: &Path, columns: u16, rows: u16) -> Result<u32> {
+    pub(crate) fn open(
+        &self,
+        project: &Arc<Project>,
+        dir: &Path,
+        columns: u16,
+        rows: u16,
+        mut command: CommandBuilder,
+    ) -> Result<u32> {
+        if !dir.is_dir() {
+            return Err(HostError::not_found(dir.display()));
+        }
         let size = PtySize {
             rows: rows.max(2),
             cols: columns.max(10),
@@ -37,26 +72,36 @@ impl Terminals {
             pixel_height: 0,
         };
         let pair = native_pty_system().openpty(size).map_err(failed)?;
-        let mut command = shell(shared);
         command.cwd(dir);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "Sampan");
-        let mut child = pair.slave.spawn_command(command).map_err(failed)?;
-        drop(pair.slave);
         let mut output = pair.master.try_clone_reader().map_err(failed)?;
         let input = pair.master.take_writer().map_err(failed)?;
+        let mut open = self.open.lock();
+        if project.is_closed() {
+            return Err(HostError::new(ErrorCode::Gone, "the project has closed"));
+        }
+        let mut child = pair.slave.spawn_command(command).map_err(failed)?;
+        drop(pair.slave);
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.open.lock().insert(
+        open.insert(
             id,
             Terminal {
+                project: project.id,
+                owner: Arc::downgrade(project),
+                pid: child.process_id(),
                 master: pair.master,
-                input,
+                input: Arc::new(Mutex::new(input)),
                 killer: child.clone_killer(),
             },
         );
 
-        let shared = shared.clone();
+        drop(open);
+        let shared = project.shared.clone();
+        let sink = shared.sink.clone();
+        let project = Arc::downgrade(project);
+        let (finished, drained) = mpsc::channel();
         std::thread::spawn(move || {
             let mut decoder = Utf8Stream::default();
             let mut buffer = [0u8; 16 * 1024];
@@ -66,23 +111,37 @@ impl Terminals {
                 }
                 let text = decoder.push(&buffer[..n]);
                 if !text.is_empty() {
-                    shared.sink.send(Event::TerminalOutput { terminal: id, text });
+                    sink.send(Event::TerminalOutput { terminal: id, text });
                 }
             }
-            let _ = child.wait();
-            shared.terminals.open.lock().remove(&id);
-            shared.sink.send(Event::TerminalClosed { terminal: id });
+            let _ = finished.send(());
+        });
+        // Wait independently of the reader. A background job can hold on
+        // to the slave long after its parent has exited, and ConPTY may
+        // need the master to be dropped before the reader sees EOF.
+        std::thread::spawn(move || {
+            let code = child.wait().ok().map(|status| status.exit_code());
+            let terminal = shared.terminals.open.lock().remove(&id);
+            if let Some(project) = project.upgrade() {
+                project.terminal_ended(id);
+            }
+            drop(terminal);
+            let _ = drained.recv_timeout(Duration::from_millis(500));
+            shared.sink.send(Event::TerminalClosed { terminal: id, code });
         });
         Ok(id)
     }
 
     pub fn write(&self, id: u32, text: &str) -> Result<()> {
-        let mut open = self.open.lock();
-        let terminal = open
-            .get_mut(&id)
+        let input = self
+            .open
+            .lock()
+            .get(&id)
+            .map(|t| t.input.clone())
             .ok_or_else(|| HostError::not_found("the terminal"))?;
-        terminal.input.write_all(text.as_bytes())?;
-        Ok(terminal.input.flush()?)
+        let mut input = input.lock();
+        input.write_all(text.as_bytes())?;
+        Ok(input.flush()?)
     }
 
     pub fn resize(&self, id: u32, columns: u16, rows: u16) -> Result<()> {
@@ -100,31 +159,56 @@ impl Terminals {
     }
 
     pub fn close(&self, id: u32) {
-        if let Some(mut terminal) = self.open.lock().remove(&id) {
-            let _ = terminal.killer.kill();
+        let terminal = self.open.lock().remove(&id);
+        if let Some(terminal) = terminal {
+            let owner = terminal.owner.upgrade();
+            terminal.close();
+            if let Some(project) = owner {
+                project.terminal_ended(id);
+            }
+        }
+    }
+
+    pub(crate) fn close_project(&self, project: u32) {
+        let terminals: Vec<_> = self.open.lock().extract_if(|_, t| t.project == project).collect();
+        for (_, terminal) in terminals {
+            terminal.close();
         }
     }
 
     pub fn close_all(&self) {
-        for (_, mut terminal) in self.open.lock().drain() {
-            let _ = terminal.killer.kill();
+        let terminals = std::mem::take(&mut *self.open.lock());
+        for (_, terminal) in terminals {
+            terminal.close();
         }
     }
 }
 
-fn shell(shared: &Shared) -> CommandBuilder {
-    if cfg!(windows) {
+pub(crate) fn shell(shared: &Shared) -> CommandBuilder {
+    let mut command = if cfg!(windows) {
         let machine = shared.machine();
         let installed = |name: &str| machine.path_dirs().iter().any(|d| d.join(name).is_file());
-        return CommandBuilder::new(if installed("pwsh.exe") {
+        CommandBuilder::new(if installed("pwsh.exe") {
             "pwsh.exe"
         } else {
             "powershell.exe"
-        });
+        })
+    } else {
+        let shell = shared.machine().var("SHELL").unwrap_or("/bin/sh").to_owned();
+        let mut command = CommandBuilder::new(shell);
+        // A login shell reads the profile that sets up `PATH`.
+        command.arg("-l");
+        command
+    };
+    // Sampan itself might have been started by another agent terminal.
+    for name in [
+        "SAMPAN_AGENT_URL",
+        "SAMPAN_MCP_URL",
+        "SAMPAN_AGENT_TOKEN",
+        "SAMPAN_AGENT_CONFIG",
+        "SAMPAN_AGENT_EXE",
+    ] {
+        command.env_remove(name);
     }
-    let shell = shared.machine().var("SHELL").unwrap_or("/bin/sh").to_owned();
-    let mut command = CommandBuilder::new(shell);
-    // A login shell reads the profile that sets up `PATH`.
-    command.arg("-l");
     command
 }

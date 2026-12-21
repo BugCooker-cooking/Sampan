@@ -1,24 +1,17 @@
-import type { CSSProperties } from "react";
-import { FolderOpen, GitBranch, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BranchPlus, GearTool, type Icon, OpenFolder, PluginsTool, ProjectTool, Search, X } from "../icons";
 import { call } from "../host/api";
 import { folderOf, pickFolder } from "../host/platform";
 import { useT } from "../i18n";
 import { report, set, useStore } from "../state";
 import { openProject } from "../sync";
-import { IconButton, Logo } from "./common";
+import { Empty, IconButton, Logo, Monogram } from "./common";
 import { projectName, shortPath } from "./Dialogs";
 
 export async function chooseProject(title: string): Promise<void> {
   const path = await pickFolder(title);
   if (path) await openProject(path);
   else if (path === undefined) set({ dialog: { kind: "folder", title, done: (chosen) => void openProject(chosen).catch(report) } });
-}
-
-/** A project is known by its first letter, in a colour of its own that stays the same. */
-function Monogram({ name }: { name: string }) {
-  const letter = [...name].find((c) => /[\p{L}\p{N}]/u.test(c))?.toUpperCase() ?? "?";
-  const lane = [...name].reduce((sum, c) => (sum * 31 + (c.codePointAt(0) ?? 0)) % 997, 7) % 7;
-  return <span className="monogram" style={{ "--tone": `var(--lane-${lane})` } as CSSProperties}>{letter}</span>;
 }
 
 /** Water under the boat, as in the logo. It does not move. */
@@ -32,37 +25,98 @@ function River() {
   );
 }
 
+/** A large button for the first steps, with what it does. */
+function FirstStep({ icon: Icon, title, hint, onClick }: { icon: Icon; title: string; hint: string; onClick: () => void }) {
+  return (
+    <button type="button" className="first-step" onClick={onClick}>
+      <span className="empty-icon"><Icon size={22} /></span>
+      <strong>{title}</strong>
+      <small>{hint}</small>
+    </button>
+  );
+}
+
+function Recent({ paths }: { paths: string[] }) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState(0);
+  const wanted = query.trim().toLowerCase();
+  const shown = paths.filter((path) => path.toLowerCase().includes(wanted));
+  const at = Math.min(chosen, shown.length - 1);
+  const start = (path: string) => void openProject(path).catch(report);
+  const keyDown = (e: React.KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step && shown.length > 0) setChosen((at + step + shown.length) % shown.length);
+    else if (e.key === "Enter" && !e.nativeEvent.isComposing && shown[at]) start(shown[at]);
+    else if (e.key === "Escape" && query) setQuery("");
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <>
+      <header className="welcome-bar" data-tauri-drag-region>
+        <label className="field">
+          <Search />
+          <input
+            autoFocus value={query} placeholder={t("welcome.search")} spellCheck={false} onKeyDown={keyDown}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setChosen(0);
+            }}
+          />
+        </label>
+        <button type="button" className="button primary" onClick={() => void chooseProject(t("app.choose")).catch(report)}><OpenFolder /> {t("app.open")}</button>
+        <button type="button" className="button" onClick={() => set({ dialog: { kind: "clone" } })}><BranchPlus /> {t("git.cloneDots")}</button>
+      </header>
+      <ul className="welcome-recent">
+        {shown.map((path, i) => (
+          <li key={path} className={i === at ? "chosen" : ""} onMouseEnter={() => setChosen(i)}>
+            <button type="button" className="recent" title={path} onClick={() => start(path)}>
+              <Monogram name={projectName(path)} />
+              <span className="recent-text"><strong>{projectName(path)}</strong><small>{shortPath(folderOf(path))}</small></span>
+            </button>
+            <IconButton icon={X} label={t("app.remove")} onClick={() => void call("settings.forgetRecent", { path }).then((settings) => set({ settings }), report)} />
+          </li>
+        ))}
+        {shown.length === 0 && <li className="nothing"><Empty icon={Search}>{t("welcome.none", { text: query })}</Empty></li>}
+      </ul>
+    </>
+  );
+}
+
 export function Welcome() {
   const t = useT();
   const recent = useStore((s) => s.settings.recent);
+  const version = useStore((s) => s.info?.version);
+  useEffect(() => {
+    if (!version) call("app.info", {}).then((info) => set({ info }), () => {});
+  }, [version]);
   return (
-    <main className="welcome" data-tauri-drag-region>
-      <div className="welcome-box">
-        <Logo size={64} />
-        <h1>Sampan</h1>
-        <p className="tagline">{t("app.tagline")}</p>
-        <div className="welcome-actions">
-          <button type="button" className="button primary big" onClick={() => void chooseProject(t("app.choose")).catch(report)}><FolderOpen size={16} /> {t("app.open")}</button>
-          <button type="button" className="button big" onClick={() => set({ dialog: { kind: "clone" } })}><GitBranch size={15} /> {t("git.cloneDots")}</button>
+    <main className="welcome">
+      <aside className="welcome-side" data-tauri-drag-region>
+        <div className="welcome-brand">
+          <Logo size={46} />
+          <div><h1>Sampan</h1>{version && <small>{version}</small>}</div>
         </div>
-        {recent.length > 0 && (
-          <section className="welcome-recent">
-            <h2>{t("app.recent")}</h2>
-            <ul>
-              {recent.map((path) => (
-                <li key={path}>
-                  <button type="button" className="recent" title={path} onClick={() => void openProject(path).catch(report)}>
-                    <Monogram name={projectName(path)} />
-                    <span className="recent-text"><strong>{projectName(path)}</strong><small>{shortPath(folderOf(path))}</small></span>
-                  </button>
-                  <IconButton icon={X} label={t("app.remove")} onClick={() => void call("settings.forgetRecent", { path }).then((settings) => set({ settings }), report)} />
-                </li>
-              ))}
-            </ul>
-          </section>
+        <nav>
+          <button type="button" className="active"><ProjectTool /> {t("welcome.projects")}</button>
+          <button type="button" onClick={() => set({ dialog: { kind: "settings" } })}><GearTool /> {t("welcome.customize")}</button>
+          <button type="button" onClick={() => set({ dialog: { kind: "settings", plugins: true } })}><PluginsTool /> {t("plugins.title")}</button>
+        </nav>
+        <River />
+      </aside>
+      <section className="welcome-main">
+        {recent.length > 0 ? <Recent paths={recent} /> : (
+          <div className="welcome-first" data-tauri-drag-region>
+            <Logo size={76} />
+            <h2>{t("app.tagline")}</h2>
+            <div>
+              <FirstStep icon={OpenFolder} title={t("app.open")} hint={t("welcome.openHint")} onClick={() => void chooseProject(t("app.choose")).catch(report)} />
+              <FirstStep icon={BranchPlus} title={t("git.cloneDots")} hint={t("welcome.cloneHint")} onClick={() => set({ dialog: { kind: "clone" } })} />
+            </div>
+          </div>
         )}
-      </div>
-      <River />
+      </section>
     </main>
   );
 }

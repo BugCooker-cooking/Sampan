@@ -10,8 +10,10 @@ import {
   keymap, lineNumbers, rectangularSelection,
 } from "@codemirror/view";
 import { t } from "../i18n";
+import { ChevronDown, ChevronRight } from "../icons";
 import { undoRefactoring } from "../refactoring";
-import { set, type Tab } from "../state";
+import { isSql } from "../sqlRuns";
+import { get, set, type Tab } from "../state";
 import { blameSupport } from "./blame";
 import { changeBars } from "./changes";
 import { conflictSupport } from "./conflicts";
@@ -19,26 +21,33 @@ import { debugSupport } from "./debug";
 import { changed, isFromDisk, isRewriting } from "./documents";
 import { configSupport, isConfig } from "./config";
 import { escapedCharacters } from "./escapes";
-import { javaSupport, xmlSupport } from "./java";
+import { javaSupport } from "./java";
 import { indentGuides } from "./guides";
 import { whitespace } from "./look";
 import { isJava } from "./languages";
+import { widening } from "./moves";
+import { xmlSupport } from "./mapper";
 import { problemsFor } from "./problems";
+import { sqlSupport } from "./sql";
+import { stripe } from "./stripe";
+import { tips } from "./tips";
 import { theme } from "./theme";
+
+export function followCursor(state: EditorState): void {
+  const head = state.selection.main.head;
+  const line = state.doc.lineAt(head);
+  const column = head - line.from + 1;
+  const last = get().cursor;
+  if (last.line !== line.number || last.column !== column) set({ cursor: { line: line.number, column } });
+}
 
 function follow(tab: Tab): Extension {
   return EditorView.updateListener.of((update) => {
     if (update.docChanged && !update.transactions.every(isFromDisk)) changed(tab.id);
-    if (update.docChanged || update.selectionSet || update.startState !== update.state) {
-      const head = update.state.selection.main.head;
-      const line = update.state.doc.lineAt(head);
-      set({ cursor: { line: line.number, column: head - line.from + 1 } });
-    }
+    // A hidden editor can still finish parsing after a comparison is shown.
+    if (tab.id === get().active && (update.docChanged || update.selectionSet)) followCursor(update.state);
   });
 }
-
-const chevron = (path: string) =>
-  `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
 
 /** The arrows that fold code. Those of open blocks only show while the mouse is near, those of folded ones always. */
 const folding = foldGutter({
@@ -46,7 +55,7 @@ const folding = foldGutter({
     const marker = document.createElement("span");
     marker.className = `fold-marker ${open ? "open" : "folded"}`;
     marker.title = t(open ? "editor.fold" : "editor.unfold");
-    marker.innerHTML = chevron(open ? "m6 9 6 6 6-6" : "m9 18 6-6-6-6");
+    marker.innerHTML = (open ? ChevronDown : ChevronRight).markup(13);
     return marker;
   },
 });
@@ -76,6 +85,8 @@ export const readingExtensions = (text: string, language: Extension): Extension 
   language,
   keymap.of([...searchKeymap, ...defaultKeymap]),
   EditorState.readOnly.of(true),
+  EditorView.editable.of(false),
+  EditorView.contentAttributes.of({ tabindex: "0" }),
   phrases(),
   theme,
 ];
@@ -107,6 +118,7 @@ export function extensionsFor(tab: Tab, text: string, language: Extension): Exte
     bracketMatching(),
     closeBrackets(),
     rectangularSelection(),
+    widening,
     highlightActiveLine(),
     highlightActiveLineGutter(),
     highlightSelectionMatches({ minSelectionLength: 2 }),
@@ -115,9 +127,12 @@ export function extensionsFor(tab: Tab, text: string, language: Extension): Exte
     isJava(tab.path, tab.libraryType) ? javaSupport(tab)
     : tab.path.endsWith(".xml") ? xmlSupport(tab)
     : isConfig(tab.path) && !tab.libraryType ? configSupport(tab)
+    : isSql(tab) ? sqlSupport(tab)
     : [],
     tab.path.endsWith(".properties") ? escapedCharacters : [],
     problemsFor(tab),
+    tips,
+    tab.comparison ? [] : stripe(tab),
     keymap.of([
       { key: "Mod-/", run: toggleComment },
       { key: "Mod-d", run: copyLineDown },

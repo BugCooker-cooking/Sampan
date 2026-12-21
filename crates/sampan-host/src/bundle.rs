@@ -204,7 +204,7 @@ fn entries(text: &str) -> Vec<Entry> {
 }
 
 /// What a key or value means: escapes replaced, and lines that go on joined.
-fn unescape(raw: &str) -> String {
+pub(crate) fn unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let mut high: Option<u16> = None;

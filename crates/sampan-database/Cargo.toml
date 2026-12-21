@@ -1,0 +1,19 @@
+[package]
+name = "sampan-database"
+description = "Looks into databases, through the JDBC drivers a Java project has anyway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+sampan-toolchain.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

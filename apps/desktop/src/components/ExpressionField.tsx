@@ -42,7 +42,8 @@ interface Props {
   onBlur?: (text: string) => void;
 }
 
-const look = EditorView.theme({
+/** How a field of one line looks that holds code. */
+export const lineLook = EditorView.theme({
   "&": { color: "var(--text)", fontSize: "12px", backgroundColor: "transparent" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.5", fontVariantLigatures: "none", overflowX: "auto", scrollbarWidth: "none" },
@@ -85,7 +86,7 @@ export function ExpressionField(props: Props) {
       state: EditorState.create({
         doc: value,
         extensions: [
-          java(), highlighting, floating, look, history(), drawSelection(), closeBrackets(), bracketMatching(),
+          java(), highlighting, floating, lineLook, history(), drawSelection(), closeBrackets(), bracketMatching(),
           placeholder ? hint(placeholder) : [],
           // A single line, whatever is pasted.
           EditorView.clipboardInputFilter.of((text) => text.replace(/\s*\n\s*/g, " ")),

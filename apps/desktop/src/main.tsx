@@ -4,24 +4,27 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { startShortcuts } from "./actions";
 import { App } from "./App";
-import { saveAll } from "./editor/documents";
+import { mayCloseAll, saveAll } from "./editor/documents";
 import { call, connect, inDesktopApp, startupFolder } from "./host/api";
 import { isMac } from "./host/platform";
 import { languageOf, t } from "./i18n";
 import { report, set, toast } from "./state";
 import { openProject, startSync } from "./sync";
+import { startTooltips } from "./tooltips";
 
 /** Saves what was typed in the last second before the window goes away. */
 async function saveOnClose(): Promise<void> {
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  await getCurrentWindow().onCloseRequested(async () => {
+  await getCurrentWindow().onCloseRequested(async (event) => {
     await saveAll();
+    if (!(await mayCloseAll())) event.preventDefault();
   });
 }
 
 async function start(): Promise<void> {
   startSync();
   startShortcuts();
+  startTooltips();
   if (inDesktopApp) await saveOnClose();
   await connect();
   set({ settings: await call("settings.get", { system: languageOf("") }) });

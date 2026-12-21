@@ -100,7 +100,7 @@ const IN_EXPRESSIONS: &[&str] = &["new", "this", "super", "true", "false", "null
 
 /// Scores `name` for what was typed. Capitals match the starts of words:
 /// `gOI` finds `getOrderItems`.
-fn fit(typed: &str, name: &str) -> Option<i32> {
+pub(crate) fn fit(typed: &str, name: &str) -> Option<i32> {
     if typed.is_empty() {
         return Some(0);
     }

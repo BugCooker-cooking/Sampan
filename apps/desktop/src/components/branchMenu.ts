@@ -3,7 +3,7 @@
 import type { GitBranch } from "../bindings/GitBranch";
 import type { GitRefs } from "../bindings/GitRefs";
 import type { GitRepository } from "../bindings/GitRepository";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import { act, checkName, choose, deleteBranch, newBranch, run, showLog, showPush } from "../git";
 import type { useT } from "../i18n";
 import { ask, type Answers, type MenuItem, report } from "../state";

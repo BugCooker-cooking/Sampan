@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronRight, CircleHelp, LoaderCircle, TriangleAlert } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleHelp, Spinner, TriangleAlert } from "../icons";
 import type { Conflict } from "../bindings/Conflict";
 import type { ExtraKind } from "../bindings/ExtraKind";
 import type { RenamePlan } from "../bindings/RenamePlan";
@@ -132,15 +132,15 @@ export function Rename({ start, x, y }: { start: RenameStart; x: number; y: numb
         </div>
       )}
       {isNew && now?.moves.map(([from, to]) => (
-        <p key={from} className="move"><FileIcon name={from} kind={from.endsWith(".java") ? "class" : null} /> {baseName(from)} <ArrowRight size={12} /> {baseName(to)}</p>
+        <p key={from} className="move"><FileIcon name={from} kind={from.endsWith(".java") ? "class" : null} /> {baseName(from)} <ArrowRight size={14} /> {baseName(to)}</p>
       ))}
       {conflicts.length > 0 && (
         <ul className="conflicts">
-          {conflicts.slice(0, SHOWN_CONFLICTS).map((conflict, i) => <li key={i}><TriangleAlert size={13} /><span>{label(conflict)}{where(conflict)}</span></li>)}
+          {conflicts.slice(0, SHOWN_CONFLICTS).map((conflict, i) => <li key={i}><TriangleAlert /><span>{label(conflict)}{where(conflict)}</span></li>)}
           {conflicts.length > SHOWN_CONFLICTS && <li><i /><span className="faint">{t("rename.moreConflicts", { count: conflicts.length - SHOWN_CONFLICTS })}</span></li>}
         </ul>
       )}
-      {isNew && (now?.unsure.length ?? 0) > 0 && <p className="unsure"><CircleHelp size={13} /> {t("rename.unsure", { count: now?.unsure.length ?? 0, name: start.name })}</p>}
+      {isNew && (now?.unsure.length ?? 0) > 0 && <p className="unsure"><CircleHelp /> {t("rename.unsure", { count: now?.unsure.length ?? 0, name: start.name })}</p>}
       {preview && (
         <Rows
           className="preview" items={rows} height={22} style={{ height: Math.min(242, rows.length * 22 + 2) }}
@@ -155,9 +155,9 @@ export function Rename({ start, x, y }: { start: RenameStart; x: number; y: numb
         />
       )}
       <footer>
-        <button type="button" className={`link fold ${preview ? "open" : ""}`} aria-expanded={preview} onClick={() => setPreview(!preview)}><ChevronRight size={13} /> {summary}</button>
+        <button type="button" className={`link fold ${preview ? "open" : ""}`} aria-expanded={preview} onClick={() => setPreview(!preview)}><ChevronRight /> {summary}</button>
         <span>
-          {(busy || !isCurrent) && <LoaderCircle className="spin tone-plain" size={13} />}
+          {(busy || !isCurrent) && <Spinner className="spin tone-plain" />}
           <button type="button" className="button" onClick={closeDialog}>{t("prompt.cancel")}</button>
           {conflicts.length > 0
             ? <button type="button" className="button danger" disabled={busy} onClick={() => void go(true)}>{t("rename.anyway")}</button>

@@ -18,6 +18,7 @@ sampan-gradle = { path = "crates/sampan-gradle" }
 sampan-java = { path = "crates/sampan-java" }
 sampan-debug = { path = "crates/sampan-debug" }
 sampan-git = { path = "crates/sampan-git" }
+sampan-database = { path = "crates/sampan-database" }
 sampan-host = { path = "crates/sampan-host" }
 
 axum = "0.8"

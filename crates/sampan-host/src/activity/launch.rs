@@ -1,0 +1,242 @@
+//! Built-in presets, never shell text assembled from a project or a prompt.
+
+use super::{ActivityKind, bridge::Bridge};
+use crate::settings::AgentPrograms;
+use crate::{HostError, Project, Result, terminal};
+use portable_pty::CommandBuilder;
+use sampan_toolchain::{Machine, Os};
+use std::path::{Path, PathBuf};
+
+fn automatic(machine: &Machine, name: &str) -> Vec<PathBuf> {
+    let mut dirs = machine.path_dirs();
+    dirs.push(machine.home.join(".local/bin"));
+    if machine.os == Os::Windows
+        && let Some(data) = machine.var_path("APPDATA")
+    {
+        dirs.push(data.join("npm"));
+    }
+    if machine.os == Os::MacOs && name == "codex" {
+        for apps in [machine.at("/Applications"), machine.home.join("Applications")] {
+            dirs.push(apps.join("Codex.app/Contents/Resources"));
+            dirs.push(apps.join("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS"));
+        }
+    }
+    let mut found = Vec::new();
+    for dir in dirs {
+        if machine.os == Os::Windows {
+            for ext in ["exe", "cmd", "ps1"] {
+                found.push(dir.join(format!("{name}.{ext}")));
+            }
+        } else {
+            found.push(dir.join(name));
+        }
+    }
+    found
+}
+
+fn executable(machine: &Machine, root: &Path, name: &str, configured: Option<&str>) -> Result<PathBuf> {
+    let canonical = std::fs::canonicalize(root)?;
+    // Never fall back to another program if an explicit choice is missing.
+    let candidates = match configured {
+        Some(path) => vec![PathBuf::from(path)],
+        None => automatic(machine, name),
+    };
+    for candidate in candidates {
+        if !candidate.is_absolute()
+            || candidate.starts_with(root)
+            || !candidate.is_file()
+            || !std::fs::canonicalize(&candidate).is_ok_and(|p| !p.starts_with(&canonical))
+        {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if candidate.metadata()?.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+        }
+        #[cfg(windows)]
+        if !candidate
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|ext| ["exe", "ps1", "cmd"].iter().any(|s| ext.eq_ignore_ascii_case(s)))
+        {
+            continue;
+        }
+        return Ok(candidate);
+    }
+    Err(HostError::not_found(name))
+}
+
+impl Project {
+    /// Discovery only checks the files. Even a version probe would execute the program.
+    pub(crate) fn agent_programs(&self) -> AgentPrograms {
+        let programs = self.shared.settings.lock().agents.programs.clone();
+        let find = |name: &str, configured: Option<String>| {
+            executable(self.shared.machine(), &self.root, name, configured.as_deref())
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned())
+        };
+        AgentPrograms {
+            codex: find("codex", programs.codex),
+            claude: find("claude", programs.claude),
+        }
+    }
+}
+
+pub(super) fn program(project: &Project, kind: ActivityKind) -> Result<Option<PathBuf>> {
+    let programs = project.shared.settings.lock().agents.programs.clone();
+    let (name, configured) = match kind {
+        ActivityKind::Codex => ("codex", programs.codex),
+        ActivityKind::Claude => ("claude", programs.claude),
+        _ => return Ok(None),
+    };
+    executable(
+        project.shared.machine(),
+        &project.root,
+        name,
+        configured.as_deref(),
+    )
+    .map(Some)
+}
+
+fn config(kind: ActivityKind, url: &str) -> (&'static str, String) {
+    match kind {
+        ActivityKind::Codex => (
+            "-c",
+            format!(r#"mcp_servers.sampan={{url="{url}/mcp",bearer_token_env_var="SAMPAN_AGENT_TOKEN"}}"#),
+        ),
+        ActivityKind::Claude => (
+            "--mcp-config",
+            serde_json::json!({"mcpServers": {"sampan": {
+                "type": "http", "url": format!("{url}/mcp"),
+                "headers": {"Authorization": "Bearer ${SAMPAN_AGENT_TOKEN}"}
+            }}})
+            .to_string(),
+        ),
+        _ => unreachable!(),
+    }
+}
+
+// A Windows npm shim forwards its arguments to a native program. Keep the
+// inline configuration a single word through the legacy native parser used
+// by Windows PowerShell and by cmd shims. The only space is in a JSON string.
+fn shim_argument(config: &str) -> String {
+    config.replace(' ', r"\u0020").replace('"', r#"\""#)
+}
+
+pub(super) fn command(
+    project: &Project,
+    kind: ActivityKind,
+    program: Option<PathBuf>,
+    bridge: &Bridge,
+) -> CommandBuilder {
+    let machine = project.shared.machine();
+    let mut command = if let Some(path) = program {
+        let (flag, value) = config(kind, &bridge.url);
+        let mut command = if cfg!(windows)
+            && path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("ps1") || x.eq_ignore_ascii_case("cmd"))
+        {
+            // npm installations often expose a PowerShell shim. Keep paths
+            // and JSON out of the script, including paths with spaces.
+            let mut command = terminal::shell(&project.shared);
+            command.env("SAMPAN_AGENT_EXE", path);
+            command.env("SAMPAN_AGENT_CONFIG", shim_argument(&value));
+            command.args(["-NoLogo", "-NoProfile", "-Command"]);
+            command.arg(format!(
+                "$ErrorActionPreference='Stop'; $PSNativeCommandArgumentPassing='Legacy'; \
+                 & $env:SAMPAN_AGENT_EXE {flag} $env:SAMPAN_AGENT_CONFIG; exit $LASTEXITCODE"
+            ));
+            command
+        } else {
+            let mut command = CommandBuilder::new(path);
+            command.arg(flag);
+            command.arg(value);
+            command
+        };
+        // A Node shebang also needs the login shell's PATH when launched
+        // from the Dock.
+        if let Some(path) = machine.var("PATH") {
+            command.env("PATH", path);
+        }
+        command
+    } else {
+        terminal::shell(&project.shared)
+    };
+    command.env("SAMPAN_AGENT_URL", &bridge.url);
+    command.env("SAMPAN_AGENT_TOKEN", &bridge.token);
+    command.env("SAMPAN_MCP_URL", format!("{}/mcp", bridge.url));
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shim_arguments_preserve_the_embedded_quotes_and_header() {
+        for kind in [ActivityKind::Codex, ActivityKind::Claude] {
+            let (_, value) = config(kind, "http://127.0.0.1:11223");
+            let arg = shim_argument(&value);
+            assert!(!arg.contains(char::is_whitespace));
+            let native = arg.replace(r#"\""#, "\"");
+            if kind == ActivityKind::Codex {
+                assert_eq!(native, value);
+            } else {
+                let parsed = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+                assert_eq!(parsed(&native), parsed(&value));
+            }
+        }
+    }
+
+    #[test]
+    fn client_config_uses_environment_references() {
+        let url = "http://127.0.0.1:11223";
+        let (flag, codex) = config(ActivityKind::Codex, url);
+        assert_eq!(flag, "-c");
+        assert!(codex.contains(r#"url="http://127.0.0.1:11223/mcp""#));
+        assert!(codex.contains(r#"bearer_token_env_var="SAMPAN_AGENT_TOKEN""#));
+        let (flag, claude) = config(ActivityKind::Claude, url);
+        assert_eq!(flag, "--mcp-config");
+        let json: serde_json::Value = serde_json::from_str(&claude).unwrap();
+        let server = &json["mcpServers"]["sampan"];
+        assert_eq!(server["headers"]["Authorization"], "Bearer ${SAMPAN_AGENT_TOKEN}");
+        assert_eq!(server["url"], format!("{url}/mcp"));
+    }
+
+    #[test]
+    fn a_project_program_cannot_impersonate_the_installed_client() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut machine = Machine::current();
+        machine.home = tmp.path().into();
+        machine.root = tmp.path().into();
+        machine.vars.remove("APPDATA");
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join(machine.exe("codex"));
+        std::fs::write(&fake, "never executed").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        machine.vars.retain(|k, _| !k.eq_ignore_ascii_case("PATH"));
+        machine
+            .vars
+            .insert("PATH".into(), bin.to_string_lossy().into_owned());
+        assert!(executable(&machine, tmp.path(), "codex", None).is_err());
+        assert!(executable(&machine, tmp.path(), "codex", fake.to_str()).is_err());
+        let project = tmp.path().join("workspace");
+        std::fs::create_dir(&project).unwrap();
+        assert_eq!(executable(&machine, &project, "codex", None).unwrap(), fake);
+        assert!(executable(&machine, &project, "codex", Some("codex --unsafe")).is_err());
+        assert!(executable(&machine, &project, "codex", bin.join("missing").to_str()).is_err());
+        assert_eq!(
+            executable(&machine, &project, "claude", fake.to_str()).unwrap(),
+            fake
+        );
+    }
+}

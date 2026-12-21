@@ -1,40 +1,32 @@
 // What the editor can do with Java: completion, documentation and links.
 
-import { autocompletion, type Completion, type CompletionContext, type CompletionResult, insertCompletionText, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource, insertCompletionText, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { syntaxTree } from "@codemirror/language";
 import { type Extension, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, hoverTooltip } from "@codemirror/view";
 import type { CompletionItem } from "../bindings/CompletionItem";
-import type { CompletionKind } from "../bindings/CompletionKind";
 import type { Completions } from "../bindings/Completions";
 import { valueTooltip } from "../components/valueTooltip";
 import { call } from "../host/api";
 import { isMac } from "../host/platform";
 import { t } from "../i18n";
-import { projectId, report, set, type Tab, toast } from "../state";
+import { hasStatements, rowsAt } from "../mappers";
+import { showTable } from "../sheets";
+import { cursorIn as cursor, report, set, type Tab, toast } from "../state";
 import { bulb } from "./bulb";
 import { openLocation } from "./documents";
 import { emphasis } from "./emphasis";
+import { inlayHints } from "./inlay";
 import { isJava } from "./languages";
+import { annotationSupport, statementSource } from "./mapper";
 import { fits } from "./match";
+import { occurrences } from "./occurrences";
+import { parameterInfo } from "./parameters";
 import { runButtons } from "./runButtons";
-
-const cursor = (tab: Tab, text: string, offset: number) => ({
-  project: projectId(),
-  path: tab.path,
-  libraryType: tab.libraryType,
-  text,
-  offset,
-});
+import { sticky } from "./sticky";
+import { type Suggested, suggestions } from "./suggest";
 
 // ---- completion ------------------------------------------------------------
-
-const badges: Record<CompletionKind, string> = {
-  keyword: "", snippet: "…", variable: "v", field: "f", method: "m", class: "C", interface: "I", enum: "E", constant: "c", package: "p", property: "k",
-};
-
-interface Option extends Completion {
-  kind: CompletionKind;
-}
 
 function accept(item: CompletionItem) {
   return (view: EditorView, completion: Completion, from: number, to: number) => {
@@ -85,35 +77,17 @@ async function complete(source: Source, context: CompletionContext): Promise<Com
   if (!asked) return null;
   const result = await source(context.state.doc.toString(), context.pos).catch(() => null);
   if (!result || context.aborted || result.items.length === 0) return null;
-  const options: Option[] = result.items.map((item) => ({
+  const options = result.items.map((item): Suggested => ({
     label: item.label,
     displayLabel: item.label + item.signature,
     detail: item.detail,
-    kind: item.kind,
+    sign: item.kind,
     apply: accept(item),
   }));
   return resultOf(result.from, options, context.state.sliceDoc(result.from, context.pos), result.complete);
 }
 
-export const completeFrom = (source: Source): Extension =>
-  autocompletion({
-    override: [(context) => complete(source, context)],
-    icons: false,
-    activateOnTypingDelay: 40,
-    maxRenderedOptions: 60,
-    addToOptions: [
-      {
-        position: 10,
-        render: (option) => {
-          const badge = document.createElement("span");
-          const { kind } = option as Option;
-          badge.className = `badge badge-${kind}`;
-          badge.textContent = badges[kind];
-          return badge;
-        },
-      },
-    ],
-  });
+export const completeFrom = (source: Source, ...others: CompletionSource[]): Extension => suggestions([(context) => complete(source, context), ...others]);
 
 // ---- documentation -----------------------------------------------------------
 
@@ -158,9 +132,13 @@ export const documentation = (tab: Tab): Extension =>
 // ---- navigation ------------------------------------------------------------
 
 export async function goToDefinition(tab: Tab, view: EditorView, offset: number): Promise<void> {
-  const found = await call("java.definition", cursor(tab, view.state.doc.toString(), offset));
+  const text = view.state.doc.toString();
+  const found = await call("java.definition", cursor(tab, text, offset));
   const [first] = found;
-  if (!first) return toast(t("editor.nothingHere"));
+  if (!first) {
+    const rows = await rowsAt(tab, text, offset);
+    return rows ? showTable(rows) : toast(t("editor.nothingHere"));
+  }
   if (found.length > 1) return set({ dialog: { kind: "locations", title: t("actions.definition"), locations: found } });
   const line = view.state.doc.lineAt(offset);
   const column = offset - line.from;
@@ -179,6 +157,23 @@ export async function goToImplementations(tab: Tab, view: EditorView, offset: nu
   else if (found.length === 1) await openLocation(first);
   else set({ dialog: { kind: "locations", title: t("actions.implementations"), locations: found } });
 }
+
+/** ⌘U: the method that the one around the cursor overrides, or what its class is made from. */
+export async function goToSuper(tab: Tab, view: EditorView, offset: number): Promise<void> {
+  const found = await call("java.overridden", cursor(tab, view.state.doc.toString(), offset));
+  const [first] = found;
+  if (!first) toast(t("editor.noSuper"));
+  else if (found.length === 1) await openLocation(first);
+  else set({ dialog: { kind: "locations", title: t("actions.superMethod"), locations: found } });
+}
+
+/** ⌥Space: what the name at the cursor stands for, or what implements it, without going there. */
+export const peek = (implementations: boolean) => async (tab: Tab, view: EditorView, offset: number): Promise<void> => {
+  const excerpts = await call("java.excerpts", { ...cursor(tab, view.state.doc.toString(), offset), implementations });
+  if (excerpts.length === 0) return toast(t(implementations ? "editor.noImplementations" : "editor.nothingHere"));
+  const at = view.coordsAtPos(offset);
+  set({ dialog: { kind: "peek", x: at?.left ?? 80, y: (at?.bottom ?? 80) + 4, excerpts } });
+};
 
 export async function findUsages(tab: Tab, view: EditorView, offset: number): Promise<void> {
   const usages = await call("java.references", cursor(tab, view.state.doc.toString(), offset));
@@ -204,8 +199,8 @@ const link = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/** Underlines what the mouse points at while Cmd or Ctrl is held. */
-export const links = (tab: Tab): Extension => {
+/** Underlines what the mouse points at while Cmd or Ctrl is held. A click goes there. */
+export const links = (tab: Tab, go = goToDefinition): Extension => {
   const held = (e: MouseEvent | KeyboardEvent) => (isMac ? e.metaKey : e.ctrlKey);
   const clear = (view: EditorView) => {
     if (view.state.field(link).size > 0) view.dispatch({ effects: setLink.of(null) });
@@ -226,7 +221,7 @@ export const links = (tab: Tab): Extension => {
         if (pos === null) return false;
         e.preventDefault();
         clear(view);
-        void goToDefinition(tab, view, pos).catch(report);
+        void go(tab, view, pos).catch(report);
         return true;
       },
       keyup: (_, view) => clear(view),
@@ -235,10 +230,16 @@ export const links = (tab: Tab): Extension => {
   ];
 };
 
-const completion = (tab: Tab): Extension =>
-  tab.readOnly ? [] : completeFrom((text, offset) => call("java.complete", cursor(tab, text, offset)));
+/** Whether a place is in a string, where there can be a statement for MyBatis. */
+const isInString = ({ state, pos }: CompletionContext) => /^(StringLiteral|TextBlock)$/.test(syntaxTree(state).resolveInner(pos, -1).name) && hasStatements(".java", state.doc.toString());
 
-export const javaSupport = (tab: Tab): Extension => [completion(tab), documentation(tab), links(tab), runButtons(tab), bulb(tab), emphasis];
+const completion = (tab: Tab): Extension => {
+  if (tab.readOnly) return [];
+  const statements = statementSource(tab);
+  return completeFrom((text, offset) => call("java.complete", cursor(tab, text, offset)), (context) => (isInString(context) ? statements(context) : null));
+};
 
-/** Mapper files lead to the Java code they belong to. */
-export const xmlSupport = (tab: Tab): Extension => [links(tab), autocompletion()];
+export const javaSupport = (tab: Tab): Extension => [
+  completion(tab), documentation(tab), links(tab), runButtons(tab), bulb(tab), emphasis, annotationSupport(tab),
+  occurrences(tab), parameterInfo(tab), tab.comparison ? [] : [inlayHints(tab), sticky(tab)],
+];

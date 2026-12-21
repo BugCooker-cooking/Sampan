@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Archive, ArchiveRestore, Check, ChevronDown, CircleCheck, ChevronRight, ChevronsDownUp, Ellipsis, FolderTree, GitBranch, History, RefreshCw, TriangleAlert, Undo2 } from "lucide-react";
+import { Branch, BranchPlus, Check, ChevronDown, ChevronRight, CircleCheck, CollapseAll, FolderTree, History, More, Refresh, Shelf, Spinner, TriangleAlert, Undo, Unshelve } from "../icons";
 import type { GitChange } from "../bindings/GitChange";
 import type { GitRepository } from "../bindings/GitRepository";
 import type { GitStash } from "../bindings/GitStash";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import { arrange, type Line } from "../changes";
 import { when } from "../dates";
 import { open } from "../editor/documents";
@@ -17,28 +17,26 @@ import { type Key, useT } from "../i18n";
 import { type MenuItem, projectId, report, set, toast } from "../state";
 import { ChangedFile, ChangeList } from "./Changes";
 import { Empty, FolderIcon, IconButton, Menu, Rows, Splitter, useFlag, useSize } from "./common";
+import { Hide } from "./Hide";
 import { PanelHeader } from "./PanelHeader";
 
 /** Says what is missing before there is anything to list. */
 export function NoRepository() {
   const t = useT();
   const state = useGit((s) => s.state);
-  if (!state) return <p className="empty">{t("git.looking")}</p>;
+  if (!state) return <Empty icon={Spinner} spin>{t("git.looking")}</Empty>;
   if (!state.version) {
     return (
-      <div className="empty">
-        <p>{t("git.missing")}</p>
-        <p className="hint">{t(isMac ? "git.installMac" : "git.installOther")}</p>
-        <button type="button" className="button" onClick={() => void refreshGit().catch(report)}>{t("git.lookAgain")}</button>
-      </div>
+      <Empty icon={Branch} action={<button type="button" className="button" onClick={() => void refreshGit().catch(report)}>{t("git.lookAgain")}</button>}>
+        {t("git.missing")}<br />{t(isMac ? "git.installMac" : "git.installOther")}
+      </Empty>
     );
   }
-  if (state.outdated) return <p className="empty">{t("git.outdated", { version: state.version })}</p>;
+  if (state.outdated) return <Empty icon={Branch}>{t("git.outdated", { version: state.version })}</Empty>;
   return (
-    <div className="empty">
-      <p>{t("git.none")}</p>
-      <button type="button" className="button primary" onClick={() => void startRepository().catch(report)}><GitBranch size={14} /> {t("git.init")}</button>
-    </div>
+    <Empty icon={Branch} action={<button type="button" className="button primary" onClick={() => void startRepository().catch(report)}><BranchPlus /> {t("git.init")}</button>}>
+      {t("git.none")}
+    </Empty>
   );
 }
 
@@ -64,7 +62,7 @@ function Unfinished({ repo }: { repo: GitRepository }) {
   const title = t(`git.doing.${operation.kind}` as Key) + (operation.steps > 0 ? ` ${operation.step}/${operation.steps}` : "");
   return (
     <div className="notice">
-      <strong><TriangleAlert size={14} /> {title}</strong>
+      <strong><TriangleAlert /> {title}</strong>
       <p>{left > 0 ? t("git.conflictsLeft", { count: left }) : t("git.noConflictsLeft")}{isRebase && operation.branch ? ` · ${operation.branch}` : ""}</p>
       <div className="inline">
         <button type="button" className="button primary" disabled={left > 0} onClick={() => void proceed(repo).catch(report)}>{t("git.continue")}</button>
@@ -81,7 +79,7 @@ function Distrusted({ repo }: { repo: GitRepository }) {
   if (!repo.trouble) return null;
   return (
     <div className="notice">
-      <strong><TriangleAlert size={14} /> {repo.name}</strong>
+      <strong><TriangleAlert /> {repo.name}</strong>
       <p>{repo.trouble.why === "distrusted" ? t("git.trustHint") : repo.trouble.message}</p>
       {repo.trouble.why === "distrusted" && <button type="button" className="button" onClick={() => void act(repo.root, { kind: "trust" }, { quiet: true }).then(refreshGit).catch(report)}>{t("git.trust")}</button>}
     </div>
@@ -103,7 +101,7 @@ export function Commit() {
   const at = lines.findIndex((line) => line.key === cursor);
 
   if (!state?.version || state.outdated || repositories.length === 0) {
-    return <section className="panel commit"><PanelHeader title={t("panel.commit")} /><NoRepository /></section>;
+    return <section className="panel commit"><PanelHeader title={t("panel.commit")}><Hide side="left" /></PanelHeader><NoRepository /></section>;
   }
 
   const listed = (repo: string) => lines.flatMap((line) => (line.kind === "file" && line.repo.root === repo ? [line.change] : []));
@@ -205,11 +203,12 @@ export function Commit() {
   return (
     <section className="panel commit">
       <PanelHeader title={t("panel.commit")}>
-        <IconButton icon={Undo2} label={`${t("git.rollback")} ${shortcut("rollback")}`} disabled={chosen.length === 0} onClick={() => chosen.forEach((repo) => void rollback(repo.root, selectedIn(repo, selected)).catch(report))} />
-        <IconButton icon={Archive} label={t("git.stashAllChanges")} disabled={toStash.length === 0} onClick={() => toStash[0] && void stash(toStash[0].root, []).catch(report)} />
+        <IconButton icon={Undo} label={`${t("git.rollback")} ${shortcut("rollback")}`} disabled={chosen.length === 0} onClick={() => chosen.forEach((repo) => void rollback(repo.root, selectedIn(repo, selected)).catch(report))} />
+        <IconButton icon={Shelf} label={t("git.stashAllChanges")} disabled={toStash.length === 0} onClick={() => toStash[0] && void stash(toStash[0].root, []).catch(report)} />
         <IconButton icon={FolderTree} label={t("git.byFolder")} active={byFolder} onClick={() => setByFolder(!byFolder)} />
-        <IconButton icon={ChevronsDownUp} label={t("git.foldAll")} disabled={!hasChanges} onClick={() => setClosed(new Set(lines.filter((line) => line.kind === "group" || line.kind === "folder").map((line) => line.key)))} />
-        <IconButton icon={RefreshCw} label={t("tree.refresh")} onClick={() => void refreshGit().catch(report)} />
+        <IconButton icon={CollapseAll} label={t("git.foldAll")} disabled={!hasChanges} onClick={() => setClosed(new Set(lines.filter((line) => line.kind === "group" || line.kind === "folder").map((line) => line.key)))} />
+        <IconButton icon={Refresh} label={t("tree.refresh")} onClick={() => void refreshGit().catch(report)} />
+        <Hide side="left" />
       </PanelHeader>
       {repositories.map((repo) => <Distrusted key={repo.root} repo={repo} />)}
       {repositories.map((repo) => <Unfinished key={repo.root} repo={repo} />)}
@@ -237,14 +236,14 @@ export function Commit() {
                 setMenu({ x: e.clientX, y: e.clientY, items: menuFor(line) });
               }}
             >
-              {line.kind !== "file" && line.kind !== "repository" && <span className="chevron">{line.open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>}
+              {line.kind !== "file" && line.kind !== "repository" && <span className="chevron">{line.open ? <ChevronDown /> : <ChevronRight />}</span>}
               {line.kind !== "repository" && <Tick ticked={ticked} of={changes.length} label={line.kind === "file" ? line.change.path : t("git.tickAll")} onChange={(wanted) => tick(line.repo.root, changes, wanted)} />}
-              {line.kind === "repository" && <><GitBranch className="icon tone-plain" size={14} /><span className="name">{line.repo.name}</span><span className="detail">{line.repo.status.branch}</span><span className="count">{line.changes.length}</span></>}
+              {line.kind === "repository" && <><Branch className="icon tone-plain" /><span className="name">{line.repo.name}</span><span className="detail">{line.repo.status.branch}</span><span className="count">{line.changes.length}</span></>}
               {line.kind === "group" && <><span className="name">{t(`git.group.${line.group}`)}</span><span className="count">{line.changes.length}</span></>}
               {line.kind === "folder" && <><FolderIcon open={line.open} /><span className="name">{line.name}</span><span className="count">{line.changes.length}</span></>}
               {line.kind === "file" && (
                 <ChangedFile change={line.change} withFolder={!byFolder}>
-                  {line.change.kind === "conflict" && (line.change.conflict?.resolved ? <span className="settled"><Check size={12} /> {t("git.resolved")}</span> : (
+                  {line.change.kind === "conflict" && (line.change.conflict?.resolved ? <span className="settled"><Check size={14} /> {t("git.resolved")}</span> : (
                     <span className="sides">
                       <button type="button" className="link" onClick={(e) => { e.stopPropagation(); run(line.repo.root, { kind: "resolve", paths: [line.change.path], side: mine(line.repo) }); }}>{t("git.mine")}</button>
                       <button type="button" className="link" onClick={(e) => { e.stopPropagation(); run(line.repo.root, { kind: "resolve", paths: [line.change.path], side: others(line.repo) }); }}>{t("git.theirs")}</button>
@@ -287,8 +286,8 @@ function Stashes({ repo, withName }: { repo: GitRepository; withName: boolean })
   return (
     <div className="stashes">
       <button type="button" className="row group" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="chevron">{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</span>
-        <Archive className="icon tone-plain" size={14} /> <span className="name">{t("git.stashes")}{withName ? ` · ${repo.name}` : ""}</span> <span className="count">{status.stashes}</span>
+        <span className="chevron">{open ? <ChevronDown /> : <ChevronRight />}</span>
+        <Shelf className="icon tone-plain" /> <span className="name">{t("git.stashes")}{withName ? ` · ${repo.name}` : ""}</span> <span className="count">{status.stashes}</span>
       </button>
       {open && (
         <div className="stash-list">
@@ -300,7 +299,7 @@ function Stashes({ repo, withName }: { repo: GitRepository; withName: boolean })
                 onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: items(stash) }); }}
               >
                 <span className="name">{stash.message || t("git.unnamedStash", { branch: stash.branch })}</span><span className="detail faint">{when(stash.time, t)}</span>
-                <button type="button" className="row-action" title={t("git.unstash")} aria-label={t("git.unstash")} onClick={(e) => { e.stopPropagation(); run(root, { kind: "unstash", id: stash.id, keep: false }); }}><ArchiveRestore size={14} /></button>
+                <button type="button" className="row-action" title={t("git.unstash")} aria-label={t("git.unstash")} onClick={(e) => { e.stopPropagation(); run(root, { kind: "unstash", id: stash.id, keep: false }); }}><Unshelve /></button>
               </div>
               {chosen?.stash.id === stash.id && (
                 <div style={{ height: Math.min(8, chosen.files.length) * 24 + 6, display: "flex" }}>
@@ -402,7 +401,7 @@ function Message({ height, repositories }: { height: number; repositories: GitRe
         <label className="check"><input type="checkbox" checked={amend} disabled={!isAmendable} onChange={(e) => void changeAmend(e.target.checked).catch(report)} /> {t("git.amend")}</label>
         <IconButton icon={History} label={t("git.recentMessages")} disabled={!isAmendable} onClick={(e) => void showRecent(e).catch(report)} />
         <IconButton
-          icon={Ellipsis} label={t("git.options")} active={signOff || skipHooks}
+          icon={More} label={t("git.options")} active={signOff || skipHooks}
           onClick={(e) => showMenu(e, [
             { label: mark(signOff, t("git.signOff")), run: () => changeGit({ signOff: !signOff }) },
             { label: mark(skipHooks, t("git.skipHooks")), run: () => changeGit({ skipHooks: !skipHooks }) },

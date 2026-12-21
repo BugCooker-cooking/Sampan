@@ -471,7 +471,7 @@ impl Project {
         let mut command = self.test_command(run, job, part.0, agent, folder.path(), tests.launch.as_ref())?;
         command.arg(&request);
         if let Some(debugger) = debugger {
-            self.await_program(run, part, debugger);
+            self.await_program(run, Some(part), debugger);
         }
 
         tests.results.lock().begin(number);

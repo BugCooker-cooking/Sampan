@@ -17,6 +17,9 @@ bitflags! {
         const VARARGS = 1 << 7;
         /// Made by Lombok; there is no such code in the file.
         const GENERATED = 1 << 8;
+        /// The class file does not say what the parameters are called, so their
+        /// names are made up.
+        const UNNAMED = 1 << 9;
     }
 }
 
@@ -155,10 +158,26 @@ pub struct TypeParam {
     pub bound: Option<TypeRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Param {
     pub name: String,
     pub ty: TypeRef,
+    /// Those of source code only.
+    pub annotations: Vec<Annotation>,
+}
+
+impl Param {
+    pub fn new(name: impl Into<String>, ty: TypeRef) -> Self {
+        Param {
+            name: name.into(),
+            ty,
+            annotations: Vec::new(),
+        }
+    }
+
+    pub fn annotation(&self, simple_name: &str) -> Option<&Annotation> {
+        self.annotations.iter().find(|a| a.simple_name() == simple_name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -324,6 +324,7 @@ impl Project {
                 None => None,
             };
             result = write()?;
+            self.track_written(path, text);
             if let Some(noted) = noted.get_mut(path) {
                 *noted = text.into();
             }
@@ -431,6 +432,7 @@ impl Project {
     /// A file or folder has a new name. Without one it was deleted.
     pub fn moved(&self, from: &Path, to: Option<&Path>) {
         self.noted.lock().retain(|p, _| !p.starts_with(from));
+        self.track_move(from, to);
         let _ = self.change_debug(|d| {
             d.breakpoints.retain_mut(|b| {
                 let path = PathBuf::from(&b.path);

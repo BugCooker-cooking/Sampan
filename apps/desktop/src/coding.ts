@@ -20,6 +20,7 @@ import { t } from "./i18n";
 import { optionsFor } from "./components/Members";
 import { applyEdits } from "./patch";
 import { startRename } from "./refactoring";
+import { isSql, kindOf } from "./sqlRuns";
 import { ask, get, type Pick, projectId, set, type Tab, toast } from "./state";
 
 type Act = (tab: Tab, view: EditorView) => Promise<void>;
@@ -124,13 +125,45 @@ export function offer(tab: Tab, view: EditorView, actions: CodeAction[], doc: Te
 
 // ---- formatting ----------------------------------------------------------------
 
-/** ⌥⌘L: the whole file, or the lines of the selection. */
-export const reformat: Act = onlyCode(async (tab, view) => {
+/** Puts a change of the whole text in, and leaves the line with the cursor where it is on the screen. */
+async function inPlace(change: CodeChange, tab: Tab, view: EditorView, before: Text): Promise<void> {
+  const { scrollDOM } = view;
+  const line = view.lineBlockAt(view.state.selection.main.head);
+  // Text is a little lower than the top of its line, and that is what the editor scrolls to.
+  const top = view.coordsAtPos(line.from, 1)?.top ?? view.documentTop + line.top;
+  const offset = top - scrollDOM.getBoundingClientRect().top;
+  const changes = view.state.doc === before ? view.state.changes(change.edits.map(({ from, to, text }) => ({ from, to, insert: text }))) : null;
+  await applyChange(change, tab, view, before);
+  if (!changes || offset < 0 || offset > scrollDOM.clientHeight) return;
+  // A long line may have become several short ones. All of them are in sight, if there is room.
+  const start = changes.mapPos(line.from, 1);
+  const { head } = view.state.selection.main;
+  const room = scrollDOM.clientHeight - (view.lineBlockAt(head).bottom - view.lineBlockAt(start).top);
+  scrollDOM.scrollLeft = 0;
+  view.dispatch({
+    effects: room < 0 ? EditorView.scrollIntoView(head) : EditorView.scrollIntoView(EditorSelection.range(start, head), { y: "start", yMargin: Math.min(offset, room) }),
+  });
+}
+
+const reformatJava: Act = onlyCode(async (tab, view) => {
   const doc = view.state.doc;
   const change = await call("java.format", selectionOf(tab, view));
   if (change.edits.length === 0) return toast(t("format.nothing"));
-  await applyChange(change, tab, view, doc);
+  await inPlace(change, tab, view, doc);
 });
+
+const reformatSql: Act = async (tab, view) => {
+  if (tab.readOnly) return toast(t("code.readOnly"));
+  await holdKeys(async () => {
+    const { doc, selection: { main: { from, to } } } = view.state;
+    const edits = await call("database.format", { project: projectId(), text: doc.toString(), kind: kindOf(tab.path), from, to });
+    if (edits.length === 0) return toast(t("format.nothing"));
+    await inPlace({ path: null, creates: false, edits, select: [] }, tab, view, doc);
+  });
+};
+
+/** ⌥⌘L: the whole file, or the lines or statements of the selection. */
+export const reformat: Act = (tab, view) => (isSql(tab) ? reformatSql : reformatJava)(tab, view);
 
 const importsOf = (text: string) => new Set(text.split("\n").filter((line) => /^import\s/.test(line)).map((line) => line.trim()));
 

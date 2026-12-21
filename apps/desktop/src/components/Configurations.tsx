@@ -2,7 +2,7 @@
 // the left, what the chosen one starts with on the right. Nothing is kept
 // until it is saved.
 
-import { AppWindow, Blocks, Cable, Copy, Feather, FlaskConical, FolderOpen, Leaf, type LucideIcon, Pin, Plus, Trash2 } from "lucide-react";
+import { ArchiveFile, Copy, Flask, Gradle, type Icon, Leaf, Maven, OpenFolder, Pin, Plus, Remote, Tomcat as TomcatIcon, Trash, Window } from "../icons";
 import { useEffect, useRef, useState } from "react";
 import type { Jdk } from "../bindings/Jdk";
 import type { ModuleView } from "../bindings/ModuleView";
@@ -10,26 +10,27 @@ import type { RunConfiguration } from "../bindings/RunConfiguration";
 import type { RunKind } from "../bindings/RunKind";
 import { closeDialog } from "../editor/documents";
 import { call, inDesktopApp } from "../host/api";
-import { folderOf, pickFolder, relativePath } from "../host/platform";
+import { folderOf, pickFile, pickFolder, relativePath } from "../host/platform";
 import { type Key, useT } from "../i18n";
 import { runConfiguration } from "../running";
 import { type MenuItem, projectId, report, set, useStore } from "../state";
 import { Empty, IconButton, Menu } from "./common";
 import { Modal, Segments } from "./Modal";
 
-export const kinds: Record<RunKind, { icon: LucideIcon; tone: string; title: Key }> = {
-  application: { icon: AppWindow, tone: "blue", title: "configs.application" },
+export const kinds: Record<RunKind, { icon: Icon; tone: string; title: Key }> = {
+  application: { icon: Window, tone: "blue", title: "configs.application" },
   springBoot: { icon: Leaf, tone: "green", title: "configs.springBoot" },
-  junit: { icon: FlaskConical, tone: "green", title: "configs.junit" },
-  maven: { icon: Feather, tone: "orange", title: "configs.maven" },
-  gradle: { icon: Blocks, tone: "blue", title: "configs.gradle" },
-  remote: { icon: Cable, tone: "purple", title: "configs.remote" },
+  tomcat: { icon: TomcatIcon, tone: "orange", title: "configs.tomcat" },
+  junit: { icon: Flask, tone: "green", title: "configs.junit" },
+  maven: { icon: Maven, tone: "orange", title: "configs.maven" },
+  gradle: { icon: Gradle, tone: "blue", title: "configs.gradle" },
+  remote: { icon: Remote, tone: "purple", title: "configs.remote" },
 };
-const order: RunKind[] = ["application", "springBoot", "junit", "maven", "gradle", "remote"];
+const order: RunKind[] = ["application", "springBoot", "tomcat", "junit", "maven", "gradle", "remote"];
 
 export function ConfigIcon({ kind, size = 14 }: { kind: RunKind; size?: number }) {
   const { icon: Icon, tone } = kinds[kind];
-  return <Icon className={`icon tone-${tone}`} size={size} strokeWidth={1.8} />;
+  return <Icon className={`icon tone-${tone}`} size={size} />;
 }
 
 let made = 0;
@@ -40,7 +41,8 @@ function blank(kind: RunKind): RunConfiguration {
   return {
     id: newId(), name: "", kind, temporary: false, mainClass: "", testPath: "", testClass: "", testMethod: "",
     command: kind === "maven" ? "clean install" : kind === "gradle" ? "build" : "",
-    module: "", args: "", vmArgs: "", profiles: "", env: {}, workingDir: "", jdk: null, buildFirst: true, host: "localhost", port: 5005,
+    module: "", args: "", vmArgs: "", profiles: "", env: {}, workingDir: "", jdk: null, buildFirst: true, host: "localhost", port: kind === "tomcat" ? 8080 : 5005,
+    tomcatHome: "", contextPath: "/", artifact: "",
   };
 }
 
@@ -60,6 +62,8 @@ function nameOf(c: RunConfiguration, unnamed: string): string {
       return c.command.trim() ? `mvn ${c.command.trim()}` : unnamed;
     case "gradle":
       return c.command.trim() ? `gradle ${c.command.trim()}` : unnamed;
+    case "tomcat":
+      return `Tomcat :${c.port || 8080}`;
     case "remote":
       return `${c.host.trim() || "localhost"}:${c.port}`;
   }
@@ -91,6 +95,7 @@ function finished({ config, env, scope }: Draft, unnamed: string): RunConfigurat
     testPath: config.kind === "junit" && scope !== "folder" ? "" : config.testPath.trim(),
     mainClass: config.mainClass.trim(),
     command: config.command.trim(),
+    tomcatHome: config.tomcatHome.trim(), artifact: config.artifact.trim(), contextPath: config.contextPath.trim(),
   };
   return { ...c, name: nameOf(c, unnamed) };
 }
@@ -108,6 +113,12 @@ function problemOf({ config: c, scope }: Draft, t: ReturnType<typeof useT>): str
       return c.command.trim() ? null : t("configs.needGoals");
     case "gradle":
       return c.command.trim() ? null : t("configs.needTasks");
+    case "tomcat":
+      if (!c.tomcatHome.trim()) return t("configs.needTomcat");
+      if (!c.artifact.trim()) return t("configs.needArtifact");
+      if (!/^\/(?:[a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]+)*)?$/.test(c.contextPath.trim()) ||
+          c.contextPath.trim().split("/").some((p) => p.endsWith(".")) || c.contextPath.trim().toLowerCase() === "/root") return t("configs.badContext");
+      return Number.isInteger(c.port) && c.port > 0 && c.port < 65536 ? null : t("configs.badPort");
     case "remote":
       if (!c.host.trim()) return t("configs.needHost");
       return Number.isInteger(c.port) && c.port > 0 && c.port < 65536 ? null : t("configs.badPort");
@@ -207,7 +218,7 @@ export function ConfigurationsDialog({ focus, add }: { focus?: string | null; ad
               setAdding({ x: box.left, y: box.bottom + 4 });
             }} />
             <IconButton icon={Copy} label={t("configs.copy")} disabled={!current} onClick={copy} />
-            <IconButton icon={Trash2} label={t("configs.remove")} disabled={!current} onClick={remove} />
+            <IconButton icon={Trash} label={t("configs.remove")} disabled={!current} onClick={remove} />
           </div>
           <div className="configs-list" role="listbox" aria-label={t("configs.title")}>
             {groups.map(([kind, of]) => (
@@ -264,7 +275,7 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
       {hint ? <div>{control}<p className="hint">{hint}</p></div> : control}
     </label>
   );
-  const text = (key: "args" | "vmArgs" | "profiles" | "command" | "testClass" | "testMethod" | "testPath" | "mainClass" | "host", placeholder = "", list?: string) => (
+  const text = (key: "args" | "vmArgs" | "profiles" | "command" | "testClass" | "testMethod" | "testPath" | "mainClass" | "host" | "tomcatHome" | "artifact" | "contextPath", placeholder = "", list?: string) => (
     <input className="text mono" value={c[key]} placeholder={placeholder} spellCheck={false} list={list} onChange={(e) => change({ [key]: e.target.value })} />
   );
   const folder = async (key: "workingDir" | "testPath") => {
@@ -275,7 +286,7 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
   const withFolder = (key: "workingDir" | "testPath", placeholder: string) => (
     <div className="configs-path">
       <input className="text mono" value={c[key]} placeholder={placeholder} spellCheck={false} onChange={(e) => change({ [key]: e.target.value })} />
-      {inDesktopApp && <IconButton icon={FolderOpen} label={t("configs.choose")} onClick={() => void folder(key).catch(report)} />}
+      {inDesktopApp && <IconButton icon={OpenFolder} label={t("configs.choose")} onClick={() => void folder(key).catch(report)} />}
     </div>
   );
   const isClass = c.kind === "application" || c.kind === "springBoot";
@@ -293,7 +304,7 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
       {c.temporary && (
         <p className="configs-temporary">
           <span>{t("configs.temporary")}</span>
-          <button type="button" className="button" onClick={() => change({})}><Pin size={12} /> {t("configs.keep")}</button>
+          <button type="button" className="button" onClick={() => change({})}><Pin size={14} /> {t("configs.keep")}</button>
         </p>
       )}
 
@@ -332,11 +343,30 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
         </>
       )}
 
+      {c.kind === "tomcat" && (
+        <>
+          {row(t("configs.tomcatHome"), <div className="configs-path">
+            {text("tomcatHome", "/opt/apache-tomcat")}
+            {inDesktopApp && <IconButton icon={OpenFolder} label={t("configs.tomcatHome")} onClick={() => void pickFolder(t("configs.tomcatHome")).then((dir) => dir && change({ tomcatHome: dir }), report)} />}
+          </div>)}
+          {row(t("configs.artifact"), <div className="configs-path">
+            {text("artifact", "target/shop.war")}
+            {inDesktopApp && <>
+              <IconButton icon={ArchiveFile} label={t("configs.war")} onClick={() => void pickFile(t("configs.war"), ["war"]).then((path) => path && change({ artifact: relativePath(root, path) }), report)} />
+              <IconButton icon={OpenFolder} label={t("configs.exploded")} onClick={() => void pickFolder(t("configs.exploded")).then((dir) => dir && change({ artifact: relativePath(root, dir) }), report)} />
+            </>}
+          </div>, t("configs.artifactHint"))}
+          {row(t("configs.context"), text("contextPath", "/"))}
+          {row(t("configs.http"), <input className="text mono configs-port" type="number" min={1} max={65535} value={c.port || ""} onChange={(e) => change({ port: Number(e.target.value) })} />, t("configs.tomcatHint"))}
+          {!problem && <div className="form-row"><span>URL</span><div className="copyable"><code>http://127.0.0.1:{c.port}{c.contextPath}</code></div></div>}
+        </>
+      )}
+
       {c.kind === "remote" && (
         <>
           {row(t("configs.host"), text("host", "localhost"))}
           <label className="form-row"><span>{t("configs.port")}</span>
-            <input className="text mono configs-port" type="number" min={1} max={65535} value={Number.isNaN(c.port) ? "" : c.port} onChange={(e) => change({ port: e.target.valueAsNumber })} />
+            <input className="text mono configs-port" type="number" min={1} max={65535} value={c.port || ""} onChange={(e) => change({ port: Number(e.target.value) })} />
           </label>
           <div className="form-row top"><span>{t("attach.option")}</span>
             <div>
@@ -354,7 +384,7 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
           <textarea className="text mono" rows={3} value={draft.env} placeholder={t("configs.envFormat")} spellCheck={false} onChange={(e) => change({}, { env: e.target.value })} />
         </label>
       )}
-      {(isClass || c.kind === "junit") && row(t("configs.workingDir"), withFolder("workingDir", t(c.kind === "junit" ? "configs.moduleFolder" : "configs.projectFolder")))}
+      {(isClass || c.kind === "junit" || c.kind === "tomcat") && row(t("configs.workingDir"), withFolder("workingDir", t(c.kind === "junit" ? "configs.moduleFolder" : "configs.projectFolder")))}
       {c.kind !== "remote" && (
         <label className="form-row"><span>JDK</span>
           <select className="text" value={c.jdk ?? ""} onChange={(e) => change({ jdk: e.target.value || null })}>

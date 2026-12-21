@@ -5,28 +5,36 @@
 //! server are thin layers around these two, so the same code can run next to
 //! the user interface or on another computer.
 
+pub mod activity;
 pub mod breakpoints;
 pub mod bundle;
 pub mod compile;
 pub mod complete;
 pub mod config;
 pub mod configs;
+pub mod database;
 pub mod debug;
+mod embedded;
 pub mod error;
 pub mod event;
 pub mod files;
 pub mod git;
+pub mod hierarchy;
 pub mod index;
+pub mod insight;
 pub mod lines;
 pub mod nav;
+pub mod packages;
 pub mod project;
 pub mod refactor;
+pub mod relations;
 mod rpc;
 pub mod run;
 pub mod search;
 pub mod settings;
 pub mod terminal;
 pub mod testing;
+mod tomcat;
 
 pub use error::{ErrorCode, HostError, Result};
 pub use event::{Event, EventSink};
@@ -90,6 +98,7 @@ pub struct Shared {
     jdks: RwLock<Option<Vec<Jdk>>>,
     /// With its version, and whether that is too old.
     git: Mutex<Option<(Arc<Git>, String, bool)>>,
+    pub(crate) vault: database::Vault,
 }
 
 impl Shared {
@@ -140,6 +149,7 @@ impl Host {
             machine: OnceLock::new(),
             jdks: RwLock::default(),
             git: Mutex::default(),
+            vault: database::Vault::default(),
         });
         // Asking the login shell takes a moment; start before it is needed.
         let early = shared.clone();
@@ -168,9 +178,11 @@ impl Host {
 
     pub fn close_project(&self, id: u32) {
         if let Some(project) = self.projects.write().remove(&id) {
+            project.close();
+            self.shared.terminals.close_project(id);
             self.shared.debugger.release_all(Some(id));
             self.shared.runs.stop_all(Some(id));
-            project.close();
+            project.databases.close_all();
         }
     }
 
@@ -178,8 +190,18 @@ impl Host {
     pub fn shut_down(&self) {
         self.shared.debugger.release_all(None);
         self.shared.runs.stop_all(None);
-        self.shared.terminals.close_all();
         self.shared.git_tasks.cancel_all();
+        for project in self.projects.read().values() {
+            project.close();
+            project.databases.close_all();
+        }
+        self.shared.terminals.close_all();
+    }
+
+    /// Passwords of databases may be kept where the system keeps its own. Only
+    /// the app for a person does that: a server or a test leaves no traces.
+    pub fn keep_passwords(&self) {
+        self.shared.vault.open();
     }
 
     fn project(&self, id: u32) -> Result<Arc<Project>> {

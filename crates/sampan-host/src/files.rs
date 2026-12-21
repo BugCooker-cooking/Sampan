@@ -4,6 +4,8 @@ use crate::error::{ErrorCode, HostError, Result};
 use crate::search::HitKind;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hasher};
+use std::io::{Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use ts_rs::TS;
@@ -23,10 +25,23 @@ pub struct DirEntry {
     pub excluded: bool,
     /// What a Java file declares.
     pub kind: Option<HitKind>,
+    /// What is special about the class in it.
+    pub nature: Option<Nature>,
     /// What a folder is for.
     pub role: Option<FolderRole>,
     /// Whether the tests in it can be run.
     pub has_tests: bool,
+}
+
+/// What one can see of a class before opening it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Nature {
+    Runnable,
+    Test,
+    Exception,
+    Abstract,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -44,6 +59,7 @@ pub enum FolderRole {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Facts {
     pub kind: Option<HitKind>,
+    pub nature: Option<Nature>,
     pub role: Option<FolderRole>,
     pub has_tests: bool,
 }
@@ -144,7 +160,12 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf> {
         return Err(forbidden());
     }
     // A new file does not exist yet, so its closest existing folder is checked.
-    let existing = path.ancestors().find(|p| p.exists()).unwrap_or(root);
+    // A dangling link does exist as a directory entry. Treating it as a
+    // missing file would let a save create its target outside the project.
+    let existing = path
+        .ancestors()
+        .find(|p| !matches!(p.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+        .unwrap_or(root);
     let real_root = std::fs::canonicalize(root)?;
     if !std::fs::canonicalize(existing)?.starts_with(&real_root) {
         return Err(forbidden());
@@ -190,6 +211,7 @@ pub fn list(dir: &Path, facts: impl Fn(&Path) -> Facts) -> Result<Vec<DirEntry>>
             }
             let Facts {
                 kind,
+                nature,
                 role,
                 has_tests,
             } = facts(&path);
@@ -200,6 +222,7 @@ pub fn list(dir: &Path, facts: impl Fn(&Path) -> Facts) -> Result<Vec<DirEntry>>
                     .to_string_lossy()
                     .replace('\\', "/"),
                 kind,
+                nature,
                 role,
                 has_tests,
                 path: path.to_string_lossy().into_owned(),
@@ -212,14 +235,17 @@ pub fn list(dir: &Path, facts: impl Fn(&Path) -> Facts) -> Result<Vec<DirEntry>>
     Ok(entries)
 }
 
-fn version(path: &Path) -> Result<String> {
-    let meta = std::fs::metadata(path)?;
+fn version(meta: &std::fs::Metadata, bytes: &[u8]) -> String {
     let modified = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .unwrap_or_default();
-    Ok(format!("{}-{}", modified.as_nanos(), meta.len()))
+    // Atomic replacements and quick successive edits can have both the
+    // same length and modification time. Compare the actual bytes too.
+    let mut hash = DefaultHasher::new();
+    hash.write(bytes);
+    format!("{}-{}-{:x}", modified.as_nanos(), bytes.len(), hash.finish())
 }
 
 pub fn decode(bytes: Vec<u8>) -> Option<(String, &'static str)> {
@@ -235,6 +261,27 @@ pub fn decode(bytes: Vec<u8>) -> Option<(String, &'static str)> {
     }
 }
 
+/// Bounded reads for scans of project text. Keep byte offsets intact for
+/// the Java index, which counts CRLF as two bytes.
+pub(crate) fn small_text(root: &Path, path: &Path, limit: usize) -> Option<String> {
+    let path = resolve(root, path.to_str()?).ok()?;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(&path)
+        .ok()?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > limit || bytes.contains(&0) {
+        return None;
+    }
+    let (text, _) = decode(bytes)?;
+    (text.len() <= limit).then_some(text)
+}
+
 pub fn encode<'a>(text: &'a str, encoding: &str) -> Result<Cow<'a, [u8]>> {
     match encoding {
         "UTF-8" => Ok(text.as_bytes().into()),
@@ -245,11 +292,21 @@ pub fn encode<'a>(text: &'a str, encoding: &str) -> Result<Cow<'a, [u8]>> {
 
 pub fn read(path: &Path) -> Result<TextFile> {
     let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(HostError::invalid("this is not a regular file"));
+    }
     if meta.len() > MAX_TEXT {
         return Err(HostError::invalid("the file is too large to edit"));
     }
-    let version = version(path)?;
-    let Some((text, encoding)) = decode(std::fs::read(path)?) else {
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    std::fs::File::open(path)?
+        .take(MAX_TEXT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_TEXT {
+        return Err(HostError::invalid("the file is too large to edit"));
+    }
+    let version = version(&meta, &bytes);
+    let Some((text, encoding)) = decode(bytes) else {
         return Err(HostError::invalid("this is not a text file"));
     };
     let (text, line_ends) = LineEnds::split_off(text);
@@ -272,21 +329,50 @@ pub fn write(
     line_ends: LineEnds,
     expected: Option<&str>,
 ) -> Result<String> {
-    if let Some(expected) = expected
-        && path.exists()
-        && version(path)? != expected
-    {
-        return Err(HostError::new(
-            ErrorCode::Conflict,
-            "the file was changed by another program",
-        ));
-    }
     let text = line_ends.put_back(text);
     let bytes = encode(&text, encoding)?;
+    if let Some(expected) = expected {
+        let meta = std::fs::metadata(path)?;
+        if !meta.is_file() || meta.len() > MAX_TEXT {
+            return Err(conflict());
+        }
+        // Check and write through the same handle. A rename or deletion
+        // during the check cannot cause a different file to be truncated.
+        let mut file = std::fs::File::options().read(true).write(true).open(path)?;
+        let mut current = Vec::with_capacity(meta.len() as usize);
+        Read::by_ref(&mut file)
+            .take(MAX_TEXT + 1)
+            .read_to_end(&mut current)?;
+        if version(&file.metadata()?, &current) != expected {
+            return Err(conflict());
+        }
+        file.rewind()?;
+        file.write_all(&bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        return Ok(version(&file.metadata()?, &bytes));
+    }
     // Written in place rather than through a temporary file: this keeps the
     // permissions, hard links and file watchers of other programs intact.
-    std::fs::write(path, bytes)?;
-    version(path)
+    std::fs::write(path, &bytes)?;
+    Ok(version(&std::fs::metadata(path)?, &bytes))
+}
+
+fn conflict() -> HostError {
+    HostError::new(ErrorCode::Conflict, "the file was changed by another program")
+}
+
+pub(crate) fn restore(path: &Path, text: &str, encoding: &str, line_ends: LineEnds) -> Result<String> {
+    let text = line_ends.put_back(text);
+    let bytes = encode(&text, encoding)?;
+    let mut file = std::fs::File::create_new(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            conflict()
+        } else {
+            e.into()
+        }
+    })?;
+    file.write_all(&bytes)?;
+    Ok(version(&file.metadata()?, &bytes))
 }
 
 pub fn create(path: &Path, what: NewEntry, text: &str) -> Result<()> {
@@ -299,7 +385,7 @@ pub fn create(path: &Path, what: NewEntry, text: &str) -> Result<()> {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(path, text)?;
+            std::fs::File::create_new(path)?.write_all(text.as_bytes())?;
         }
     }
     Ok(())
@@ -327,6 +413,33 @@ pub fn delete(path: &Path) -> Result<()> {
     context
         .delete(path)
         .map_err(|e| HostError::new(ErrorCode::Io, e.to_string()))
+}
+
+/// Counts the UTF-16 units before byte offsets. It is quick if they are asked
+/// for in order.
+pub struct Units<'t> {
+    text: &'t str,
+    byte: usize,
+    unit: usize,
+}
+
+impl<'t> Units<'t> {
+    pub fn new(text: &'t str) -> Self {
+        Units {
+            text,
+            byte: 0,
+            unit: 0,
+        }
+    }
+
+    pub fn at(&mut self, byte: usize) -> usize {
+        if byte < self.byte {
+            (self.byte, self.unit) = (0, 0);
+        }
+        self.unit += self.text[self.byte..byte].encode_utf16().count();
+        self.byte = byte;
+        self.unit
+    }
 }
 
 /// Converts an offset in UTF-16 units, which editors count in, to bytes.
@@ -370,6 +483,9 @@ mod tests {
         {
             std::os::unix::fs::symlink(root.parent().unwrap(), root.join("link")).unwrap();
             assert_eq!(at("link/secret").unwrap_err().code, ErrorCode::Forbidden);
+            std::os::unix::fs::symlink(root.parent().unwrap().join("missing"), root.join("dangling"))
+                .unwrap();
+            assert!(at("dangling").is_err());
         }
     }
 
@@ -384,6 +500,34 @@ mod tests {
         let stale = write(&file, "three", "UTF-8", LineEnds::Lf, Some(&read_first.version)).unwrap_err();
         assert_eq!(stale.code, ErrorCode::Conflict);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "two!");
+    }
+
+    #[test]
+    fn autosave_does_not_undo_a_deletion_or_a_same_size_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note.txt");
+        std::fs::write(&path, "one").unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        let before = read(&path).unwrap();
+        let save = || write(&path, "mine", "UTF-8", LineEnds::Lf, Some(&before.version));
+        std::fs::write(&path, "two").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        assert_eq!(save().unwrap_err().code, ErrorCode::Conflict);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(save().unwrap_err().code, ErrorCode::NotFound);
+        assert!(!path.exists());
+        restore(&path, "mine", "UTF-8", LineEnds::Lf).unwrap();
+        assert_eq!(
+            restore(&path, "second", "UTF-8", LineEnds::Lf).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
     }
 
     #[test]

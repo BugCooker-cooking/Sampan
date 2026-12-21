@@ -1,20 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Folder, FolderUp } from "lucide-react";
+import { Copy, Folder, FolderUp } from "../icons";
+import type { DatabaseKind } from "../bindings/DatabaseKind";
 import type { DirEntry } from "../bindings/DirEntry";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import { closeDialog } from "../editor/documents";
 import { call } from "../host/api";
 import { baseName, folderOf, homeFolder, isMac } from "../host/platform";
 import { useT } from "../i18n";
 import { type Answers, type Choice, type Field, get, type MenuItem, report, useStore } from "../state";
 import { AttachDialog, BreakpointPopover, BreakpointsDialog } from "./Breakpoints";
+import { CodeView } from "./CodeView";
 import { IconButton, Menu } from "./common";
 import { ConfigurationsDialog } from "./Configurations";
+import { EntityDialog, PasswordDialog, SchemasDialog, SourceDialog } from "./DatabaseDialogs";
 import { CloneDialog, PushDialog } from "./GitDialogs";
+import { ExportDialog, ValueDialog } from "./GridDialogs";
 import { Modal } from "./Modal";
 import { Members } from "./Members";
+import { Packages } from "./Packages";
 import { SettingsDialog } from "./Settings";
 import { NewTest } from "./NewTest";
+import { Peek } from "./Peek";
 import { PickPopup } from "./Pick";
 import { Rename } from "./Rename";
 import { Locations, RecentFiles, SearchEverywhere, StructurePicker } from "./Search";
@@ -32,8 +38,10 @@ export function Dialogs() {
       return <Locations {...dialog} />;
     case "newTest":
       return <NewTest key={dialog.path} path={dialog.path} proposal={dialog.proposal} />;
+    case "packages":
+      return <Packages initial={dialog.module} />;
     case "settings":
-      return <SettingsDialog />;
+      return <SettingsDialog plugins={dialog.plugins} />;
     case "configurations":
       return <ConfigurationsDialog focus={dialog.focus} add={dialog.add} />;
     case "folder":
@@ -56,6 +64,8 @@ export function Dialogs() {
       return <Menu key={`${dialog.x},${dialog.y}`} x={dialog.x} y={dialog.y} items={dialog.items.map(withShortcut)} onClose={closeMenu} />;
     case "pick":
       return <PickPopup key={keyOf(dialog)} {...dialog} />;
+    case "peek":
+      return <Peek key={keyOf(dialog)} {...dialog} />;
     case "members":
       return <Members key={keyOf(dialog)} {...dialog} />;
     case "breakpoint":
@@ -65,7 +75,19 @@ export function Dialogs() {
     case "attach":
       return <AttachDialog />;
     case "text":
-      return <TextDialog title={dialog.title} text={dialog.text} />;
+      return <TextDialog {...dialog} />;
+    case "source":
+      return <SourceDialog key={dialog.source?.id} source={dialog.source} trouble={dialog.trouble} />;
+    case "password":
+      return <PasswordDialog key={keyOf(dialog)} {...dialog} />;
+    case "schemas":
+      return <SchemasDialog source={dialog.source} />;
+    case "entity":
+      return <EntityDialog place={dialog.place} />;
+    case "value":
+      return <ValueDialog key={keyOf(dialog)} {...dialog} />;
+    case "export":
+      return <ExportDialog key={keyOf(dialog)} sheet={dialog.sheet} />;
     default:
       return null;
   }
@@ -83,14 +105,18 @@ const closeMenu = () => {
   if (get().dialog?.kind === "menu") closeDialog();
 };
 
-function TextDialog({ title, text }: { title: string; text: string }) {
+function TextDialog({ title, text, language, database, accept }: { title: string; text: string; language?: string; database?: DatabaseKind; accept?: { label: string; run: () => void } }) {
   const t = useT();
+  const go = () => {
+    closeDialog();
+    accept?.run();
+  };
   return (
     <Modal
       title={title} wide="extra"
-      footer={<><button type="button" className="button" onClick={() => void navigator.clipboard.writeText(text)}><Copy size={13} /> {t("text.copy")}</button><button type="button" className="button primary" autoFocus onClick={closeDialog}>{t("settings.close")}</button></>}
+      footer={<><button type="button" className="button" onClick={() => void navigator.clipboard.writeText(text)}><Copy /> {t("text.copy")}</button><button type="button" className={`button ${accept ? "" : "primary"}`} autoFocus={!accept} onClick={closeDialog}>{t("settings.close")}</button>{accept && <button type="button" className="button primary" autoFocus onClick={go}>{accept.label}</button>}</>}
     >
-      <pre className="whole-text mono">{text}</pre>
+      {language ? <CodeView text={text} name={`text.${language}`} database={database} className="whole-text" /> : <pre className="whole-text mono">{text}</pre>}
     </Modal>
   );
 }
@@ -220,7 +246,7 @@ function FolderDialog({ title, done }: { title: string; done: (path: string) => 
       </div>
       <div className="folder-list">
         {folders.map((f) => (
-          <div key={f.path} className="row" onClick={() => void go(f.path).catch(report)}><Folder className="icon tone-folder" size={15} /><span className="name">{f.name}</span></div>
+          <div key={f.path} className="row" onClick={() => void go(f.path).catch(report)}><Folder className="icon tone-folder" /><span className="name">{f.name}</span></div>
         ))}
       </div>
     </Modal>

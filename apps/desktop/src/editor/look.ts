@@ -7,7 +7,7 @@ import type { EditorSettings } from "../bindings/EditorSettings";
 import { get } from "../state";
 import { editor } from "./documents";
 
-export const standardLook: EditorSettings = { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true };
+export const standardLook: EditorSettings = { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true };
 
 /** The font that comes with Sampan, and what stands in for a character it lacks. */
 export const builtInFonts = '"JetBrains Mono Variable", "SF Mono", Menlo, "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace';

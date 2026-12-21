@@ -720,7 +720,8 @@ impl<'a> Analysis<'a> {
 
     // ---- calls -----------------------------------------------------------
 
-    fn args(node: Node<'a>) -> Vec<Node<'a>> {
+    /// What is passed in a call.
+    pub fn args(node: Node<'a>) -> Vec<Node<'a>> {
         let list = node
             .child_by_field_name("arguments")
             .into_iter()
@@ -760,8 +761,31 @@ impl<'a> Analysis<'a> {
             .collect()
     }
 
+    /// Everything a call can mean by its name. Each comes with whether the
+    /// arguments before `current`, and the number of commas, go with it.
+    pub fn overloads(&self, node: Node<'a>, current: usize) -> Vec<(Found, bool)> {
+        let args = Self::args(node);
+        let types: Vec<TypeRef> = args.iter().take(current).map(|a| self.plain_type(*a)).collect();
+        let is_possible = |f: &Found| {
+            let m = f.member();
+            let has_room = current == 0 || current < m.params.len() || m.flags.contains(Flags::VARARGS);
+            has_room
+                && types
+                    .iter()
+                    .enumerate()
+                    .all(|(i, t)| self.fitness(f, i, args[i], t) > MISFIT)
+        };
+        let all = self.candidates(node).into_iter();
+        all.map(|f| {
+            let possible = is_possible(&f);
+            (f, possible)
+        })
+        .collect()
+    }
+
     fn candidates(&self, node: Node<'a>) -> Vec<Found> {
         match node.kind() {
+            "enum_constant" => self.graph.constructors(&TypeRef::new(self.enclosing_type(node))),
             "object_creation_expression" => {
                 let ty = node.child_by_field_name("type").map(|t| self.type_at(t));
                 ty.map(|t| self.graph.constructors(&t)).unwrap_or_default()

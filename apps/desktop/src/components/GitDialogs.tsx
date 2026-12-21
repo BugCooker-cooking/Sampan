@@ -2,7 +2,7 @@
 // passwords.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircle, TriangleAlert } from "lucide-react";
+import { Spinner, TriangleAlert } from "../icons";
 import type { GitDetails } from "../bindings/GitDetails";
 import type { GitOutgoing } from "../bindings/GitOutgoing";
 import type { GitQuestion } from "../bindings/GitQuestion";
@@ -75,7 +75,7 @@ export function PushDialog({ root }: { root: string }) {
         <button type="button" className={`button ${force ? "danger" : "primary"}`} disabled={!canPush} autoFocus onClick={push}>{t(force ? "git.forcePush" : "git.push")}</button>
       </>}
     >
-      {trouble && <p className="reason bad"><TriangleAlert size={13} /> {trouble}</p>}
+      {trouble && <p className="reason bad"><TriangleAlert /> {trouble}</p>}
       {outgoing && to && (
         <div className="push-to">
           <b>{outgoing.branch}</b> <span className="faint">→</span>
@@ -87,7 +87,7 @@ export function PushDialog({ root }: { root: string }) {
           {!outgoing.exists && !isWrong && <span className="label label-local">{t("git.newOnServer")}</span>}
         </div>
       )}
-      {outgoing && outgoing.behind > 0 && <p className="reason"><TriangleAlert size={13} /> <span>{t("git.behindServer", { count: outgoing.behind })}</span></p>}
+      {outgoing && outgoing.behind > 0 && <p className="reason"><TriangleAlert /> <span>{t("git.behindServer", { count: outgoing.behind })}</span></p>}
       {outgoing && (
         <div className="push-commits">
           <Rows
@@ -157,7 +157,7 @@ export function CloneDialog() {
     <Modal
       title={t("git.cloneTitle")} wide
       footer={<>
-        {work && <span className="clone-progress"><LoaderCircle className="spin" size={13} /> <span>{work.said || t("git.doing.clone")}</span></span>}
+        {work && <span className="clone-progress"><Spinner className="spin" /> <span>{work.said || t("git.doing.clone")}</span></span>}
         <button type="button" className="button" onClick={() => (work ? cancelWork(work.task) : closeDialog())}>{t("prompt.cancel")}</button>
         <button type="button" className="button primary" disabled={!canStart} onClick={() => void go()}>{t("git.clone")}</button>
       </>}

@@ -26,6 +26,9 @@ pub enum ErrorCode {
     InLibrary,
     /// There is no name where one should be.
     NoName,
+    /// There is no class where one should be, or no method.
+    NoClass,
+    NoMethod,
     /// The code has mistakes that have to go first.
     Syntax,
     /// There is no expression where one should be, or no statement.
@@ -72,6 +75,26 @@ pub enum ErrorCode {
     NoGit,
     /// Git has refused something.
     Git,
+    /// There is no driver for this database. The message is its name.
+    NoDriver,
+    /// There is a driver, but it does not work.
+    BadDriver,
+    /// The address has names without a value. The message has them.
+    NoValue,
+    /// The database wants to know who is there, or has not accepted it.
+    NeedsPassword,
+    NotConnected,
+    /// The database has refused something, and the message is what it says.
+    Database,
+    /// Nothing can be changed with this connection.
+    ReadOnly,
+    /// A change would not have hit one row, but as many as the message says.
+    /// Nothing was changed.
+    NotOneRow,
+    /// Somebody has stopped it.
+    Cancelled,
+    /// There is a file with this name already.
+    Exists,
     Io,
 }
 

@@ -28,13 +28,13 @@ export const highlighting = syntaxHighlighting(colours);
 /** What floats above the code: suggestions, documentation and values. */
 export const floating = EditorView.theme({
   ".cm-tooltip": {
-    backgroundColor: "var(--raised)", color: "var(--text)", border: "1px solid var(--border-strong)",
-    borderRadius: "6px", boxShadow: "var(--shadow)", overflow: "hidden",
+    backgroundColor: "var(--raised)", color: "var(--text)", border: "none",
+    borderRadius: "10px", boxShadow: "var(--shadow)", overflow: "hidden",
   },
   // The documentation of a suggestion hangs beside the list, outside of it.
   ".cm-tooltip.cm-tooltip-autocomplete": { overflow: "visible" },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--code-font, var(--mono))", fontSize: "12.5px", maxHeight: "300px", minWidth: "340px", maxWidth: "720px", borderRadius: "5px" },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "7px", padding: "3px 10px 3px 7px", lineHeight: "1.45" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--code-font, var(--mono))", fontSize: "12.5px", maxHeight: "312px", minWidth: "360px", maxWidth: "720px", padding: "5px", borderRadius: "10px", boxSizing: "border-box" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "7px", height: "26px", padding: "0 9px 0 6px", borderRadius: "6px", lineHeight: "1.45" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--selected)", color: "var(--text)" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > completion-section": {
     display: "list-item", padding: "6px 10px 2px", borderTop: "1px solid var(--border)", borderBottom: "none", opacity: "1",
@@ -64,7 +64,7 @@ const view = EditorView.theme({
   ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { backgroundColor: "var(--match)", outline: "1px solid var(--accent-soft)" },
   ".cm-searchMatch": { backgroundColor: "var(--found)", borderRadius: "2px" },
   ".cm-searchMatch-selected": { backgroundColor: "var(--found-strong)" },
-  ".cm-foldPlaceholder": { backgroundColor: "var(--hover)", border: "none", borderRadius: "4px", color: "var(--muted)", padding: "0 6px", margin: "0 2px" },
+  ".cm-foldPlaceholder": { backgroundColor: "var(--over)", border: "none", borderRadius: "5px", color: "var(--muted)", padding: "0 6px", margin: "0 2px" },
   ".cm-foldGutter .cm-gutterElement": { cursor: "pointer" },
   ".fold-marker": { display: "inline-flex", width: "14px", justifyContent: "center", verticalAlign: "middle", color: "var(--faint)" },
   ".fold-marker.open": { opacity: "0", transition: "opacity 0.12s" },
@@ -73,9 +73,11 @@ const view = EditorView.theme({
   ".fold-marker.folded": { color: "var(--accent)" },
   ".cm-panels": { backgroundColor: "var(--panel)", color: "var(--text)", borderColor: "var(--border)" },
   ".cm-panels-top": { borderBottom: "1px solid var(--border)" },
-  ".cm-panel.cm-search": { padding: "6px 10px", fontFamily: "var(--ui)" },
-  ".cm-textfield": { backgroundColor: "var(--editor)", border: "1px solid var(--border-strong)", borderRadius: "4px", color: "var(--text)" },
-  ".cm-button": { backgroundImage: "none", backgroundColor: "var(--raised)", border: "1px solid var(--border-strong)", borderRadius: "4px", color: "var(--text)" },
+  ".cm-panel.cm-search": { padding: "7px 12px", fontFamily: "var(--ui)" },
+  ".cm-textfield": { height: "26px", padding: "0 8px", backgroundColor: "var(--editor)", border: "1px solid var(--border-strong)", borderRadius: "7px", color: "var(--text)" },
+  ".cm-textfield:focus": { borderColor: "var(--accent)", outline: "none", boxShadow: "0 0 0 2.5px var(--ring)" },
+  ".cm-button": { height: "26px", backgroundImage: "none", backgroundColor: "var(--raised)", border: "1px solid var(--border-strong)", borderRadius: "7px", color: "var(--text)" },
+  ".cm-button:hover": { backgroundColor: "var(--hover)" },
   ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--bad) 1px", textUnderlineOffset: "3px" },
   ".cm-lintRange-warning": { backgroundImage: "none", textDecoration: "underline wavy var(--warn) 1px", textUnderlineOffset: "3px" },
   // As in IDEA: what should not be used any more is crossed out.
@@ -120,7 +122,7 @@ const view = EditorView.theme({
   ".cm-conflict-marker": { color: "var(--faint)", backgroundColor: "var(--panel)" },
   ".cm-conflict-bar": { display: "flex", alignItems: "center", gap: "4px", padding: "5px 12px", borderBottom: "1px solid var(--border)", backgroundColor: "var(--warn-soft)", color: "var(--warn)", fontFamily: "var(--ui)", fontSize: "12.5px" },
   ".cm-conflict-bar span": { marginRight: "6px" },
-  ".cm-conflict-bar button": { width: "24px", height: "22px", borderRadius: "5px", color: "inherit" },
+  ".cm-conflict-bar button": { width: "24px", height: "22px", borderRadius: "6px", color: "inherit" },
   ".cm-conflict-bar button:hover": { backgroundColor: "var(--hover)" },
   ".cm-conflict-buttons": { display: "flex", gap: "6px", padding: "5px 6px 4px", fontFamily: "var(--ui)", fontSize: "12px" },
   ".cm-conflict-buttons button": { padding: "1px 9px", border: "1px solid var(--border-strong)", borderRadius: "5px", backgroundColor: "var(--raised)", color: "var(--text)" },
@@ -138,6 +140,11 @@ const view = EditorView.theme({
   ".cm-collapsedLines": { padding: "4px 14px", background: "var(--panel)", color: "var(--muted)", fontFamily: "var(--ui)", fontSize: "12px" },
   ".cm-collapsedLines:before, .cm-collapsedLines:after": { content: "'⋯'", color: "var(--faint)" },
   ".cm-chunkButtons button.take-over": { padding: "1px 8px", border: "1px solid var(--border-strong)", borderRadius: "5px", background: "var(--raised)", color: "var(--text)", fontFamily: "var(--ui)", fontSize: "12px" },
+  // SQL within a string is no string, and what the program puts into it is no SQL.
+  ".cm-sql": { color: "var(--text)" },
+  ".cm-place": { color: "var(--code-property)" },
+  // The statement that would be run.
+  ".cm-line.cm-statement": { boxShadow: "inset 2px 0 0 var(--accent-soft)" },
   ".cm-run-gutter": { width: "18px" },
   ".cm-run-gutter .bulb": { display: "grid", placeItems: "center", transition: "transform 0.12s" },
   ".cm-run-gutter .bulb:hover": { transform: "scale(1.15)" },
@@ -145,6 +152,45 @@ const view = EditorView.theme({
   ".bulb.idea": { color: "var(--warn)", opacity: "0.85" },
   ".cm-emphasis": { backgroundColor: "var(--found)", borderRadius: "2px", boxShadow: "0 0 0 1px var(--found-strong)" },
   ".cm-run-gutter .cm-gutterElement": { cursor: "pointer", color: "var(--good)", display: "grid", placeItems: "center" },
+  // The other places of the name at the cursor.
+  ".cm-occurrence": { backgroundColor: "var(--use)", borderRadius: "3px" },
+  ".cm-occurrence.cm-written": { backgroundColor: "var(--use-write)" },
+  // Words that are not in the file.
+  ".cm-hint": { margin: "0 4px 0 1px", padding: "1px 5px", borderRadius: "5px", backgroundColor: "var(--over)", color: "var(--muted)", font: "0.84em/1 var(--ui)", whiteSpace: "pre", userSelect: "none" },
+  ".cm-hint.type": { margin: "0 2px 0 4px" },
+  ".cm-hint.chain": { margin: "0 0 0 14px", backgroundColor: "transparent", color: "var(--faint)" },
+  // The headers that stay. They are above the gutters, and below what floats.
+  ".cm-sticky": { position: "absolute", left: "0", zIndex: "210", overflow: "hidden", backgroundColor: "var(--editor)", boxShadow: "0 1px 0 var(--border), 0 6px 12px -8px rgb(0 0 0 / 30%)" },
+  ".cm-sticky:empty": { display: "none" },
+  ".cm-sticky > div": { display: "flex", fontFamily: "var(--code-font, var(--mono))", fontVariantLigatures: "var(--code-ligatures, none)", whiteSpace: "pre", cursor: "pointer" },
+  ".cm-sticky > div:hover": { backgroundColor: "var(--hover)" },
+  ".cm-sticky > div > span": { flex: "none", paddingRight: "10px", color: "var(--faint)", textAlign: "right" },
+  ".cm-sticky > div > div": { flex: "1", overflow: "hidden", paddingLeft: "6px" },
+  ".cm-sticky code": { display: "block", font: "inherit", tabSize: "4" },
+  // Where things are in the file. Beside its marks, the mouse reaches the scroll bar.
+  ".cm-stripe": { position: "absolute", right: "0", zIndex: "220", width: "10px", overflow: "hidden", pointerEvents: "none" },
+  ".cm-stripe i": { position: "absolute", right: "1px", width: "8px", height: "3px", borderRadius: "1.5px", cursor: "pointer", pointerEvents: "auto" },
+  ".cm-stripe i::after": { content: "''", position: "absolute", inset: "-3px 0" },
+  ".cm-stripe i:hover": { filter: "brightness(1.2)", boxShadow: "0 0 0 1px currentColor" },
+  ".cm-stripe .error": { backgroundColor: "var(--bad)" },
+  ".cm-stripe .warning": { backgroundColor: "var(--i-yellow)" },
+  ".cm-stripe .found": { backgroundColor: "var(--found-strong)" },
+  ".cm-stripe .use": { backgroundColor: "var(--accent-soft)" },
+  ".cm-stripe .write": { backgroundColor: "var(--i-orange)" },
+  ".cm-inspections": {
+    position: "absolute", zIndex: "230", display: "flex", alignItems: "center", gap: "7px", height: "22px", padding: "0 5px", borderRadius: "7px",
+    backgroundColor: "color-mix(in srgb, var(--editor) 88%, transparent)", font: "600 11.5px var(--ui)", fontVariantNumeric: "tabular-nums", cursor: "pointer",
+  },
+  ".cm-inspections:empty": { display: "none" },
+  ".cm-inspections:hover": { backgroundColor: "var(--hover)" },
+  ".cm-inspections span": { display: "inline-flex", alignItems: "center", gap: "3px" },
+  ".cm-inspections button": { display: "grid", width: "18px", height: "18px", borderRadius: "5px", color: "var(--muted)", placeItems: "center" },
+  ".cm-inspections button + button": { marginLeft: "-6px" },
+  ".cm-inspections button:hover": { backgroundColor: "var(--over)", color: "var(--text)" },
+  ".cm-inspections .bad": { color: "var(--bad)" },
+  ".cm-inspections .warn": { color: "var(--warn)" },
+  ".cm-inspections .good": { color: "var(--good)" },
+  ".cm-inspections .busy": { color: "var(--faint)" },
 });
 
 export const theme = [view, floating, highlighting];

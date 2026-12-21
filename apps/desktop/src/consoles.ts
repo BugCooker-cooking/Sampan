@@ -4,6 +4,7 @@
 import type { FitAddon } from "@xterm/addon-fit";
 import type { ILink, ITheme, Terminal } from "@xterm/xterm";
 import type { EditorSettings } from "./bindings/EditorSettings";
+import { pauseForEditor } from "./activity";
 import { codeFonts, lookOf } from "./editor/look";
 import { call } from "./host/api";
 import { get, projectId, report, set } from "./state";
@@ -11,6 +12,7 @@ import { open } from "./editor/documents";
 import { t } from "./i18n";
 import { openStackFrame } from "./running";
 import { isInside } from "./testing";
+import { sourceLinks, terminalLine } from "./terminalLinks";
 
 interface Piece {
   piece: number;
@@ -63,7 +65,7 @@ export function refont(look: EditorSettings): void {
   }
 }
 
-async function create(key: string, output: boolean): Promise<Console> {
+async function create(key: string, output: boolean, dir?: string): Promise<Console> {
   // Loaded when the first console is opened, to keep the start quick.
   const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
   const terminal = new Terminal({
@@ -85,30 +87,27 @@ async function create(key: string, output: boolean): Promise<Console> {
   element.className = "console";
   const console: Console = { terminal, fit, element, opened: false, node: 0, waiting: null, fromTop: false };
   consoles.set(key, console);
-  addSourceLinks(terminal);
+  addSourceLinks(terminal, dir);
   return console;
 }
 
-/** Makes `at com.acme.Order.pay(Order.java:42)` and Maven's messages clickable. */
-function addSourceLinks(terminal: Terminal): void {
+/** Stack frames, compiler messages and file locations printed by CLIs. */
+function addSourceLinks(terminal: Terminal, dir?: string): void {
   terminal.registerLinkProvider({
     provideLinks(row, done) {
-      const text = terminal.buffer.active.getLine(row - 1)?.translateToString(true) ?? "";
+      const { text, range } = terminalLine(terminal.buffer.active, row);
       const links: ILink[] = [];
-      const add = (start: number, length: number, activate: () => Promise<void>) =>
-        links.push({
-          text: text.slice(start, start + length),
-          range: { start: { x: start + 1, y: row }, end: { x: start + length, y: row } },
-          activate: () => void activate().catch(report),
-        });
-      for (const m of text.matchAll(/([\w$.]+)\.[\w$<>]+\(([\w$]+\.java):(\d+)\)/g)) {
-        const place = `${m[2]}:${m[3]}`;
-        add(m.index + m[0].lastIndexOf(place), place.length, () => openStackFrame(m[1] ?? "", Number(m[3])));
-      }
-      for (const m of text.matchAll(/((?:\/|[A-Z]:\\)[^\s:]+\.java):\[?(\d+)(?:,(\d+)\])?/g)) {
-        const column = Number(m[3] ?? 1) - 1;
-        const span = { line: Number(m[2]) - 1, column, endColumn: column };
-        add(m.index, m[0].length, () => open({ path: m[1] ?? "", libraryType: null, span }));
+      for (const link of sourceLinks(text, get().project?.root ?? "", dir)) {
+        const cells = range(link);
+        if (row < cells.start.y || row > cells.end.y) continue;
+        const { target, line } = link;
+        const jump = async () => {
+          pauseForEditor();
+          if ("className" in target) return openStackFrame(target.className, line);
+          const column = target.column - 1;
+          await open({ path: target.path, libraryType: null, span: { line: line - 1, column, endColumn: column } });
+        };
+        links.push({ text: text.slice(link.start, link.end), range: cells, activate: () => void jump().catch(report) });
       }
       done(links);
     },
@@ -161,27 +160,75 @@ export function printRun(id: number, piece: Piece): void {
   else if (console) print(console, id, piece);
 }
 
-export const printTerminal = (id: number, text: string) => consoles.get(terminalKey(id))?.terminal.write(text);
 export const terminalConsole = (id: number) => consoles.get(terminalKey(id));
 
+// The first prompt, terminal mode switches, or even an exit may arrive
+// before the RPC response or the lazy xterm import.
+let starting = 0;
+const early = new Map<number, { text: string; exit?: number | null }>();
+
+export function printTerminal(id: number, text: string): void {
+  const console = terminalConsole(id);
+  if (console && !console.terminal.options.disableStdin) console.terminal.write(text);
+  else if (starting && early.get(id)?.exit === undefined) early.set(id, { text: ((early.get(id)?.text ?? "") + text).slice(-1024 * 1024) });
+}
+
 export async function newTerminal(path: string): Promise<void> {
-  const id = await call("terminal.open", { project: projectId(), path, columns: 100, rows: 20 });
-  const console = await create(terminalKey(id), false);
-  console.terminal.onData((text) => void call("terminal.write", { terminal: id, text }).catch(() => {}));
-  console.terminal.onResize(({ cols, rows }) => void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {}));
-  set((s) => {
-    const used = s.terminals.map((other) => Number(/\d+/.exec(other.title)?.[0] ?? 0));
-    const number = Math.max(0, ...used) + 1;
-    return { terminals: [...s.terminals, { id, title: String(number) }], activeTerminal: id, bottom: "terminal" };
-  });
+  const project = projectId();
+  await launchTerminal(() => call("terminal.open", { project, path, columns: 100, rows: 20 }), undefined, path);
+}
+
+export async function launchTerminal(start: () => Promise<number>, title?: string, dir?: string): Promise<void> {
+  const project = projectId();
+  starting++;
+  try {
+    const id = await start();
+    if (project !== projectId()) return;
+    const console = await create(terminalKey(id), false, dir);
+    const first = early.get(id);
+    early.delete(id);
+    if ((first?.exit !== undefined && !title) || projectId() !== project) return drop(terminalKey(id));
+    // The host runs calls concurrently. Preserve the order of keystrokes.
+    let writing = Promise.resolve();
+    console.terminal.onData((text) => {
+      writing = writing.then(async () => {
+        if (terminalConsole(id) && !console.terminal.options.disableStdin) await call("terminal.write", { terminal: id, text });
+      }).catch(() => {});
+    });
+    console.terminal.onResize(({ cols, rows }) => {
+      if (!console.terminal.options.disableStdin) void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {});
+    });
+    if (first?.text) console.terminal.write(first.text);
+    set((s) => {
+      const used = s.terminals.map((other) => Number(other.title) || 0);
+      const name = title ?? String(Math.max(0, ...used) + 1);
+      return { terminals: [...s.terminals, { id, title: name, keepOnExit: !!title }], activeTerminal: id, bottom: "terminal" };
+    });
+    if (first?.exit !== undefined) terminalEnded(id, first.exit);
+  } finally {
+    if (--starting === 0) early.clear();
+  }
+}
+
+export function terminalEnded(id: number, exit: number | null): void {
+  const info = get().terminals.find((t) => t.id === id);
+  if (!info) {
+    if (starting) early.set(id, { text: early.get(id)?.text ?? "", exit });
+    return;
+  }
+  if (!info.keepOnExit) return dropTerminal(id);
+  // A failed agent launch in particular should leave a readable explanation.
+  const console = terminalConsole(id);
+  if (console) console.terminal.options.disableStdin = true;
+  set((s) => ({ terminals: s.terminals.map((t) => t.id === id ? { ...t, exit } : t) }));
 }
 
 export function closeTerminal(id: number): void {
-  void call("terminal.close", { terminal: id }).catch(() => {});
+  if (get().terminals.some((t) => t.id === id && t.exit === undefined)) void call("terminal.close", { terminal: id }).catch(() => {});
   dropTerminal(id);
 }
 
-export function dropTerminal(id: number): void {
+function dropTerminal(id: number): void {
   drop(terminalKey(id));
   const terminals = get().terminals.filter((other) => other.id !== id);
   if (terminals.length === get().terminals.length) return;

@@ -64,6 +64,13 @@ pub enum Event {
     },
     TerminalClosed {
         terminal: u32,
+        code: Option<u32>,
+    },
+    /// A tracking session has changed. The texts themselves are fetched on demand.
+    Activity {
+        project: u32,
+        session: u32,
+        state: Option<Box<crate::activity::Activity>>,
     },
     /// Replaces everything that was known about the repositories.
     Git {
@@ -78,6 +85,24 @@ pub enum Event {
     },
     GitQuestion {
         question: GitQuestion,
+    },
+    /// The tables of a schema are different now.
+    DatabaseChanged {
+        project: u32,
+        source: String,
+        schema: String,
+    },
+    /// The columns of its tables are known now, for everything that offers them.
+    TablesRead {
+        project: u32,
+        source: String,
+    },
+    /// So many rows are in the file.
+    Exported {
+        project: u32,
+        task: u32,
+        #[ts(type = "number")]
+        rows: u64,
     },
     Download {
         #[ts(type = "number")]

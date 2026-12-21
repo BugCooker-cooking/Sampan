@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  CaseSensitive, ChevronDown, CircleAlert, CircleCheck, CircleDot, Hammer, LoaderCircle, OctagonX, Play, Plus, Regex, RotateCw, Square, TriangleAlert, WholeWord, X,
-} from "lucide-react";
+  ChevronDown, CircleAlert, CircleCheck, CircleDot, Console, Eye, Hammer, MatchCase, OctagonX, Play, Plus, Regex, Rerun, Sparkles, Spinner, Stop, TriangleAlert, WholeWord, X,
+} from "../icons";
 import type { RunInfo } from "../bindings/RunInfo";
 import type { TextMatch } from "../bindings/TextMatch";
 import { closeTerminal, mount, newTerminal, terminalConsole } from "../consoles";
+import { startActivity, useActivity } from "../activity";
 import { open } from "../editor/documents";
 import { call } from "../host/api";
 import { baseName, folderOf, relativePath } from "../host/platform";
 import { useT } from "../i18n";
 import { build, forgetRun, runAgain, stopRun } from "../running";
 import { get, projectId, report, set, useStore } from "../state";
-import { Empty, FileIcon, IconButton, Rows, Subtabs } from "./common";
+import { Empty, FileIcon, IconButton, Menu, Rows, Subtabs } from "./common";
 import { Debug } from "./Debug";
 import { Git } from "./Git";
 import { Hide } from "./Hide";
+import { Hierarchy } from "./Hierarchy";
 import { RunOutput } from "./RunOutput";
 import { FailedAgain, TestRunIcon, Tests } from "./Tests";
 
@@ -26,16 +28,17 @@ export function Bottom() {
   if (bottom === "find") return <Find />;
   if (bottom === "terminal") return <Terminals />;
   if (bottom === "git") return <Git />;
+  if (bottom === "hierarchy") return <Hierarchy />;
   return null;
 }
 
 // ---- programs ----------------------------------------------------------------
 
 function RunStateIcon({ run }: { run: RunInfo }) {
-  if (run.state === "building" || run.state === "stopping") return <LoaderCircle className="spin" size={13} />;
+  if (run.state === "building" || run.state === "stopping") return <Spinner className="spin" />;
   if (run.tests && run.state === "exited") return <TestRunIcon run={run} />;
-  if (run.state === "running") return <CircleDot className="tone-green" size={13} />;
-  return run.exitCode === 0 ? <CircleCheck className="tone-plain" size={13} /> : <OctagonX className="tone-red" size={13} />;
+  if (run.state === "running") return <CircleDot className="tone-green" />;
+  return run.exitCode === 0 ? <CircleCheck className="tone-plain" /> : <OctagonX className="tone-red" />;
 }
 
 function Runs() {
@@ -54,15 +57,15 @@ function Runs() {
           {runs.map((r) => (
             <div key={r.id} className={`subtab ${r.id === run?.id ? "active" : ""}`} title={r.title} onClick={() => set({ activeRun: r.id })}>
               <RunStateIcon run={r} /> <span>{r.title}</span>
-              {r.state === "exited" && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); forgetRun(r.id); }}><X size={12} /></button>}
+              {r.state === "exited" && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); forgetRun(r.id); }}><X size={14} /></button>}
             </div>
           ))}
         </Subtabs>
         <div className="tools">
           {run && <span className="run-status">{status(run)}</span>}
-          {run && <IconButton icon={RotateCw} label={t("run.again")} onClick={() => void runAgain(run).catch(report)} />}
+          {run && <IconButton icon={Rerun} label={t("run.again")} onClick={() => void runAgain(run).catch(report)} />}
           {run?.tests && <FailedAgain run={run} />}
-          {run && run.state !== "exited" && <IconButton icon={Square} label={t(run.state === "stopping" ? "run.kill" : "title.stop")} onClick={() => void stopRun(run.id).catch(report)} />}
+          {run && run.state !== "exited" && <IconButton icon={Stop} label={t(run.state === "stopping" ? "run.kill" : "title.stop")} onClick={() => void stopRun(run.id).catch(report)} />}
           <Hide />
         </div>
       </header>
@@ -73,10 +76,36 @@ function Runs() {
 
 // ---- terminals -----------------------------------------------------------------
 
+function AgentMenu() {
+  const t = useT();
+  const [at, show] = useState<{ x: number; y: number } | null>(null);
+  const visible = useStore((s) => s.right === "activity");
+  const disabled = useStore((s) => s.settings.disabledPlugins.includes("activity"));
+  const { current, pending } = useActivity();
+  if (disabled) return null;
+  return <>
+    <button type="button" className={`terminal-agent${visible ? " active" : ""}`} disabled={pending}
+      title={t(current ? "activity.tooltip" : "activity.terminalMenu")} onClick={(event) => {
+        if (current) return set({ right: visible ? null : "activity" });
+        const box = event.currentTarget.getBoundingClientRect();
+        show({ x: box.left, y: box.bottom + 3 });
+      }}>
+      <Sparkles />{t("tools.activity")}{current ? <span>{current.files.length}</span> : <ChevronDown size={13} />}
+    </button>
+    {at && <Menu {...at} onClose={() => show(null)} items={[
+      { label: t("activity.startCodex"), icon: <Sparkles />, run: () => void startActivity("codex") },
+      { label: t("activity.startClaude"), icon: <Sparkles />, run: () => void startActivity("claude") },
+      { label: t("activity.shell"), icon: <Console />, run: () => void startActivity("shell") },
+      { label: t("activity.watch"), icon: <Eye />, separated: true, run: () => void startActivity("watch") },
+    ]} />}
+  </>;
+}
+
 function Terminals() {
   const t = useT();
   const terminals = useStore((s) => s.terminals);
   const active = useStore((s) => s.activeTerminal);
+  const exit = terminals.find((t) => t.id === active)?.exit;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const console = active === null ? undefined : terminalConsole(active);
@@ -90,12 +119,15 @@ function Terminals() {
           {terminals.map((x) => (
             <div key={x.id} className={`subtab ${x.id === active ? "active" : ""}`} onClick={() => set({ activeTerminal: x.id })}>
               <span>{x.title}</span>
-              <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); closeTerminal(x.id); }}><X size={12} /></button>
+              <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); closeTerminal(x.id); }}><X size={14} /></button>
             </div>
           ))}
           <IconButton icon={Plus} label={t("terminal.new")} onClick={() => void newTerminal(get().project?.root ?? "").catch(report)} />
         </Subtabs>
-        <div className="tools"><Hide /></div>
+        <div className="tools">
+          {exit !== undefined && <span className="run-status">{exit === null ? t("run.exited") : t("run.exitCode", { code: exit })}</span>}
+          <AgentMenu /><Hide />
+        </div>
       </header>
       <div className="console-box" ref={box} />
     </section>
@@ -113,7 +145,7 @@ function Problems() {
     <section className="panel">
       <header className="panel-header">
         <h2>{t("panel.problems")}</h2>
-        {building && <span className="run-status"><LoaderCircle className="spin" size={13} /> {t("problems.building")}</span>}
+        {building && <span className="run-status"><Spinner className="spin" /> {t("problems.building")}</span>}
         <div className="tools">
           <IconButton icon={Hammer} label={t("problems.build")} disabled={building} onClick={() => void build().catch(report)} />
           <Hide />
@@ -123,7 +155,7 @@ function Problems() {
         items={problems} empty={!building && <Empty icon={CircleCheck}>{t("problems.none")}</Empty>}
         render={(p, i, style) => (
           <div key={i} className="row" style={{ ...style, paddingLeft: 12 }} title={p.message} onClick={() => void open({ path: p.path, libraryType: null, span: p.span }).catch(report)}>
-            {p.severity === "error" ? <CircleAlert className="icon tone-red" size={14} /> : <TriangleAlert className="icon tone-yellow" size={14} />}
+            {p.severity === "error" ? <CircleAlert className="icon tone-red" /> : <TriangleAlert className="icon tone-yellow" />}
             <span className="name">{p.message.replace(/\n/g, "  ")}</span>
             <span className="detail">{baseName(p.path)}:{p.span.line + 1}</span>
             <span className="detail faint">{relativePath(root, folderOf(p.path))}</span>
@@ -144,7 +176,8 @@ function Find() {
   const root = useStore((s) => s.project?.root ?? "");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const input = useRef<HTMLInputElement>(null);
-  const latest = useRef(0);
+  const [error, setError] = useState("");
+  const [searching, setSearching] = useState(false);
 
   useEffect(() => {
     if (usagesOf) return;
@@ -156,19 +189,35 @@ function Find() {
   }, [usagesOf]);
 
   const change = (part: Partial<typeof query>) => {
-    const next = { ...get().find.query, ...part };
-    set((s) => ({ find: { ...s.find, query: next, usagesOf: null } }));
-    const request = ++latest.current;
-    setTimeout(() => {
-      if (request !== latest.current) return;
-      call("search.text", { project: projectId(), ...next }).then((found) => {
-        if (request === latest.current) set((s) => ({ find: { ...s.find, ...found, searched: next.text !== "" } }));
-      }, (e) => next.regex || report(e));
-    }, 160);
+    set((s) => ({ find: { ...s.find, query: { ...s.find.query, ...part }, usagesOf: null } }));
   };
 
+  useEffect(() => {
+    if (usagesOf) return;
+    let live = true;
+    setError("");
+    setSearching(!!query.text);
+    const timer = setTimeout(() => {
+      void call("search.text", { project: projectId(), ...query }).then((found) => {
+        if (!live) return;
+        setSearching(false);
+        set((s) => ({ find: { ...s.find, ...found, searched: query.text !== "" } }));
+      }, (e: unknown) => {
+        if (!live) return;
+        setSearching(false);
+        setError(e instanceof Error ? e.message : String(e));
+        set((s) => ({ find: { ...s.find, matches: [], truncated: false, searched: false } }));
+      });
+    }, 160);
+    return () => { live = false; clearTimeout(timer); };
+  }, [query, usagesOf]);
+
   const groups = new Map<string, TextMatch[]>();
-  for (const match of matches) groups.set(match.path, [...(groups.get(match.path) ?? []), match]);
+  for (const match of matches) {
+    const list = groups.get(match.path);
+    if (list) list.push(match);
+    else groups.set(match.path, [match]);
+  }
   const rows: FindRow[] = [...groups].flatMap(([path, found]) => [
     { kind: "file" as const, path, count: found.length },
     ...(collapsed.has(path) ? [] : found.map((match) => ({ kind: "match" as const, match }))),
@@ -182,14 +231,16 @@ function Find() {
           <>
             <div className="field wide">
               <input ref={input} value={query.text} onChange={(e) => change({ text: e.target.value })} placeholder={t("find.placeholder")} spellCheck={false} />
-              <IconButton icon={CaseSensitive} label={t("find.case")} active={query.caseSensitive} onClick={() => change({ caseSensitive: !query.caseSensitive })} />
+              <IconButton icon={MatchCase} label={t("find.case")} active={query.caseSensitive} onClick={() => change({ caseSensitive: !query.caseSensitive })} />
               <IconButton icon={WholeWord} label={t("find.word")} active={query.wholeWord} onClick={() => change({ wholeWord: !query.wholeWord })} />
               <IconButton icon={Regex} label={t("find.regex")} active={query.regex} onClick={() => change({ regex: !query.regex })} />
             </div>
-            <div className="field"><input value={query.extensions} onChange={(e) => change({ extensions: e.target.value })} placeholder={t("find.extensions")} spellCheck={false} /></div>
+            <div className="field find-filter"><input aria-label={t("find.directory")} value={query.directory} onChange={(e) => change({ directory: e.target.value })} placeholder={t("find.directory")} spellCheck={false} /></div>
+            <div className="field find-filter"><input aria-label={t("find.extensions")} title={t("find.masks")} value={query.extensions} onChange={(e) => change({ extensions: e.target.value })} placeholder={t("find.extensions")} spellCheck={false} /></div>
           </>
         )}
-        <span className="run-status">{summary}</span>
+        {!usagesOf && error ? <span className="run-status bad" title={error}>{t("find.invalid")}</span>
+          : <span className="run-status">{!usagesOf && searching ? t("find.searching") : summary}</span>}
         <div className="tools"><Hide /></div>
       </header>
       <Rows
@@ -204,7 +255,7 @@ function Find() {
             });
             return (
               <div key={row.path} className="row file" style={{ ...style, paddingLeft: 8 }} onClick={toggle}>
-                <span className="chevron"><ChevronDown size={13} style={{ transform: isOpen ? "" : "rotate(-90deg)" }} /></span>
+                <span className="chevron"><ChevronDown style={{ transform: isOpen ? "" : "rotate(-90deg)" }} /></span>
                 <FileIcon name={row.path} kind={row.path.endsWith(".java") ? "class" : null} />
                 <span className="name">{baseName(row.path)}</span><span className="count">{row.count}</span>
                 <span className="detail faint">{relativePath(root, folderOf(row.path))}</span>

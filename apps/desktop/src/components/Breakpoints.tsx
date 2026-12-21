@@ -1,10 +1,10 @@
 // What breakpoints do: next to the line, and in a list of all of them.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Copy, Trash2, X, Zap } from "lucide-react";
+import { Bolt, Copy, Trash, X } from "../icons";
 import type { Breakpoint } from "../bindings/Breakpoint";
 import type { ExceptionRule } from "../bindings/ExceptionRule";
-import { shortcut } from "../actions";
+import { shortcut } from "../shortcuts";
 import { attach, changeBreakpoint, removeBreakpoints, setExceptions, toggleMute, useDebug } from "../debugging";
 import { lookOf } from "../editor/debug";
 import { closeDialog, open } from "../editor/documents";
@@ -112,7 +112,7 @@ export function BreakpointPopover({ id, x, y }: { id: number; x: number; y: numb
       <BreakpointForm breakpoint={b} focus />
       <footer>
         <button type="button" className="link" onClick={() => set({ dialog: { kind: "breakpoints", id } })}>{t("breakpoint.all")} <kbd>{shortcut("breakpoints")}</kbd></button>
-        <button type="button" className="button" onClick={() => void removeBreakpoints([id]).then(closeDialog, report)}><Trash2 size={13} /> {t("breakpoint.remove")}</button>
+        <button type="button" className="button" onClick={() => void removeBreakpoints([id]).then(closeDialog, report)}><Trash /> {t("breakpoint.remove")}</button>
       </footer>
     </div>
   );
@@ -136,12 +136,12 @@ export function BreakpointsDialog({ id }: { id: number | null }) {
     >
       <div className="breakpoints">
         <div className="breakpoint-list" role="listbox">
-          <div className={`row ${b ? "" : "selected"}`} role="option" aria-selected={!b} onClick={() => select(null)}><Zap className="icon tone-red" size={15} /><span className="name">{t("exceptions.title")}</span></div>
+          <div className={`row ${b ? "" : "selected"}`} role="option" aria-selected={!b} onClick={() => select(null)}><Bolt className="icon tone-red" /><span className="name">{t("exceptions.title")}</span></div>
           {sorted.map((x) => (
             <div key={x.id} className={`row ${x.id === selected ? "selected" : ""}`} role="option" aria-selected={x.id === selected} onClick={() => select(x.id)} onDoubleClick={() => look(x)}>
               <Enabled breakpoint={x} /><i className={lookOf(x)} />
               <span className="name">{fileOf(x)}:{x.line + 1}</span><code className="detail">{x.code}</code>
-              <button type="button" className="row-action remove" aria-label={t("breakpoint.remove")} onClick={(e) => { e.stopPropagation(); void removeBreakpoints([x.id]).catch(report); }}><X size={13} /></button>
+              <button type="button" className="row-action remove" aria-label={t("breakpoint.remove")} onClick={(e) => { e.stopPropagation(); void removeBreakpoints([x.id]).catch(report); }}><X /></button>
             </div>
           ))}
           {sorted.length === 0 && <p className="empty">{t("breakpoint.none")}</p>}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, LocateFixed, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, CollapseAll, Locate, Refresh } from "../icons";
 import type { DirEntry } from "../bindings/DirEntry";
 import { newTerminal } from "../consoles";
 import { compareActive } from "../editor/changes";
@@ -11,7 +11,9 @@ import { useT } from "../i18n";
 import { type MenuItem, projectId, report, set, useStore } from "../state";
 import { renameAt } from "../refactoring";
 import { runPath } from "../testing";
-import { FileIcon, FolderIcon, IconButton, Menu, Rows } from "./common";
+import { IconButton, Menu, Rows } from "./common";
+import { EntryIcon } from "./EntryIcon";
+import { Hide } from "./Hide";
 import { newJavaFile, packageOf } from "./newFile";
 import { PanelHeader } from "./PanelHeader";
 
@@ -38,7 +40,10 @@ export function ProjectTree() {
   const root = useStore((s) => s.project?.root ?? "");
   const filesVersion = useStore((s) => s.filesVersion);
   const loading = useStore((s) => s.project?.loading);
-  const active = useStore((s) => s.active);
+  const active = useStore((s) => {
+    const tab = s.tabs.find((t) => t.id === s.active);
+    return tab && !tab.libraryType && !tab.table && tab.comparison?.right.kind !== "nothing" ? tab.path : null;
+  });
   const state = useGit((s) => s.state);
   const [folders, setFolders] = useState<Record<string, DirEntry[]>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -195,7 +200,11 @@ export function ProjectTree() {
       ...(isPackage ? [{ label: t("tree.newClass"), separated: tests.length > 0, run: () => create(folder, "class") }] : []),
       { label: t("tree.newFile"), separated: tests.length > 0 && !isPackage, run: () => create(folder, "file") },
       { label: t("tree.newFolder"), run: () => create(folder, "folder") },
-      { label: t("tree.terminalHere"), separated: true, run: () => void newTerminal(folder).catch(report) },
+      { label: t("find.here"), separated: true, run: () => {
+        set((s) => ({ bottom: "find", find: { ...s.find, usagesOf: null, query: { ...s.find.query, directory: relativePath(root, folder) } } }));
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".find-header input")?.focus());
+      } },
+      { label: t("tree.terminalHere"), run: () => void newTerminal(folder).catch(report) },
     ];
     if (!entry) return items;
     const remove = () => void call("fs.delete", { project: projectId(), path: entry.path }).catch(report);
@@ -211,8 +220,10 @@ export function ProjectTree() {
   return (
     <section className="panel">
       <PanelHeader title={t("panel.project")}>
-        <IconButton icon={LocateFixed} label={t("tree.reveal")} disabled={!active?.startsWith(root)} onClick={() => active && void revealFile(active)} />
-        <IconButton icon={RefreshCw} label={t("tree.refresh")} onClick={() => [root, ...expanded].forEach((path) => void list(path))} />
+        <IconButton icon={Locate} label={t("tree.reveal")} disabled={!active?.startsWith(root)} onClick={() => active && void revealFile(active)} />
+        <IconButton icon={CollapseAll} label={t("tree.collapse")} disabled={expanded.size === 0} onClick={() => setExpanded(new Set())} />
+        <IconButton icon={Refresh} label={t("tree.refresh")} onClick={() => [root, ...expanded].forEach((path) => void list(path))} />
+        <Hide side="left" />
       </PanelHeader>
       <div className="tree" onContextMenu={(e) => {
         e.preventDefault();
@@ -223,6 +234,7 @@ export function ProjectTree() {
           render={({ entry, depth }, _, style) => {
             const isOpen = expanded.has(entry.path);
             const mark = entry.excluded ? null : markOf(state, entry.path, entry.isDir);
+            const isPackage = entry.isDir && packageOf(entry.path.slice(0, -entry.name.length - 1)) !== null;
             return (
               <div
                 key={entry.path} role="treeitem" aria-selected={entry.path === selected} aria-expanded={entry.isDir ? isOpen : undefined}
@@ -236,9 +248,9 @@ export function ProjectTree() {
                   setMenu({ x: e.clientX, y: e.clientY, entry });
                 }}
               >
-                <span className="chevron">{entry.isDir && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}</span>
-                {entry.isDir ? <FolderIcon open={isOpen} excluded={entry.excluded} role={entry.role} /> : <FileIcon name={entry.name} kind={entry.kind} />}
-                <span className={`name mark-${mark ?? "none"}`}>{entry.isDir && packageOf(entry.path.slice(0, -entry.name.length - 1)) !== null ? entry.name.replace(/\//g, ".") : entry.name}</span>
+                <span className="chevron">{entry.isDir && (isOpen ? <ChevronDown /> : <ChevronRight />)}</span>
+                <EntryIcon entry={entry} open={isOpen} isPackage={isPackage} />
+                <span className={`name mark-${mark ?? "none"}`}>{isPackage ? entry.name.replace(/\//g, ".") : entry.name}</span>
               </div>
             );
           }}

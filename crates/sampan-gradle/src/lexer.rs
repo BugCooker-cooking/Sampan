@@ -31,6 +31,33 @@ const OTHER_SIGNS: [&str; 4] = ["&", "|", "@", "#"];
 /// `groovy` decides what `$a.b` means in a string: a property in Groovy, a
 /// name followed by text in Kotlin.
 pub fn tokens(source: &str, groovy: bool) -> Vec<Token> {
+    lex(source, groovy, |_, _| {})
+}
+
+/// As in `tokens`, with byte ranges for edits. Keep locations out of the
+/// normal Gradle import, where only the values are needed.
+pub fn spanned(source: &str, groovy: bool) -> Vec<(Token, std::ops::Range<usize>)> {
+    let mut spans = Vec::new();
+    let mut bytes = source
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([source.len()])
+        .peekable();
+    let mut cursor = 0;
+    let mut offset = |index: usize| {
+        while cursor < index {
+            bytes.next();
+            cursor += 1;
+        }
+        bytes.peek().copied().unwrap_or(source.len())
+    };
+    let tokens = lex(source, groovy, |start, end| {
+        spans.push(offset(start)..offset(end))
+    });
+    tokens.into_iter().zip(spans).collect()
+}
+
+fn lex(source: &str, groovy: bool, mut span: impl FnMut(usize, usize)) -> Vec<Token> {
     let chars: Vec<char> = source.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -41,6 +68,7 @@ pub fn tokens(source: &str, groovy: bool) -> Vec<Token> {
     }
     while i < chars.len() {
         let c = chars[i];
+        let (start, count) = (i, out.len());
         match c {
             '\n' => {
                 if out.last() != Some(&Token::Newline) {
@@ -118,6 +146,9 @@ pub fn tokens(source: &str, groovy: bool) -> Vec<Token> {
                     None => i += 1,
                 }
             }
+        }
+        if out.len() > count {
+            span(start, i);
         }
     }
     out

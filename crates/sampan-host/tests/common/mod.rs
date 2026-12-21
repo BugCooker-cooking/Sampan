@@ -6,7 +6,7 @@
 
 use sampan_host::{Dirs, Event, Host};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -148,3 +148,46 @@ impl World {
 
 pub const MAIN_JAVA: &str = "app/src/main/java/shop/app/Main.java";
 pub const PRICE_JAVA: &str = "core/src/main/java/shop/core/Price.java";
+
+/// Puts the driver for SQLite where Sampan keeps the ones it downloads. Without
+/// one, or without a JDK, the tests that need it do nothing.
+pub fn provide_sqlite(w: &World) -> bool {
+    let home = sampan_toolchain::Machine::current().home;
+    let places = [
+        home.join(".m2/repository/org/xerial/sqlite-jdbc"),
+        PathBuf::from("/Applications/Android Studio.app/Contents/plugins/android/lib"),
+    ];
+    fn find(dir: &Path, depth: u32) -> Option<PathBuf> {
+        let entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+        let is_it = |p: &&PathBuf| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("sqlite-jdbc-") && name.ends_with(".jar")
+        };
+        let found = entries.iter().find(is_it).cloned();
+        found.or_else(|| {
+            entries
+                .iter()
+                .filter(|p| depth > 0 && p.is_dir())
+                .find_map(|p| find(p, depth - 1))
+        })
+    }
+    let jar = places.iter().find_map(|p| find(p, 1));
+    assert!(
+        jar.is_some() || std::env::var_os("SAMPAN_REQUIRE_JDBC").is_none(),
+        "SAMPAN_REQUIRE_JDBC is set, but there is no driver"
+    );
+    let Some(jar) = jar else { return false };
+    let version = jar
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .replace("sqlite-jdbc-", "");
+    let folder = w
+        .tmp
+        .path()
+        .join("data/drivers/org/xerial/sqlite-jdbc")
+        .join(&version);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::copy(&jar, folder.join(format!("sqlite-jdbc-{version}.jar"))).unwrap();
+    w.has_jdk()
+}

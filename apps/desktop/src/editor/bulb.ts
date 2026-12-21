@@ -7,6 +7,7 @@ import { showActions } from "../coding";
 import { call } from "../host/api";
 import { isMac } from "../host/platform";
 import { t } from "../i18n";
+import { Bulb } from "../icons";
 import { get, projectId, report, type Tab } from "../state";
 
 /** How long the cursor rests before the host is asked. */
@@ -26,9 +27,7 @@ class BulbMarker extends GutterMarker {
     icon.className = `bulb ${this.isFix ? "fix" : "idea"}`;
     // The keys of `showActions`, which cannot be asked for here without a circle of imports.
     icon.title = `${t("code.bulb")} ${isMac ? "⌥⏎" : "Alt+Enter"}`;
-    icon.innerHTML =
-      '<svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 1.6a4.5 4.5 0 0 0-2.7 8.1c.5.4.8 1 .8 1.6v.3h3.8v-.3c0-.6.3-1.2.8-1.6A4.5 4.5 0 0 0 8 1.6z" fill="currentColor"/>' +
-      '<path d="M6.4 13.3h3.2M6.9 14.8h2.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+    icon.innerHTML = Bulb.markup();
     return icon;
   }
 }

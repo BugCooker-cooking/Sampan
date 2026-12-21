@@ -4,23 +4,47 @@ import { diff } from "@codemirror/merge";
 import { forceParsing } from "@codemirror/language";
 import { EditorSelection, EditorState, type Extension, type Text, Transaction, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import type { ActivityRoute } from "../bindings/ActivityRoute";
 import type { Done } from "../bindings/Done";
 import type { Location } from "../bindings/Location";
 import type { Span } from "../bindings/Span";
 import type { TextFile } from "../bindings/TextFile";
-import { call, HostFailure } from "../host/api";
+import { call, HostFailure, inDesktopApp } from "../host/api";
 import { baseName, extensionOf } from "../host/platform";
-import { changeTab, type Comparison, get, projectId, report, set, type Tab } from "../state";
+import { t } from "../i18n";
+import { changeTab, type Comparison, get, projectId, report, set, type Tab, type TablePlace, toast, useStore } from "../state";
 import { breakpointLines } from "./debug";
 import { escapeTyped, writesEscapes } from "./escapes";
 import { languageFor } from "./languages";
-import { extensionsFor, withHistoryOf } from "./setup";
+import { extensionsFor, followCursor, withHistoryOf } from "./setup";
 
 const SAVE_DELAY = 900;
 const MAX_HISTORY = 60;
 
+interface MergeProposal {
+  source: Text;
+  disk: TextFile;
+  combined: string;
+}
+
+interface SnapshotTexts {
+  before: string;
+  after: string;
+  routes?: ActivityRoute[];
+  merge?: MergeProposal;
+}
+
 interface Kept {
   state: EditorState;
+  /** CodeMirror shares the unchanged parts with the current document. */
+  base?: Text;
+  diskVersion?: string;
+  /** Never overwrite a newer revision than the one just compared. */
+  comparedVersion?: string;
+  merge?: MergeProposal;
+  /** The read-only left side of a snapshot. Kept out of tab IDs and history. */
+  original?: string;
+  routes?: ActivityRoute[];
   scroll?: StateEffect<unknown>;
   language: Extension;
   /** Not a text, or too long. There is only something to say about it. */
@@ -33,6 +57,7 @@ const writtenEscaped = (path: string, text: string) => extensionOf(path) === "pr
 
 const states = new Map<string, Kept>();
 const saving = new Map<string, Promise<void>>();
+const reading = new Map<string, symbol>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /** The editor of the window. It shows a different state for every file. */
@@ -66,6 +91,7 @@ export const detach = () => {
 export function lend(id: string, editor: EditorView): () => void {
   stash();
   [view, shown] = [editor, id];
+  followCursor(editor.state);
   if (eager) focusSoon();
   eager = false;
   return () => {
@@ -78,15 +104,24 @@ export function lend(id: string, editor: EditorView): () => void {
 /** What a tab has shown last, to show it again. */
 export const kept = (id: string): Kept | undefined => states.get(id);
 
-export const editor = () => (shown === get().active ? view : null);
+export const editor = () => (!get().tool && shown === get().active ? view : null);
+
+/** The rows of a table that a dialog was opened from. */
+let rows: HTMLElement | null = null;
+useStore.subscribe((now, before) => {
+  if (!now.dialog || before.dialog) return;
+  const focused = document.activeElement;
+  rows = focused instanceof HTMLElement && focused.closest(".grid") ? focused : null;
+});
 
 /** Waits for the next frame: until then the editor may still be hidden. */
 function focusSoon(gently = false): void {
   requestAnimationFrame(() => {
     const focused = document.activeElement;
     if (gently && focused && focused !== document.body) return;
+    if (gently && rows?.isConnected && !get().dialog) return rows.focus({ preventScroll: true });
     // Meanwhile someone may have started to type in the editor's search field.
-    if (view && !get().dialog && !view.dom.contains(focused)) view.focus();
+    if (view && !get().tool && !get().dialog && !view.dom.contains(focused)) view.focus();
   });
 }
 
@@ -94,7 +129,10 @@ function focusSoon(gently = false): void {
 export function closeDialog(): void {
   // Keys pressed right after belong to the editor, not to the page in between.
   const focused = document.activeElement;
-  if (view && focused?.closest(".overlay, .popover") && !view.dom.contains(focused)) view.focus();
+  if (focused?.closest(".overlay, .popover") && !view?.dom.contains(focused)) {
+    if (rows?.isConnected) rows.focus({ preventScroll: true });
+    else view?.focus();
+  }
   set({ dialog: null });
   focusSoon(true);
 }
@@ -108,6 +146,13 @@ export function activeTab(): Tab | undefined {
 export const docOf = (id: string): Text | undefined => (id === shown ? view?.state : states.get(id)?.state)?.doc;
 export const textOf = (id: string): string | undefined => docOf(id)?.toString();
 
+/** Changes what is shown beside the text of a tab, whether one sees it now or not. */
+export function tell(id: string, ...effects: StateEffect<unknown>[]): void {
+  const entry = states.get(id);
+  if (id === shown && view) view.dispatch({ effects });
+  else if (entry) states.set(id, { ...entry, state: entry.state.update({ effects }).state });
+}
+
 function stash(): void {
   const known = shown && states.get(shown);
   if (!view || !shown || !known) return;
@@ -116,23 +161,24 @@ function stash(): void {
 
 function show(id: string, calm = false): void {
   const next = states.get(id);
-  if (!next || shown === id) return;
+  const tab = get().tabs.find((other) => other.id === id);
+  if ((!next && !tab?.table) || shown === id) return;
   stash();
   [view, shown] = [null, null];
-  const tab = get().tabs.find((other) => other.id === id);
   if (tab?.comparison) {
     eager = !calm;
     return;
   }
-  if (tab?.bundle) return;
-  if (!main) return;
+  if (tab?.bundle || !next || !main) return;
   [view, shown] = [main, id];
   main.setState(next.state);
+  followCursor(next.state);
   if (next.scroll) main.dispatch({ effects: next.scroll });
   if (!calm) focusSoon();
 }
 
 export function activate(id: string, calm = false): void {
+  if (get().tool) set({ tool: null });
   if (get().active !== id) {
     const left = get().active;
     if (left) void save(left);
@@ -148,27 +194,38 @@ interface Manner {
   remember?: boolean;
   /** Leaves the focus where it is, and scrolls no further than needed. */
   calm?: boolean;
+  /** A newer request, or a person resuming work, can cancel the jump. */
+  wanted?: () => boolean;
+  /** An automatically requested file. Typing or pinning keeps it open. */
+  preview?: boolean;
 }
 
 /** Nested library types, and the file they are in. */
 const containing = new Map<string, string>();
 
-export async function open(place: Place, { remember = true, calm = false }: Manner = {}): Promise<void> {
+export async function open(place: Place, { remember = true, calm = false, wanted, preview = false }: Manner = {}): Promise<void> {
   if (remember) pushHistory();
-  const wanted = place.libraryType ? libraryId(place.path, place.libraryType) : place.path;
-  let id = containing.get(wanted) ?? wanted;
+  const project = projectId();
+  const key = place.libraryType ? libraryId(place.path, place.libraryType) : place.path;
+  let id = containing.get(key) ?? key;
   if (!get().tabs.some((tab) => tab.id === id)) {
     const loaded = await load(place);
+    if (project !== projectId() || (wanted && !wanted())) return;
     id = loaded.tab.id;
-    if (id !== wanted) containing.set(wanted, id);
+    if (id !== key) containing.set(key, id);
     // The same file may have been opened twice in quick succession.
     if (!get().tabs.some((other) => other.id === id)) {
+      // A SQL session may have a transaction to settle before closing.
+      if (preview && !place.libraryType && extensionOf(place.path) !== "sql") loaded.tab.preview = true;
       states.set(id, loaded.kept);
       set((s) => ({ tabs: insertAfterActive(s.tabs, s.active, loaded.tab) }));
     }
   }
+  if (wanted && !wanted()) return;
   activate(id, calm);
-  if (place.span) reveal(place.span, calm);
+  if (preview) retireFollowed(id);
+  else if (get().tabs.some((tab) => tab.id === id && tab.preview)) keepTab(id);
+  if (place.span) reveal(place.span, calm, !!wanted);
 }
 
 const insertAfterActive = (tabs: Tab[], active: string | null, tab: Tab) => {
@@ -183,7 +240,8 @@ interface Loaded {
 
 function prepare(tab: Tab, text: string | null, language: Extension): Loaded {
   const state = EditorState.create({ doc: text ?? "", extensions: extensionsFor(tab, text ?? "", language) });
-  return { tab, kept: { state, language, unreadable: text === null, escapes: writtenEscaped(tab.path, text ?? "") } };
+  const base = tab.readOnly ? undefined : state.doc;
+  return { tab, kept: { state, base, language, unreadable: text === null, escapes: writtenEscaped(tab.path, text ?? "") } };
 }
 
 /** What a tab knows about the file it shows. */
@@ -204,22 +262,39 @@ async function load({ path, libraryType }: Place): Promise<Loaded> {
   return prepare(tab, file.text, language);
 }
 
+export const tableId = ({ source, schema, name }: TablePlace) => `table:${JSON.stringify([source, schema, name])}`;
+
+/** Shows the rows of a table, which are no file. */
+export function openTable(place: TablePlace): void {
+  const id = tableId(place);
+  if (!get().tabs.some((tab) => tab.id === id)) {
+    const tab: Tab = { ...noFile, id, path: "", libraryType: null, title: place.name, noSource: false, dirty: false, trouble: null, comparison: null, preview: false, table: place };
+    set((s) => ({ tabs: insertAfterActive(s.tabs, s.active, tab) }));
+  }
+  activate(id);
+}
+
 // ---- comparing -----------------------------------------------------------
 
-const comparisonId = ({ repo, left, right }: Comparison) => `compare:${JSON.stringify([repo, left, right])}`;
+const comparisonId = ({ repo, left, right, snapshot }: Comparison, path: string) => `compare:${JSON.stringify([repo, left, right, snapshot, path])}`;
 
 let comparing = 0;
 
 /** Shows two versions of a file. The next ones take their place, unless they are kept. */
-export async function compare(comparison: Comparison, path: string, { calm = false, keep = false } = {}): Promise<void> {
-  const id = comparisonId(comparison);
+export async function compare(comparison: Comparison, path: string, { calm = false, keep = false, texts, wanted }: Manner & {
+  keep?: boolean; texts?: SnapshotTexts;
+} = {}): Promise<void> {
+  const id = comparisonId(comparison, path);
+  const project = projectId();
   const request = ++comparing;
   if (!get().tabs.some((tab) => tab.id === id)) {
-    const loaded = await loadComparison(id, comparison, path, !keep);
-    const old = keep ? undefined : get().tabs.find((tab) => tab.preview);
-    if (old) await save(old.id);
+    const loaded = await loadComparison(id, comparison, path, !keep, texts);
+    if (project !== projectId() || (wanted && !wanted())) return;
+    const old = keep ? undefined : get().tabs.find((tab) => tab.preview && tab.comparison && tab.comparison.snapshot?.kind === comparison.snapshot?.kind);
+    if (old?.dirty) await save(old.id);
     // Someone who goes through a list quickly only wants to see the last one.
-    if (request !== comparing || get().tabs.some((tab) => tab.id === id)) return;
+    if (project !== projectId() || request !== comparing || (wanted && !wanted()) || get().tabs.some((tab) => tab.id === id)) return;
+    if (old && !get().tabs.some((tab) => tab.id === old.id && tab.preview && !tab.dirty)) return;
     states.set(id, loaded.kept);
     set((s) => ({ tabs: old ? s.tabs.map((tab) => (tab.id === old.id ? loaded.tab : tab)) : insertAfterActive(s.tabs, s.active, loaded.tab) }));
     if (old) {
@@ -229,12 +304,38 @@ export async function compare(comparison: Comparison, path: string, { calm = fal
     }
   }
   activate(id, calm);
+  if (comparison.snapshot?.kind === "activity") retireFollowed(id);
 }
 
-async function loadComparison(id: string, comparison: Comparison, path: string, preview: boolean): Promise<Loaded> {
+/** Keep only one automatic preview. A normal tab and an explicitly pinned
+ * snapshot remain open, as do unrelated Git and conflict comparisons. */
+function retireFollowed(keep: string) {
+  for (const tab of get().tabs) {
+    if (tab.id === keep || !tab.preview || tab.dirty || tab.trouble) continue;
+    if (!tab.comparison || tab.comparison.snapshot?.kind === "activity") forget(tab.id, true);
+  }
+}
+
+export function pruneReviews(session: number, paths: ReadonlySet<string> | null) {
+  for (const tab of get().tabs) {
+    if (!paths && !tab.comparison && tab.preview && !tab.dirty && !tab.trouble) forget(tab.id, true);
+    const snapshot = tab.comparison?.snapshot;
+    if (snapshot?.kind !== "activity" || snapshot.session !== session) continue;
+    if (tab.preview && !paths?.has(tab.path)) forget(tab.id, true);
+  }
+}
+
+async function loadComparison(id: string, comparison: Comparison, path: string, preview: boolean, texts?: SnapshotTexts): Promise<Loaded> {
   const language = await languageFor(path, null);
   const { repo, right } = comparison;
   const tab: Tab = { ...noFile, id, path, libraryType: null, title: baseName(path), noSource: false, dirty: false, trouble: null, comparison, preview };
+  if (texts) {
+    const loaded = prepare(tab, texts.after, language);
+    loaded.kept.original = texts.before;
+    loaded.kept.routes = texts.routes;
+    loaded.kept.merge = texts.merge;
+    return loaded;
+  }
   if (right.kind === "nothing") return prepare(tab, "", language);
   if (right.kind === "revision") return prepare(tab, (await call("git.text", { project: projectId(), repo, at: right.at, path: right.path })).text, language);
   try {
@@ -249,18 +350,18 @@ async function loadComparison(id: string, comparison: Comparison, path: string, 
 export const keepTab = (id: string) => changeTab(id, { preview: false });
 
 /** Whether a tab shows a file as it is on the disk. */
-const isOnDisk = (tab: Tab) => !tab.libraryType && (!tab.comparison || tab.comparison.right.kind === "file");
+const isOnDisk = (tab: Tab) => !tab.libraryType && !tab.table && (!tab.comparison || tab.comparison.right.kind === "file");
 
 /** Pixels of context that stay around the place where a program has stopped. */
 const CONTEXT = 110;
 /** Characters after a place that are on the screen with it. */
 const AROUND = 4000;
 
-export function reveal(span: Span, calm = false): void {
+export function reveal(span: Span, calm = false, exact = false): void {
   if (!view) return;
   const { doc } = view.state;
   const line = doc.line(Math.min(span.line + 1, doc.lines));
-  const column = calm ? line.text.search(/\S|$/) : span.column;
+  const column = calm && !exact ? line.text.search(/\S|$/) : span.column;
   const at = Math.min(line.from + column, line.to);
   const scroll = calm && isNear(line.from) ? ({ y: "nearest", yMargin: CONTEXT } as const) : ({ y: "center" } as const);
   view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, scroll) });
@@ -280,29 +381,60 @@ export const openLocation = (l: Location) => open({ path: l.path, libraryType: l
 
 // ---- closing -----------------------------------------------------------
 
-export async function close(id: string): Promise<void> {
-  await save(id);
-  // A file that could not be saved stays open; closing it would lose work.
-  if (get().tabs.find((tab) => tab.id === id)?.dirty) return;
-  forget(id);
+type Guard = (tab: Tab) => Promise<boolean>;
+const guards = new Set<Guard>();
+const closeListeners = new Set<(tab: Tab) => void>();
+/** Asks before a tab is closed. It stays open if one of them says no. */
+export const beforeClose = (guard: Guard) => void guards.add(guard);
+export const onClosed = (listener: (tab: Tab) => void) => void closeListeners.add(listener);
+
+/** Asks for all tabs at once, before the project or the window goes. */
+export async function mayCloseAll(): Promise<boolean> {
+  const unsaved = get().tabs.find((tab) => tab.dirty);
+  if (unsaved) {
+    activate(unsaved.id);
+    toast(t("editor.cannotClose", { name: unsaved.title }), true);
+    return false;
+  }
+  for (const tab of get().tabs) for (const mayClose of guards) if (!(await mayClose(tab))) return false;
+  return true;
 }
 
-function forget(id: string): void {
+/** Says whether it was closed. */
+export async function close(id: string): Promise<boolean> {
+  await save(id);
+  const tab = get().tabs.find((other) => other.id === id);
+  // A file that could not be saved stays open; closing it would lose work.
+  if (!tab || tab.dirty) return false;
+  for (const mayClose of guards) if (!(await mayClose(tab))) return false;
+  forget(id);
+  return true;
+}
+
+function forget(id: string, calm = false): void {
+  reading.delete(id);
   clearTimeout(timers.get(id));
   timers.delete(id);
   const { tabs, active, recentTabs } = get();
+  const gone = tabs.find((tab) => tab.id === id);
   const rest = tabs.filter((tab) => tab.id !== id);
   const recent = recentTabs.filter((other) => other !== id);
   if (shown === id) [view, shown] = [null, null];
   states.delete(id);
   const next = active === id ? (recent.find((other) => rest.some((tab) => tab.id === other)) ?? rest.at(-1)?.id ?? null) : active;
-  set({ tabs: rest, recentTabs: recent, active: next });
-  if (next) show(next);
+  const syntax = get().syntax;
+  const remaining = id in syntax ? { ...syntax } : syntax;
+  if (remaining !== syntax) delete remaining[id];
+  set({ tabs: rest, recentTabs: recent, active: next, syntax: remaining });
+  if (next) show(next, calm);
+  if (gone) closeListeners.forEach((listener) => listener(gone));
 }
 
 export function closeAll(): void {
+  comparing++;
   timers.forEach(clearTimeout);
   timers.clear();
+  reading.clear();
   states.clear();
   containing.clear();
   history.length = 0;
@@ -325,7 +457,7 @@ export const saveAll = () => Promise.all(get().tabs.filter((tab) => tab.dirty).m
 
 export async function save(id: string, force = false): Promise<void> {
   clearTimeout(timers.get(id));
-  await saving.get(id);
+  while (saving.has(id)) await saving.get(id);
   const tab = get().tabs.find((other) => other.id === id);
   if (!tab || tab.readOnly || (!tab.dirty && !force) || (tab.trouble && !force)) return;
   const job = write(tab, force).finally(() => saving.delete(id));
@@ -334,23 +466,43 @@ export async function save(id: string, force = false): Promise<void> {
 }
 
 async function write(tab: Tab, force: boolean): Promise<void> {
+  const project = projectId();
+  reading.delete(tab.id);
   const state = tab.id === shown ? view?.state : states.get(tab.id)?.state;
-  const typed = state?.doc.toString() ?? "";
+  if (!state) return;
+  const typed = state.doc.toString();
   // Not while a word is being put together, which a change would break.
   const escape = states.get(tab.id)?.escapes && !(tab.id === shown && view?.composing);
   const text = escape ? escapeTyped(typed) : typed;
   try {
-    const expected = force ? null : tab.version;
-    const breakpoints = state ? breakpointLines(state) : null;
+    const createOnly = force && tab.trouble === "deleted";
+    const known = kept(tab.id);
+    const expected = force && !createOnly ? (known?.comparedVersion ?? known?.diskVersion ?? tab.version) : tab.version;
+    const breakpoints = breakpointLines(state);
     const { path, encoding, lineEnds } = tab;
-    const version = await call("fs.write", { project: projectId(), path, text, encoding, lineEnds, expected, breakpoints });
+    const version = await call("fs.write", { project, path, text, encoding, lineEnds, expected, createOnly, breakpoints });
+    if (projectId() !== project) return;
     if (text !== typed && textOf(tab.id) === typed) replaceText(tab.id, text, false);
+    const entry = kept(tab.id);
+    if (entry) {
+      entry.base = text === typed ? state.doc : EditorState.create({ doc: text }).doc;
+      entry.diskVersion = undefined;
+      entry.comparedVersion = undefined;
+    }
     changeTab(tab.id, { version, trouble: null, dirty: textOf(tab.id) !== text });
     // The same file can be open in a comparison too.
     for (const other of get().tabs) if (other.id !== tab.id && other.path === tab.path && isOnDisk(other)) void refresh(other.id);
     if (extensionOf(tab.path) === "java") savedListeners.forEach((listener) => listener(tab.path));
   } catch (e) {
-    if (e instanceof HostFailure && e.code === "conflict") changeTab(tab.id, { trouble: "conflict" });
+    if (projectId() !== project) return;
+    if (e instanceof HostFailure && e.code === "conflict") {
+      changeTab(tab.id, { trouble: "conflict" });
+      // The write check can get here before the watcher. Remember exactly
+      // which disk version a subsequent "Keep Mine" would replace.
+      void refresh(tab.id);
+      if (force) toast(t("editor.changedAgain"), true);
+    }
+    else if (e instanceof HostFailure && e.code === "notFound") changeTab(tab.id, { trouble: "deleted" });
     else report(e);
   }
 }
@@ -400,19 +552,31 @@ async function refreshAll(paths: string[], apart = false): Promise<void> {
 }
 
 async function refresh(id: string, apart = false): Promise<void> {
-  await saving.get(id);
+  while (saving.has(id)) await saving.get(id);
   const tab = get().tabs.find((other) => other.id === id);
   if (!tab) return;
+  const token = Symbol();
+  reading.set(id, token);
   try {
     const file = await call("fs.read", { project: projectId(), path: tab.path });
+    if (reading.get(id) !== token) return;
     const now = get().tabs.find((other) => other.id === id);
-    if (!now || file.version === now.version) return;
-    if (file.text === textOf(id)) changeTab(id, { ...factsOf(file), dirty: false, trouble: null });
-    else if (now.dirty) changeTab(id, { trouble: "conflict" });
-    else take(id, file, apart);
+    if (!now || (file.version === now.version && !now.trouble)) return;
+    if (now.dirty && file.text !== textOf(id)) {
+      const entry = kept(id);
+      if (entry) entry.diskVersion = file.version;
+      if (file.version === now.version) {
+        if (entry) entry.comparedVersion = undefined;
+        changeTab(id, { trouble: null });
+        changed(id);
+      } else changeTab(id, { trouble: "conflict" });
+    } else take(id, file, apart);
   } catch (e) {
-    if (e instanceof HostFailure && e.code === "notFound") changeTab(id, { trouble: "deleted", dirty: true });
+    if (reading.get(id) !== token) return;
+    if (e instanceof HostFailure && e.code === "notFound") changeTab(id, { trouble: "deleted" });
     else report(e);
+  } finally {
+    if (reading.get(id) === token) reading.delete(id);
   }
 }
 
@@ -421,9 +585,9 @@ async function refresh(id: string, apart = false): Promise<void> {
  * change `apart` is undone in another way, and is no part of that history.
  */
 function take(id: string, file: TextFile, apart = false): void {
-  replaceText(id, file.text, !apart);
+  if (file.text !== textOf(id)) replaceText(id, file.text, !apart);
   const entry = states.get(id);
-  if (entry) states.set(id, { ...entry, escapes: writtenEscaped(file.path, file.text) });
+  if (entry) states.set(id, { ...entry, base: docOf(id), diskVersion: undefined, comparedVersion: undefined, escapes: writtenEscaped(file.path, file.text) });
   changeTab(id, { ...factsOf(file), dirty: false, trouble: null });
 }
 
@@ -463,8 +627,68 @@ export async function useTheirs(id: string): Promise<void> {
   const tab = get().tabs.find((other) => other.id === id);
   if (!tab) return;
   if (tab.trouble === "deleted") return forget(id);
+  const before = docOf(id);
   const file = await call("fs.read", { project: projectId(), path: tab.path });
+  if (!before || before !== docOf(id)) return;
+  reading.delete(id);
   take(id, file);
+}
+
+let review = 0;
+
+/** Compare the two texts before picking a side. Neither buffer is modified. */
+export async function compareConflict(tab: Tab): Promise<void> {
+  const project = projectId();
+  const source = docOf(tab.id);
+  const base = kept(tab.id)?.base;
+  if (!source) return;
+  const file = await call("fs.read", { project, path: tab.path });
+  const after = source.toString();
+  const combined = base && await proposedMerge(base, after, file.text);
+  const valid = () => project === projectId() && get().active === tab.id && source === docOf(tab.id) && activeTab()?.trouble === "conflict";
+  if (!valid()) return;
+  const entry = kept(tab.id);
+  if (entry) entry.comparedVersion = file.version;
+  const merge = combined != null && combined !== after && combined !== file.text ? { source, disk: file, combined } : undefined;
+  await compare({
+    repo: "", left: { kind: "snapshot", label: t("editor.disk") }, right: { kind: "snapshot", label: t("editor.mine") },
+    snapshot: { kind: "conflict", source: tab.id, revision: ++review, merging: false },
+  }, tab.path, { texts: { before: file.text, after, merge }, wanted: valid });
+}
+
+// The server transport has a 2 MiB JSON request limit. A comparison remains
+// useful even when the three inputs together would exceed it.
+async function proposedMerge(base: Text, mine: string, disk: string) {
+  if (Math.max(base.length, mine.length, disk.length) > 1024 * 1024) return;
+  const params = { base: base.toString(), mine, disk };
+  if (!inDesktopApp && new TextEncoder().encode(JSON.stringify(params)).length > 2 * 1024 * 1024 - 128) return;
+  return call("fs.merge", params);
+}
+
+/** Preview a three-way merge first. Applying rechecks both inputs. */
+export async function mergeConflict(tab: Tab): Promise<void> {
+  const snapshot = tab.comparison?.snapshot;
+  const merge = kept(tab.id)?.merge;
+  if (snapshot?.kind !== "conflict" || !merge) return;
+  const { source, disk, combined } = merge;
+  const id = snapshot.source;
+  const valid = () => get().active === tab.id && source === docOf(id) && get().tabs.some((t) => t.id === id && t.trouble === "conflict");
+  if (!valid()) return toast(t("editor.changedAgain"), true);
+  if (!snapshot.merging) {
+    return compare({
+      repo: "", left: { kind: "snapshot", label: t("editor.disk") }, right: { kind: "snapshot", label: t("editor.merged") },
+      snapshot: { ...snapshot, merging: true },
+    }, tab.path, { texts: { before: disk.text, after: combined, merge }, wanted: valid });
+  }
+  const current = await call("fs.read", { project: projectId(), path: tab.path });
+  if (!valid() || current.version !== disk.version || current.readOnly) return toast(t("editor.changedAgain"), true);
+  reading.delete(id);
+  replaceText(id, combined, true);
+  const entry = kept(id);
+  if (entry) entry.base = EditorState.create({ doc: disk.text }).doc;
+  changeTab(id, { ...factsOf(disk), dirty: true, trouble: null });
+  activate(id);
+  await save(id);
 }
 
 /** Writes a file in another way from now on. The text stays the same. */

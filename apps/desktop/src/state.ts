@@ -8,9 +8,13 @@ import type { AppInfo } from "./bindings/AppInfo";
 import type { ClassMembers } from "./bindings/ClassMembers";
 import type { CodeChange } from "./bindings/CodeChange";
 import type { Configurations } from "./bindings/Configurations";
+import type { DatabaseKind } from "./bindings/DatabaseKind";
+import type { DatabaseSource } from "./bindings/DatabaseSource";
+import type { Excerpt } from "./bindings/Excerpt";
 import type { Generated } from "./bindings/Generated";
 import type { LineEnds } from "./bindings/LineEnds";
 import type { Location } from "./bindings/Location";
+import type { Plugin } from "./bindings/Plugin";
 import type { Problem } from "./bindings/Problem";
 import type { ProjectStatus } from "./bindings/ProjectStatus";
 import type { RenameStart } from "./bindings/RenameStart";
@@ -25,17 +29,26 @@ import type { TextMatch } from "./bindings/TextMatch";
 import type { TextQuery } from "./bindings/TextQuery";
 
 /** One side of a comparison: the file on the disk, as it was once, or none. */
-export type Version = { kind: "file"; label: string } | { kind: "revision"; at: string; path: string; label: string } | { kind: "nothing"; label: string };
+export type Version = { kind: "file"; label: string } | { kind: "revision"; at: string; path: string; label: string } | { kind: "nothing" | "snapshot"; label: string };
 
 /** Two versions of a file next to each other. */
 export interface Comparison {
   repo: string;
   left: Version;
   right: Version;
+  /** Both sides are fixed for a review. Never save them back to the project. */
+  snapshot?: { kind: "activity"; session: number; revision: number; line: number } | { kind: "conflict"; source: string; revision: number; merging: boolean };
+}
+
+/** A table of a database. */
+export interface TablePlace {
+  source: string;
+  schema: string;
+  name: string;
 }
 
 export interface Tab {
-  /** The path, `library:` and the type for library code, or `compare:` and the versions. */
+  /** The path, `library:` and the type for library code, `compare:` and the versions, or `table:` and where it is. */
   id: string;
   path: string;
   libraryType: string | null;
@@ -53,14 +66,19 @@ export interface Tab {
   preview: boolean;
   /** Shows the resource bundle of the file in place of its text. */
   bundle?: boolean;
+  /** Shows the rows of a table. There is no file then, and `path` is empty. */
+  table?: TablePlace;
 }
 
 export type LeftPanel = "project" | "commit" | "structure";
-export type BottomPanel = "run" | "debug" | "problems" | "find" | "terminal" | "git";
+export type RightPanel = "maven" | "database" | "activity";
+export type BottomPanel = "run" | "debug" | "problems" | "find" | "terminal" | "git" | "hierarchy";
 
 export interface Terminal {
   id: number;
   title: string;
+  keepOnExit: boolean;
+  exit?: number | null;
 }
 
 export interface MenuItem {
@@ -117,7 +135,8 @@ export interface Choice {
 
 export type Dialog =
   | { kind: "search"; scope: SearchScope | "actions" }
-  | { kind: "settings" }
+  | { kind: "settings"; plugins?: boolean }
+  | { kind: "packages"; module?: number | null }
   | { kind: "recentFiles" }
   | { kind: "structure" }
   | { kind: "locations"; title: string; locations: Location[]; extra?: { label: string; run: () => void } }
@@ -135,11 +154,21 @@ export type Dialog =
   | { kind: "menu"; x: number; y: number; items: MenuItem[] }
   /** `base`: the text the changes of the items are for. `onClose` runs however it closes. */
   | { kind: "pick"; x: number; y: number; title?: string; items: Pick[]; base?: { path: string; text: string }; onClose?: () => void }
+  | { kind: "peek"; x: number; y: number; excerpts: Excerpt[] }
   | { kind: "members"; what: Generated; members: ClassMembers; done: (chosen: string[]) => void }
   | { kind: "breakpoint"; id: number; x: number; y: number }
   | { kind: "breakpoints"; id: number | null }
   | { kind: "attach" }
-  | { kind: "text"; title: string; text: string };
+  /** `null` is a new one. `trouble` says why one is asked to change it. */
+  | { kind: "source"; source: DatabaseSource | null; trouble?: string }
+  | { kind: "password"; source: DatabaseSource; trouble: string; done: (answer: { password: string; keep: boolean }) => void }
+  | { kind: "schemas"; source: DatabaseSource }
+  | { kind: "entity"; place: TablePlace }
+  /** `language`: the end of a file name, to show it with colours. `database`: what its SQL is for. `accept`: what can be done with it. */
+  | { kind: "text"; title: string; text: string; language?: string; database?: DatabaseKind; accept?: { label: string; run: () => void } }
+  /** One value of a table of rows, with room for long ones. */
+  | { kind: "value"; sheet: string; row: number; column: number }
+  | { kind: "export"; sheet: string };
 
 export interface Toast {
   id: number;
@@ -159,7 +188,11 @@ export interface State {
   filesVersion: number;
   left: LeftPanel | null;
   bottom: BottomPanel | null;
-  maven: boolean;
+  right: RightPanel | null;
+  /** The part of the window one works in: the name of a panel, or `editor`. */
+  focused: string;
+  tool: Plugin | null;
+  toolTabs: Plugin[];
   tabs: Tab[];
   active: string | null;
   /** The tabs in the order they were used, newest first. */
@@ -190,8 +223,9 @@ export interface State {
 }
 
 const emptySettings: Settings = {
-  theme: "", language: "", jdks: [], recent: [], projects: {},
-  editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true },
+  theme: "", language: "", disabledPlugins: [], keymap: {}, jdks: [], recent: [], projects: {},
+  agents: { programs: { codex: null, claude: null }, startPaused: false },
+  editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true },
   maven: { userSettings: null, localRepository: null, offline: false, updateSnapshots: false, skipTests: false, threads: "", vmOptions: "" },
   gradle: { userHome: null, offline: false, arguments: "", vmOptions: "" },
 };
@@ -199,6 +233,8 @@ const emptySettings: Settings = {
 /** What is reset when another project is opened. */
 const fresh = {
   filesVersion: 0,
+  tool: null,
+  toolTabs: [],
   tabs: [],
   active: null,
   recentTabs: [],
@@ -213,7 +249,7 @@ const fresh = {
   terminals: [],
   activeTerminal: null,
   find: {
-    query: { text: "", caseSensitive: false, wholeWord: false, regex: false, extensions: "" },
+    query: { text: "", caseSensitive: false, wholeWord: false, regex: false, extensions: "", directory: "" },
     usagesOf: null,
     matches: [],
     truncated: false,
@@ -228,7 +264,8 @@ export const useStore = create<State>()(() => ({
   project: null,
   left: "project",
   bottom: null,
-  maven: false,
+  right: null,
+  focused: "editor",
   download: null,
   toasts: [],
   ...fresh,
@@ -237,9 +274,12 @@ export const useStore = create<State>()(() => ({
 export const get = useStore.getState;
 export const set = useStore.setState;
 
-export const resetProject = (project: ProjectStatus | null) => set({ ...fresh, project, bottom: null, maven: false });
+export const resetProject = (project: ProjectStatus | null) => set({ ...fresh, project, bottom: null, right: null });
 
 export const projectId = (): number => get().project?.id ?? 0;
+
+/** A place in the text of a tab, to ask the host about. */
+export const cursorIn = (tab: Tab, text: string, offset: number) => ({ project: projectId(), path: tab.path, libraryType: tab.libraryType, text, offset });
 
 export const changeTab = (id: string, change: Partial<Tab>) =>
   set((s) => ({ tabs: s.tabs.map((tab) => (tab.id === id ? { ...tab, ...change } : tab)) }));

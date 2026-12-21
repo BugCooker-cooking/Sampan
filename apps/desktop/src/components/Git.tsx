@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Eraser, GitBranch, History, SquareTerminal, X } from "lucide-react";
+import { Branch, Console, Eraser, History, X } from "../icons";
 import { changeGit, closeView, currentRepository, showLog, useGit } from "../git";
 import { baseName } from "../host/platform";
 import { useT } from "../i18n";
@@ -29,15 +29,15 @@ export function Git() {
       <header className="panel-header">
         <h2>{t("panel.git")}</h2>
         <div className="subtabs">
-          {!hasLog && hasRepository && <div className="subtab" onClick={openLog}><GitBranch size={13} /> <span>{t("git.log")}</span></div>}
+          {!hasLog && hasRepository && <div className="subtab" onClick={openLog}><Branch /> <span>{t("git.log")}</span></div>}
           {views.map((v) => (
             <div key={v.id} className={`subtab ${v === view ? "active" : ""}`} title={v.path ?? v.repo} onClick={() => changeGit({ view: v.id })}>
-              {v.path === null ? <GitBranch size={13} /> : <History size={13} />}
+              {v.path === null ? <Branch /> : <History />}
               <span>{v.path === null ? t("git.log") : baseName(v.path)}</span>
-              {v.path !== null && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); closeView(v.id); }}><X size={12} /></button>}
+              {v.path !== null && <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); closeView(v.id); }}><X size={14} /></button>}
             </div>
           ))}
-          <div className={`subtab ${isConsole ? "active" : ""}`} onClick={() => changeGit({ view: "console" })}><SquareTerminal size={13} /> <span>{t("git.console")}</span></div>
+          <div className={`subtab ${isConsole ? "active" : ""}`} onClick={() => changeGit({ view: "console" })}><Console /> <span>{t("git.console")}</span></div>
         </div>
         <div className="tools">
           {isConsole && <IconButton icon={Eraser} label={t("git.clearConsole")} onClick={() => changeGit({ output: [] })} />}
@@ -57,7 +57,7 @@ function Output() {
   useEffect(() => {
     if (box.current && isAtEnd.current) box.current.scrollTop = box.current.scrollHeight;
   }, [output]);
-  if (output.length === 0) return <Empty icon={SquareTerminal}>{t("git.consoleEmpty")}</Empty>;
+  if (output.length === 0) return <Empty icon={Console}>{t("git.consoleEmpty")}</Empty>;
   return (
     <div className="git-output mono" ref={box} onScroll={({ currentTarget: el }) => void (isAtEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30)}>
       {output.map((line, i) => <div key={i} className={line.startsWith("$ ") ? "command" : /^(error|fatal)\b/.test(line) ? "bad" : ""}>{line || " "}</div>)}

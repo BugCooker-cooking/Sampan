@@ -1,15 +1,15 @@
 //! Navigation: where something is declared, implemented and used.
 
 use crate::error::{HostError, Result};
-use crate::files::{byte_offset, decode};
-use crate::index::{Index, source_path};
+use crate::files::{Nature, byte_offset, decode};
+use crate::index::{Index, nature_of, source_path};
 use crate::project::{Project, Snapshot, View};
 use crate::refactor::thing::{Thing, Wanted, each_identifier, family, names_of_field, symbol_at};
 use crate::search::TextMatch;
 use rayon::prelude::*;
 use sampan_java::decl::*;
 use sampan_java::infer::{Analysis, Symbol};
-use sampan_java::types::{Found, Graph, Origin, TypeEntry, Types};
+use sampan_java::types::{Found, Graph, Origin, TypeEntry};
 use sampan_java::{library, lombok, syntax};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -64,6 +64,36 @@ pub struct OutlineItem {
     pub kind: crate::search::HitKind,
     pub depth: u32,
     pub span: Span,
+    /// Where all of it ends, with its body.
+    pub last_line: u32,
+    pub access: Access,
+    /// What is special about a class.
+    pub nature: Option<Nature>,
+    pub is_static: bool,
+    pub is_abstract: bool,
+    pub is_deprecated: bool,
+}
+
+/// Who may use a declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Access {
+    Public,
+    Protected,
+    Package,
+    Private,
+}
+
+impl From<Flags> for Access {
+    fn from(flags: Flags) -> Self {
+        match flags {
+            f if f.contains(Flags::PUBLIC) => Access::Public,
+            f if f.contains(Flags::PROTECTED) => Access::Protected,
+            f if f.contains(Flags::PRIVATE) => Access::Private,
+            _ => Access::Package,
+        }
+    }
 }
 
 /// What there is to see of a library type.
@@ -140,7 +170,7 @@ impl<'a> Document<'a> {
 }
 
 impl Project {
-    fn document<'a>(&self, snapshot: &'a Snapshot, at: &Cursor) -> Document<'a> {
+    pub(crate) fn document<'a>(&self, snapshot: &'a Snapshot, at: &Cursor) -> Document<'a> {
         Document::new(
             snapshot,
             Path::new(&at.path),
@@ -161,14 +191,12 @@ impl Project {
         let snapshot = self.snapshot();
         let offset = byte_offset(&at.text, at.offset);
         if at.path.ends_with(".xml") {
-            return mapper_xml_definition(&snapshot, &at.text, offset)
-                .into_iter()
-                .collect();
+            return self.mapper_definition(at);
         }
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
         let Some((_, symbol)) = symbol_at(&analysis, offset) else {
-            return Vec::new();
+            return self.statement_definition(at).into_iter().collect();
         };
         match symbol {
             Symbol::Local {
@@ -387,10 +415,15 @@ impl Project {
         {
             return Some(found);
         }
+        if at.path.ends_with(".xml") {
+            return self.mapper_hover(at);
+        }
         let snapshot = self.snapshot();
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
-        let (span, symbol) = symbol_at(&analysis, byte_offset(&at.text, at.offset))?;
+        let Some((span, symbol)) = symbol_at(&analysis, byte_offset(&at.text, at.offset)) else {
+            return self.statement_hover(at);
+        };
         let (signature, container, entry, member) = match symbol {
             Symbol::Local { .. } | Symbol::TypeParam { .. } => {
                 let signature = match symbol {
@@ -448,7 +481,7 @@ impl Project {
         })
     }
 
-    fn javadoc(&self, entry: &TypeEntry, member: Option<&Member>) -> Option<String> {
+    pub(crate) fn javadoc(&self, entry: &TypeEntry, member: Option<&Member>) -> Option<String> {
         let (text, span) = match &entry.origin {
             Origin::Source { path, .. } => (
                 decode(std::fs::read(path).ok()?)?.0,
@@ -470,20 +503,22 @@ impl Project {
                 (text, location.span)
             }
         };
-        let tree = syntax::parse(&text);
-        let mut node = tree
-            .root_node()
-            .descendant_for_byte_range(span.offset as usize, span.offset as usize)?;
-        while !node.kind().ends_with("_declaration") && node.kind() != "enum_constant" {
-            node = node.parent()?;
-        }
-        let comment = node.prev_sibling().filter(|c| c.kind() == "block_comment")?;
-        let comment = text
-            .get(comment.byte_range())?
-            .strip_prefix("/**")?
-            .strip_suffix("*/")?;
-        Some(plain_javadoc(comment))
+        javadoc_at(&text, &syntax::parse(&text), span.offset as usize)
     }
+}
+
+/// The comment of the class or member whose name is at a place.
+pub(crate) fn javadoc_at(text: &str, tree: &Tree, offset: usize) -> Option<String> {
+    let mut node = tree.root_node().descendant_for_byte_range(offset, offset)?;
+    while !node.kind().ends_with("_declaration") && node.kind() != "enum_constant" {
+        node = node.parent()?;
+    }
+    let comment = node.prev_sibling().filter(|c| c.kind() == "block_comment")?;
+    let comment = text
+        .get(comment.byte_range())?
+        .strip_prefix("/**")?
+        .strip_suffix("*/")?;
+    Some(plain_javadoc(comment))
 }
 
 /// Removes the decoration and the markup of a Javadoc comment.
@@ -547,7 +582,7 @@ pub(crate) fn plain_javadoc(comment: &str) -> String {
 }
 
 /// What the uses of a type or a member are compared with.
-fn wanted(snapshot: &Snapshot, symbol: &Symbol) -> (String, Wanted) {
+pub(crate) fn wanted(snapshot: &Snapshot, symbol: &Symbol) -> (String, Wanted) {
     match symbol {
         Symbol::Member(f) => {
             let m = f.member();
@@ -601,8 +636,64 @@ pub(crate) fn subtypes(snapshot: &Snapshot, name: &str) -> Vec<TypeEntry> {
         .collect()
 }
 
+/// The last line of the declaration with this name.
+fn last_line(tree: &Tree, name: Span) -> u32 {
+    let at = name.offset as usize;
+    let mut node = tree.root_node().descendant_for_byte_range(at, at + 1);
+    while let Some(here) = node {
+        if here.kind().ends_with("_declaration") || here.kind() == "enum_constant" {
+            return here.end_position().row as u32;
+        }
+        node = here.parent();
+    }
+    name.line
+}
+
+/// `signature` and `type` of a member, with what its picture depends on.
+pub(crate) fn item_of(m: &Member, owner: &TypeDecl, depth: u32, last_line: u32) -> OutlineItem {
+    OutlineItem {
+        name: m.signature(),
+        detail: if m.kind == MemberKind::Constructor {
+            String::new()
+        } else {
+            m.ty.display()
+        },
+        kind: if m.kind.is_callable() {
+            crate::search::HitKind::Method
+        } else {
+            crate::search::HitKind::Field
+        },
+        depth,
+        span: m.span,
+        last_line,
+        access: m.flags.into(),
+        nature: None,
+        is_static: m.is_static(),
+        // Everything in an interface is, so it says nothing there.
+        is_abstract: !owner.is_interface() && m.flags.contains(Flags::ABSTRACT),
+        is_deprecated: m.annotation("Deprecated").is_some(),
+    }
+}
+
+pub(crate) fn item_of_type(t: &TypeDecl, depth: u32, last_line: u32) -> OutlineItem {
+    OutlineItem {
+        name: t.simple_name().to_owned(),
+        detail: String::new(),
+        kind: t.kind.into(),
+        depth,
+        span: t.span,
+        last_line,
+        access: t.flags.into(),
+        nature: nature_of(t),
+        is_static: false,
+        is_abstract: t.kind == TypeKind::Class && t.flags.contains(Flags::ABSTRACT),
+        is_deprecated: t.annotation("Deprecated").is_some(),
+    }
+}
+
 pub fn outline(text: &str) -> Vec<OutlineItem> {
-    let unit = syntax::read(text);
+    let tree = syntax::parse(text);
+    let unit = syntax::read_tree(text, &tree);
     let mut items = Vec::new();
     for t in &unit.types {
         let depth = t
@@ -612,32 +703,12 @@ pub fn outline(text: &str) -> Vec<OutlineItem> {
             .trim_start_matches('.')
             .matches('.')
             .count() as u32;
-        items.push(OutlineItem {
-            name: t.simple_name().to_owned(),
-            detail: String::new(),
-            kind: t.kind.into(),
-            depth,
-            span: t.span,
-        });
+        items.push(item_of_type(t, depth, last_line(&tree, t.span)));
         items.extend(
             t.members
                 .iter()
                 .filter(|m| m.span != t.span)
-                .map(|m| OutlineItem {
-                    name: m.signature(),
-                    detail: if m.kind == MemberKind::Constructor {
-                        String::new()
-                    } else {
-                        m.ty.display()
-                    },
-                    kind: if m.kind.is_callable() {
-                        crate::search::HitKind::Method
-                    } else {
-                        crate::search::HitKind::Field
-                    },
-                    depth: depth + 1,
-                    span: m.span,
-                }),
+                .map(|m| item_of(m, t, depth + 1, last_line(&tree, m.span))),
         );
     }
     items.sort_by_key(|i| i.span.offset);
@@ -693,44 +764,6 @@ pub(crate) fn statement_ids(text: &str, mapper: &str, method: &str) -> Vec<Range
     ids.map(|(i, _)| i + 4..i + 4 + method.len()).collect()
 }
 
-/// From a mapper XML to Java: the interface, its methods and result types.
-fn mapper_xml_definition(snapshot: &Snapshot, text: &str, offset: usize) -> Option<Location> {
-    let start = text[..offset].rfind('"')? + 1;
-    let end = offset + text[offset..].find('"')?;
-    let value = text.get(start..end).filter(|v| !v.contains(['\n', '<', '>']))?;
-    let attribute = text[..start - 1]
-        .trim_end_matches('=')
-        .rsplit(|c: char| !c.is_alphanumeric())
-        .next()?;
-    let namespace = text
-        .split_once("namespace=\"")
-        .and_then(|(_, r)| r.split('"').next())
-        .unwrap_or("");
-    let view = View::new(snapshot, Path::new(""));
-    let (entry, member) = match attribute {
-        "namespace" | "type" | "resultType" | "parameterType" | "ofType" | "javaType" => {
-            (view.find(value)?, None)
-        }
-        "id" => {
-            let mapper = view.find(namespace)?;
-            let index = mapper.decl.members.iter().position(|m| m.name == value)?;
-            (mapper, Some(index))
-        }
-        _ => return None,
-    };
-    let Origin::Source { path, .. } = &entry.origin else {
-        return None;
-    };
-    let member = member.map(|i| &entry.decl.members[i]);
-    Some(Location {
-        path: path.to_string_lossy().into_owned(),
-        library_type: None,
-        span: member.map_or(entry.decl.span, |m| m.span),
-        title: member.map_or_else(|| entry.decl.simple_name().to_owned(), Member::signature),
-        container: entry.decl.name.clone(),
-    })
-}
-
 pub(crate) fn span_at(text: &str, offset: usize, length: usize) -> Span {
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     let column = text[line_start..offset].encode_utf16().count() as u32;
@@ -763,5 +796,38 @@ mod tests {
             shown,
             [(0, "A"), (1, "x"), (1, "E"), (2, "ONE"), (1, "f(String s)")]
         );
+    }
+
+    #[test]
+    fn outline_says_where_a_declaration_ends_and_who_may_use_it() {
+        let items = outline(
+            "abstract class A {\n  private static int x,\n    y;\n  @Deprecated\n  protected abstract void f(\n      int a);\n  interface I {\n    void g();\n  }\n}\n",
+        );
+        let shown: Vec<_> = items
+            .iter()
+            .map(|i| (i.name.as_str(), i.span.line, i.last_line, i.access))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("A", 0, 9, Access::Package),
+                ("x", 1, 2, Access::Private),
+                ("y", 2, 2, Access::Private),
+                ("f(int a)", 4, 5, Access::Protected),
+                ("I", 6, 8, Access::Package),
+                ("g()", 7, 7, Access::Public),
+            ]
+        );
+        let marked = |with: fn(&OutlineItem) -> bool| -> Vec<&str> {
+            items
+                .iter()
+                .filter(|i| with(i))
+                .map(|i| i.name.as_str())
+                .collect()
+        };
+        assert_eq!(items[0].nature, Some(Nature::Abstract));
+        assert_eq!(marked(|i| i.is_static), ["x", "y"]);
+        assert_eq!(marked(|i| i.is_abstract), ["A", "f(int a)"]);
+        assert_eq!(marked(|i| i.is_deprecated), ["f(int a)"]);
     }
 }

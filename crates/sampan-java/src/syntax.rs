@@ -266,10 +266,7 @@ fn read_type(node: Node, text: &str, outer: &str, out: &mut Vec<TypeDecl>) {
         decl.members
             .push(member("values", MemberKind::Method, made, array, decl.span));
         let mut value_of = member("valueOf", MemberKind::Method, made, this, decl.span);
-        value_of.params.push(Param {
-            name: "name".into(),
-            ty: TypeRef::new("String"),
-        });
+        value_of.params.push(Param::new("name", TypeRef::new("String")));
         decl.members.push(value_of);
     }
     out.push(decl);
@@ -484,6 +481,7 @@ fn params(node: Node, text: &str) -> Vec<Param> {
                 .map(|n| text_of(n, text).to_owned())
                 .unwrap_or_default(),
             ty: param_type(p, text),
+            annotations: modifiers(p, text).1,
         })
         .collect()
 }
@@ -688,6 +686,9 @@ public class OrderController<T extends Money> extends Base<T> implements Api, Cl
         assert_eq!(signature("other"), "Map<String, List<Money>> other");
         assert_eq!(signature("list"), "List<R> list(Long id, String... 名称)");
         assert_eq!(signature("legacy"), "int[] legacy()");
+        let list = c.members.iter().find(|m| m.name == "list").unwrap();
+        assert!(list.params[0].annotation("PathVariable").is_some());
+        assert!(list.params[1].annotations.is_empty());
         assert!(c.members.iter().any(|m| m.kind == MemberKind::Constructor));
     }
 

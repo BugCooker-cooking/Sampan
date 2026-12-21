@@ -4,6 +4,7 @@ import { java } from "@codemirror/lang-java";
 import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { baseName, extensionOf } from "../host/platform";
+import { dialect, sqlColours } from "./dialects";
 
 const legacy = async (parser: Promise<StreamParser<unknown>>) => StreamLanguage.define(await parser);
 
@@ -11,7 +12,7 @@ const loaders: Record<string, () => Promise<Extension>> = {
   xml: async () => (await import("@codemirror/lang-xml")).xml(),
   yaml: async () => (await import("@codemirror/lang-yaml")).yaml(),
   json: async () => (await import("@codemirror/lang-json")).json(),
-  sql: async () => (await import("@codemirror/lang-sql")).sql(),
+  sql: async () => dialect.of(await sqlColours("other")),
   markdown: async () => (await import("@codemirror/lang-markdown")).markdown(),
   javascript: async () => (await import("@codemirror/lang-javascript")).javascript({ jsx: true, typescript: true }),
   html: async () => (await import("@codemirror/lang-html")).html(),

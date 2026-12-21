@@ -2940,6 +2940,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sampan-database"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "sampan-toolchain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ts-rs",
+ "zip",
+]
+
+[[package]]
 name = "sampan-debug"
 version = "0.1.0"
 dependencies = [
@@ -2994,9 +3008,11 @@ dependencies = [
 name = "sampan-host"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "dirs",
  "encoding_rs",
  "getrandom 0.3.4",
+ "globset",
  "ignore",
  "libc",
  "notify",
@@ -3005,6 +3021,8 @@ dependencies = [
  "portable-pty",
  "rayon",
  "regex",
+ "roxmltree",
+ "sampan-database",
  "sampan-debug",
  "sampan-git",
  "sampan-gradle",
@@ -3013,11 +3031,14 @@ dependencies = [
  "sampan-toolchain",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "trash",
  "tree-sitter",
  "ts-rs",
+ "url",
  "windows-sys 0.61.2",
 ]
 

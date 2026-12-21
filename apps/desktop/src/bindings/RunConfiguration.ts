@@ -54,6 +54,10 @@ jdk: string | null,
  */
 buildFirst: boolean, 
 /**
- * Remote: where the program waits for the debugger.
+ * A standalone Tomcat distribution. The web application is in the project.
+ */
+tomcatHome: string, artifact: string, contextPath: string, 
+/**
+ * Remote: where the program waits for the debugger. Tomcat uses port for HTTP.
  */
 host: string, port: number, };

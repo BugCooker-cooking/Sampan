@@ -155,6 +155,14 @@ pub fn is_abstract(entry: &TypeEntry) -> bool {
 
 /// The tests in a file, from top to bottom.
 pub fn marks(document: &Document) -> Vec<TestMark> {
+    let mut found = Vec::new();
+    each_mark(document, |_, mark| found.push(mark));
+    found.sort_by_key(|m| m.line);
+    found
+}
+
+/// Keep the exact name offset when matching a test with its declaration.
+pub(crate) fn each_mark(document: &Document, mut emit: impl FnMut(u32, TestMark)) {
     let finder = Finder::new(&document.view);
     let package = &document.unit.package;
     let lines = |offset: u32, kinds: &[&str]| {
@@ -168,7 +176,6 @@ pub fn marks(document: &Document) -> Vec<TestMark> {
         }
         Some((node.start_position().row as u32, node.end_position().row as u32))
     };
-    let mut found = Vec::new();
     for decl in &document.unit.types {
         let Some(entry) = document.view.find(&decl.name) else {
             continue;
@@ -179,15 +186,18 @@ pub fn marks(document: &Document) -> Vec<TestMark> {
         let class_name = binary_name(package, &decl.name);
         let kinds = ["class_declaration", "record_declaration", "interface_declaration"];
         let (from, to) = lines(decl.span.offset, &kinds).unwrap_or((decl.span.line, decl.span.line));
-        found.push(TestMark {
-            line: decl.span.line,
-            from,
-            to,
-            name: decl.simple_name().to_owned(),
-            class_name: class_name.clone(),
-            method: String::new(),
-            params: String::new(),
-        });
+        emit(
+            decl.span.offset,
+            TestMark {
+                line: decl.span.line,
+                from,
+                to,
+                name: decl.simple_name().to_owned(),
+                class_name: class_name.clone(),
+                method: String::new(),
+                params: String::new(),
+            },
+        );
         for m in decl.members.iter().filter(|m| m.kind == MemberKind::Method) {
             if finder.member(m, &entry).is_none() {
                 continue;
@@ -201,19 +211,20 @@ pub fn marks(document: &Document) -> Vec<TestMark> {
                 };
                 erased.display()
             });
-            found.push(TestMark {
-                line: m.span.line,
-                from,
-                to,
-                name: m.name.clone(),
-                class_name: class_name.clone(),
-                method: m.name.clone(),
-                params: params.collect::<Vec<_>>().join(","),
-            });
+            emit(
+                m.span.offset,
+                TestMark {
+                    line: m.span.line,
+                    from,
+                    to,
+                    name: m.name.clone(),
+                    class_name: class_name.clone(),
+                    method: m.name.clone(),
+                    params: params.collect::<Vec<_>>().join(","),
+                },
+            );
         }
     }
-    found.sort_by_key(|m| m.line);
-    found
 }
 
 #[cfg(test)]

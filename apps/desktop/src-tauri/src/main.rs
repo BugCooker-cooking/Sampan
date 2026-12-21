@@ -7,6 +7,7 @@
 use parking_lot::Mutex;
 use sampan_host::{Dirs, ErrorCode, Event, Host, HostError};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
@@ -41,11 +42,15 @@ fn startup_folder() -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
+/// What the menu says, in the language of the page.
+type Words = HashMap<String, String>;
+
 /// The usual menu without the entries whose shortcuts the editor needs:
 /// Undo, Redo and Close Window. Copy and paste only work if they are here.
-fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+fn menu(app: &AppHandle, words: &Words) -> tauri::Result<Menu<Wry>> {
+    let word = |name: &str| words.get(name).map(String::as_str);
     let name = &app.package_info().name;
-    let about = PredefinedMenuItem::about(app, None, Some(AboutMetadata::default()))?;
+    let about = PredefinedMenuItem::about(app, word("about"), Some(AboutMetadata::default()))?;
     let separator = || PredefinedMenuItem::separator(app);
     let application = Submenu::with_items(
         app,
@@ -54,34 +59,41 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &about,
             &separator()?,
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::hide_others(app, None)?,
-            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::hide(app, word("hide"))?,
+            &PredefinedMenuItem::hide_others(app, word("hideOthers"))?,
+            &PredefinedMenuItem::show_all(app, word("showAll"))?,
             &separator()?,
-            &PredefinedMenuItem::quit(app, None)?,
+            &PredefinedMenuItem::quit(app, word("quit"))?,
         ],
     )?;
     let edit = Submenu::with_items(
         app,
-        "Edit",
+        word("edit").unwrap_or("Edit"),
         true,
         &[
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::cut(app, word("cut"))?,
+            &PredefinedMenuItem::copy(app, word("copy"))?,
+            &PredefinedMenuItem::paste(app, word("paste"))?,
+            &PredefinedMenuItem::select_all(app, word("selectAll"))?,
         ],
     )?;
     let window = Submenu::with_items(
         app,
-        "Window",
+        word("window").unwrap_or("Window"),
         true,
         &[
-            &PredefinedMenuItem::minimize(app, None)?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
+            &PredefinedMenuItem::minimize(app, word("minimize"))?,
+            &PredefinedMenuItem::fullscreen(app, word("fullscreen"))?,
         ],
     )?;
     Menu::with_items(app, &[&application, &edit, &window])
+}
+
+/// The page sends the words when it is loaded, and whenever its language changes.
+#[tauri::command]
+fn name_menu(app: AppHandle, words: Words) -> Result<(), String> {
+    let named = menu(&app, &words).and_then(|menu| app.set_menu(menu));
+    named.map(drop).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -95,14 +107,20 @@ fn main() {
             let _ = channel.send(event);
         }
     });
+    host.keep_passwords();
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(host)
         .manage(listener)
-        .invoke_handler(tauri::generate_handler![call, subscribe, startup_folder]);
+        .invoke_handler(tauri::generate_handler![
+            call,
+            subscribe,
+            startup_folder,
+            name_menu
+        ]);
     if cfg!(target_os = "macos") {
-        builder = builder.menu(menu);
+        builder = builder.menu(|app| menu(app, &Words::new()));
     }
     let app = builder
         .build(tauri::generate_context!())

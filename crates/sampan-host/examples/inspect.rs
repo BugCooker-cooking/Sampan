@@ -1,5 +1,5 @@
 //! Loads a project and measures how much of its code is understood.
-//! `cargo run --release -p sampan-host --example inspect <project> [--unresolved]`
+//! `cargo run --release -p sampan-host --example inspect <project> [--unresolved | --graph]`
 use rayon::prelude::*;
 use sampan_host::nav::Document;
 use sampan_host::{Dirs, Event, Host};
@@ -38,6 +38,23 @@ fn main() {
         s.timings[1],
         s.timings[2]
     );
+
+    if args.iter().any(|a| a == "--graph") {
+        let start = Instant::now();
+        let graph = project.class_graph();
+        let first = start.elapsed();
+        let start = Instant::now();
+        let again = project.class_graph();
+        let warmed = start.elapsed();
+        assert!(std::sync::Arc::ptr_eq(&again, &graph));
+        println!(
+            "  class graph: {} nodes, {} edges, {} skipped files in {first:.1?}, cached in {warmed:.1?}",
+            graph.nodes.len(),
+            graph.edges.len(),
+            graph.skipped_files
+        );
+        return;
+    }
 
     let snapshot = project.snapshot();
     let files: Vec<_> = snapshot.index.java_files().map(|(p, _)| p.clone()).collect();
