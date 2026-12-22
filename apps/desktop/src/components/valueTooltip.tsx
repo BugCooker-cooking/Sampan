@@ -3,9 +3,8 @@ import type { Tooltip } from "@codemirror/view";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Cursor } from "../bindings/Cursor";
-import { position } from "../debugging";
+import { isStill, position } from "../debugging";
 import { call } from "../host/api";
-import { Values } from "./Values";
 
 /** The value of what the mouse points at, if a program has stopped there. */
 export async function valueTooltip(doc: Text, cursor: Cursor): Promise<Tooltip | null> {
@@ -13,6 +12,11 @@ export async function valueTooltip(doc: Text, cursor: Cursor): Promise<Tooltip |
   if (!at) return null;
   const found = await call("debug.hover", { ...at, ...cursor }).catch(() => null);
   if (!found) return null;
+  // Normal editing never needs the debugger's variable tree. A valid reply
+  // can outlive the frame or the selected session while its view loads.
+  const view = await import("./Values").catch(() => null);
+  if (!view || !isStill(at) || position()?.run !== at.run) return null;
+  const { Values } = view;
   const line = doc.line(Math.min(found.span.line + 1, doc.lines));
   return {
     pos: line.from + found.span.column,
