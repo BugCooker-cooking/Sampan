@@ -14,6 +14,7 @@ pub mod config;
 pub mod configs;
 pub mod database;
 pub mod debug;
+mod desktop;
 mod embedded;
 pub mod error;
 pub mod event;
@@ -66,10 +67,10 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn for_user() -> Self {
-        let home = || std::env::temp_dir().join("sampan");
+        let home = || std::env::temp_dir().join("sampan-companion-preview");
         Dirs {
-            data: dirs::data_dir().map_or_else(home, |d| d.join("Sampan")),
-            cache: dirs::cache_dir().map_or_else(home, |d| d.join("Sampan")),
+            data: dirs::data_dir().map_or_else(home, |d| d.join("Sampan Workbench Preview")),
+            cache: dirs::cache_dir().map_or_else(home, |d| d.join("Sampan Workbench Preview")),
         }
     }
 
@@ -137,9 +138,16 @@ pub struct Host {
     shared: Arc<Shared>,
     projects: Arc<RwLock<HashMap<u32, Arc<Project>>>>,
     next: Arc<AtomicU32>,
+    desktop_companion: bool,
 }
 
 impl Host {
+    /// Only the native preview opts in. The HTTP server never launches applications.
+    pub fn with_desktop_companion(mut self) -> Self {
+        self.desktop_companion = cfg!(target_os = "macos");
+        self
+    }
+
     pub fn new(dirs: Dirs, sink: impl EventSink) -> Self {
         let shared = Arc::new(Shared {
             settings: Mutex::new(Settings::load(&dirs.settings())),
@@ -166,6 +174,7 @@ impl Host {
             shared,
             projects: Arc::default(),
             next: Arc::default(),
+            desktop_companion: false,
         }
     }
 

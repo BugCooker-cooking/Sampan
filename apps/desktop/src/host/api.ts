@@ -426,6 +426,8 @@ export interface Methods {
   "mapper.inspect": [P & Cursor & { includeXml?: boolean }, MapperStatement[]];
   "mapper.preview": [P & Cursor & MapperInput & { source?: string }, MapperPreview | null];
   "activity.clients": [P, AgentPrograms];
+  "activity.desktopApps": [Session, string[]];
+  "activity.openDesktop": [Session & { app: string }, boolean];
   /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings. */
   "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean }, Activity];
   "activity.status": [P, Activity | null];

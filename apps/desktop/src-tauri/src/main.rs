@@ -106,8 +106,9 @@ fn main() {
         if let Some(channel) = &*events.lock() {
             let _ = channel.send(event);
         }
-    });
-    host.keep_passwords();
+    })
+    .with_desktop_companion();
+    // Preview sessions never read or write the regular app’s credential store.
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

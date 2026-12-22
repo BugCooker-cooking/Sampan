@@ -3,6 +3,8 @@ import { useState } from "react";
 import {
   markReviewed, reviewNext, setFollowing, shareable, shareLocation, showLocation, startActivity, stopActivity, useActivity, useAgentPrograms,
 } from "../activity";
+import { layout, useCompanion } from "../companion";
+import { PanelRight } from "../icons";
 import { build } from "../running";
 import { showReviewImpact } from "../hierarchy";
 import { call } from "../host/api";
@@ -25,6 +27,16 @@ import { ReviewAll } from "./ReviewActions";
 import "./Activity.css";
 
 const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
+
+async function accompany() {
+  const project = projectId();
+  if (!useActivity.getState().current) await startActivity("watch");
+  const state = useActivity.getState().current;
+  if (!project || projectId() !== project || state?.kind !== "watch" || !state.running) return;
+  const previous = useActivity.getState().following;
+  setFollowing(false);
+  if (!await layout("side") && previous && useActivity.getState().current?.session === state.session) setFollowing(true);
+}
 
 function Launcher() {
   const t = useT();
@@ -50,6 +62,11 @@ function Launcher() {
           <ChevronRight />
         </button>;
       })}
+      <button type="button" className="sc-launch" onClick={() => void accompany().catch(report)}>
+        <PanelRight size={18} className="tone-accent" />
+        <span>{t("companion.launch")}<small>{t("companion.guide")}</small></span>
+        <ChevronRight />
+      </button>
       <p>{t("activity.privacy")} <button type="button" className="link" onClick={settings}>{t("activity.programs")}</button></p>
     </div>
   );
@@ -189,6 +206,7 @@ function Files({ state }: { state: Activity }) {
 export default function ChangeTracker() {
   const t = useT();
   const { current, pending, following } = useActivity();
+  const { mode, busy } = useCompanion();
   return (
     <section className="panel activity">
       <PanelHeader title={t("tools.activity")}>
@@ -201,6 +219,8 @@ export default function ChangeTracker() {
       </PanelHeader>
       {!current ? <Launcher /> : <>
         <Agent key={current.session} state={current} />
+        {current.kind === "watch" && current.running && mode === "normal" && <button type="button" className="sc-dock" disabled={busy || pending}
+          onClick={() => void accompany().catch(report)}><PanelRight />{t("companion.compact")}</button>}
         {current.running && !following && <button type="button" className="activity-resume" onClick={() => setFollowing(true)}><EyeOff size={14} />{t("activity.paused")}<span>{t("activity.resume")}</span></button>}
         <Files key={`files-${current.session}`} state={current} />
         {!current.running && <div className="activity-restart"><button type="button" className="button small" disabled={pending} onClick={() => void stopActivity(true)}>{t("activity.new")}</button></div>}

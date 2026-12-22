@@ -1,25 +1,27 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Sampan",
+  "productName": "Sampan Workbench",
   "version": "0.0.1",
-  "identifier": "dev.sampan.ide",
+  "identifier": "dev.sampan.workbench.preview",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Sampan",
+        "title": "Sampan Workbench",
         "width": 1360,
         "height": 860,
         "minWidth": 820,
         "minHeight": 520,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 16, "y": 21 },
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 21
+        },
         "dragDropEnabled": false
       }
     ],
@@ -39,6 +41,12 @@
         "uninstallerIcon": "icons/icon.ico"
       }
     },
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
   }
 }

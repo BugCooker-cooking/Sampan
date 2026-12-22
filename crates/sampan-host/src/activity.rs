@@ -165,6 +165,12 @@ impl Book {
 }
 
 impl Tracker {
+    pub(crate) fn watching(&self, session: u32) -> bool {
+        self.0.lock().current.as_ref().is_some_and(|s| {
+            s.state.running && s.state.kind == ActivityKind::Watch && s.state.session == session
+        })
+    }
+
     pub(crate) fn diff(&self, session: u32, path: &Path) -> Result<ActivityDiff> {
         let mut diff = self
             .0

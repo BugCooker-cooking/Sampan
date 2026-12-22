@@ -24,6 +24,9 @@ const Maven = onDemand(() => import("./components/Maven").then((m) => ({ default
 const Databases = onDemand(() => import("./components/Databases"));
 const Activity = onDemand(() => import("./components/Activity"));
 
+import { layout, useCompanion } from "./companion";
+const Companion = onDemand(() => import("./components/Companion"), { onFailure: () => { void layout("normal"); } });
+
 const menuWords = ["about", "hide", "hideOthers", "showAll", "quit", "edit", "cut", "copy", "paste", "selectAll", "window", "minimize", "fullscreen"] as const;
 
 /** Applies the theme and the language to the page, and follows the system if asked to. */
@@ -138,9 +141,11 @@ export function App() {
   useLook();
   const open = useStore((s) => s.project !== null);
   const toasts = useStore((s) => s.toasts);
+  const companion = useCompanion(s => s.mode !== "normal");
   return (
     <div className={`app ${inDesktopApp && isMac ? "inset" : ""}`}>
       {open ? <Workbench /> : <Welcome />}
+      {companion && <Companion />}
       <Dialogs />
       <Questions />
       <div className="toasts" role="status">

@@ -7,6 +7,8 @@ import {
 } from "../icons";
 import { toggleBottom, toggleLeft, toggleRight } from "../actions";
 import { focusTerminal } from "../consoles";
+import { layout, useCompanion } from "../companion";
+import { PanelRight, Window } from "../icons";
 import { useActivity } from "../activity";
 import { shortcut } from "../shortcuts";
 import type { Plugin } from "../bindings/Plugin";
@@ -30,6 +32,7 @@ import { RunWidget } from "./RunWidget";
 export function TitleBar() {
   const t = useT();
   const name = useStore((s) => s.project?.name ?? "");
+  const { mode, busy } = useCompanion();
   const root = useStore((s) => s.project?.root);
   const recent = useStore((s) => s.settings.recent);
   useStore((s) => s.settings.keymap);
@@ -54,6 +57,11 @@ export function TitleBar() {
         <span className="short">{t("actions.searchEverywhere")}</span>
         {searchKey && <kbd>{searchKey}</kbd>}
       </button>
+      {mode === "wide" && <div className="sc-wide">
+        <button type="button" className="sc-redock" title={t("companion.compact")} disabled={busy}
+          onClick={() => void layout("side")}><PanelRight /><span>{t("companion.compact")}</span></button>
+        <IconButton icon={Window} label={t("companion.restore")} disabled={busy} onClick={() => void layout("normal")} />
+      </div>}
       <RunWidget />
       <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
       {menu && (

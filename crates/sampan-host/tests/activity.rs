@@ -533,3 +533,32 @@ fn successive_hunk_undo_uses_the_bytes_written_by_the_first_decision() {
         "a\r\nb\r\nc\r\n"
     );
 }
+
+#[test]
+fn desktop_apps_only_belong_to_a_live_native_watch() {
+    let mut w = World::open();
+    let session = start(&w)["session"].as_u64().unwrap();
+    let apps = |w: &World, id: u64| w.call("activity.desktopApps", json!({"session": id})).unwrap();
+    assert_eq!(apps(&w, session), json!([]));
+    w.host = w.host.clone().with_desktop_companion();
+    assert_eq!(apps(&w, session + 1), json!([]));
+    let allowed = apps(&w, session);
+    assert!(allowed.as_array().unwrap().iter().all(|name| {
+        cfg!(target_os = "macos") && matches!(name.as_str(), Some("ChatGPT" | "Claude" | "DeepSeek Harness"))
+    }));
+    for name in [
+        "unknown",
+        "--help",
+        "/Applications/ChatGPT.app",
+        "Claude --args",
+        "",
+    ] {
+        assert_eq!(
+            w.call("activity.openDesktop", json!({"session":session, "app":name}))
+                .unwrap(),
+            json!(false)
+        );
+    }
+    w.call("activity.stop", json!({"session":session})).unwrap();
+    assert_eq!(apps(&w, session), json!([]));
+}

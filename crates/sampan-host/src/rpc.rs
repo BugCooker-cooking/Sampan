@@ -240,6 +240,8 @@ pub const METHODS: &[&str] = &[
     "mapper.inspect",
     "mapper.preview",
     "activity.clients",
+    "activity.desktopApps",
+    "activity.openDesktop",
     "activity.start",
     "activity.status",
     "activity.reviewed",
@@ -1050,6 +1052,15 @@ impl Host {
             }
 
             "activity.clients" => reply(project()?.agent_programs()),
+            "activity.desktopApps" => {
+                let watch = project()?.activity.watching(field(params, "session")?);
+                reply(crate::desktop::available(self.desktop_companion && watch))
+            }
+            "activity.openDesktop" => {
+                let watch = project()?.activity.watching(field(params, "session")?);
+                let name = field::<String>(params, "app")?;
+                reply(crate::desktop::activate(self.desktop_companion && watch, &name))
+            }
             "activity.start" => reply(project()?.start_activity(
                 field(params, "kind")?,
                 field::<Option<bool>>(params, "projectEdits")?.unwrap_or(false),

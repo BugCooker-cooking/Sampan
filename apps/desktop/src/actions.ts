@@ -1,5 +1,6 @@
 // Everything that has a shortcut. The keys are those of IntelliJ IDEA.
 
+import { layout, useCompanion } from "./companion";
 import { extract, generate, inEditor, inline, optimizeImports, refactorThis, reformat, showActions, surround } from "./coding";
 import { focusTerminal } from "./consoles";
 import { currentLocation, shareLocation, startActivity, useActivity } from "./activity";
@@ -279,6 +280,15 @@ export function startShortcuts(): void {
   const bindings = new Map<string, Action[]>();
   let keymap: Record<string, string> | undefined;
   const handle = (e: KeyboardEvent) => {
+    if (useCompanion.getState().mode === "side") {
+      taps.reset();
+      if (e.type === "keydown" && e.key === "Escape" && !e.repeat && !inputMethodKey(e) &&
+          !document.querySelector(".companion .menu")) {
+        e.preventDefault();
+        void layout("wide");
+      }
+      return;
+    }
     const { project, dialog, settings } = get();
     if (!project || e.defaultPrevented || inputMethodKey(e) || (dialog && dialog.kind !== "search")) {
       taps.reset();
