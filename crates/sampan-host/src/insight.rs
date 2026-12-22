@@ -3,13 +3,13 @@
 //! stands for, and hints between the code.
 
 use crate::files::{Units, byte_offset, decode};
-use crate::nav::{Cursor, Document, Location};
-use crate::project::Project;
-use crate::refactor::thing::{Thing, each_identifier, names_of_field, own_type, symbol_at};
+use crate::nav::{Cursor, Document, Location, identifier_symbols, symbols_at};
+use crate::project::{Project, Snapshot};
+use crate::refactor::thing::{Thing, each_identifier, names_of_field, own_type};
 use sampan_java::decl::*;
 use sampan_java::infer::{Analysis, Symbol};
 use sampan_java::syntax::{self, children, text_of, type_kind};
-use sampan_java::types::{Found, Types, same_erasure};
+use sampan_java::types::{Found, Graph, Types, substitute};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -110,8 +110,8 @@ impl Project {
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
         let offset = byte_offset(&at.text, at.offset);
-        let mut found = match symbol_at(&analysis, offset) {
-            Some((_, symbol)) => same_symbol(&analysis, Path::new(&at.path), &symbol),
+        let mut found: Vec<_> = match symbols_at(&snapshot, &analysis, offset) {
+            Some((_, symbols)) => same_symbol(&snapshot, &analysis, Path::new(&at.path), &symbols),
             None => ways_out(&document.tree, &document.text, offset)
                 .into_iter()
                 .map(|range| (range, false))
@@ -158,7 +158,7 @@ impl Project {
                 let params = found.member().params.len();
                 let is_spread = found.member().flags.contains(Flags::VARARGS);
                 Signature {
-                    params: params_of(&analysis, &found),
+                    params: parameters(analysis.graph, &found).map(|(_, text)| text).collect(),
                     current: match current {
                         c if c < params => Some(c),
                         _ if is_spread => Some(params - 1),
@@ -296,24 +296,27 @@ impl Project {
 // ---- occurrences ---------------------------------------------------------
 
 /// Where the file uses a symbol, and whether it gives it a value there.
-fn same_symbol(analysis: &Analysis, path: &Path, symbol: &Symbol) -> Vec<(Range<usize>, bool)> {
+fn same_symbol(
+    snapshot: &Snapshot,
+    analysis: &Analysis,
+    path: &Path,
+    symbols: &[Symbol],
+) -> Vec<(Range<usize>, bool)> {
     let path: Arc<Path> = Arc::from(path);
-    let names = match symbol {
+    let names = match &symbols[0] {
         Symbol::Package(_) => return Vec::new(),
         Symbol::Local { name, .. } | Symbol::TypeParam { name, .. } => [name.clone()].into(),
         Symbol::Type(t) => [t.decl.simple_name().to_owned()].into(),
         Symbol::Member(f) if f.member().kind == MemberKind::Constructor => [f.member().name.clone()].into(),
         Symbol::Member(f) => names_of_field(f),
     };
-    let wanted = Thing::of(symbol, &path);
+    // A static import may name many overloads. Scan the file just once.
+    let wanted: HashSet<_> = symbols.iter().map(|s| Thing::of(s, &path)).collect();
     let mut found = Vec::new();
     for name in &names {
         each_identifier(analysis.tree.root_node(), analysis.text, name, &mut |node| {
             // `return this;` of a labelled loop has no symbol.
-            if analysis
-                .symbol(node)
-                .is_some_and(|s| Thing::of(&s, &path) == wanted)
-            {
+            if identifier_symbols(snapshot, analysis, node).any(|s| wanted.contains(&Thing::of(&s, &path))) {
                 found.push((node.byte_range(), is_written(node)));
             }
         });
@@ -321,7 +324,7 @@ fn same_symbol(analysis: &Analysis, path: &Path, symbol: &Symbol) -> Vec<(Range<
     if analysis.text.contains("/**") {
         for reference in analysis.doc_references() {
             if names.contains(&analysis.text[reference.range.clone()])
-                && Thing::of(&reference.symbol, &path) == wanted
+                && wanted.contains(&Thing::of(&reference.symbol, &path))
             {
                 found.push((reference.range, false));
             }
@@ -534,29 +537,46 @@ fn arguments_at(tree: &Tree, offset: usize) -> Option<Node<'_>> {
     }
 }
 
-/// `Long id`, or only `Long` where the name is not known.
-fn params_of(analysis: &Analysis, found: &Found) -> Vec<String> {
+/// A method's own type variables shadow parameters of the enclosing type.
+/// Store<String>.<T>sample(T) must still show T in the editor.
+pub(crate) fn display_type(graph: Graph, found: &Found, ty: &TypeRef) -> TypeRef {
+    let params = &found.member().type_params;
+    if !params.iter().any(|p| found.generics.contains_key(&p.name)) {
+        return graph.member_type(found, ty);
+    }
+    let mut generics = found.generics.clone();
+    for param in params {
+        generics.remove(&param.name);
+    }
+    substitute(&graph.canonicalize(ty, &found.owner, params), &generics)
+}
+
+/// Canonical parameter types and the spelling shared by parameter info,
+/// completion and hover. Omit synthesized names when bytecode has none.
+pub(crate) fn parameters<'a>(
+    graph: Graph<'a>,
+    found: &'a Found,
+) -> impl Iterator<Item = (TypeRef, String)> + 'a {
     let m = found.member();
     let last = m.params.len().wrapping_sub(1);
     let params = m.params.iter().enumerate();
-    params
-        .map(|(i, p)| {
-            let ty = analysis.graph.member_type(found, &p.ty);
-            let ty = if is_certain(&ty) {
-                ty.display()
-            } else {
-                p.ty.display()
-            };
-            let ty = match i == last && m.flags.contains(Flags::VARARGS) {
-                true => format!("{}...", ty.strip_suffix("[]").unwrap_or(&ty)),
-                false => ty,
-            };
-            match m.flags.contains(Flags::UNNAMED) {
-                true => ty,
-                false => format!("{ty} {}", p.name),
-            }
-        })
-        .collect()
+    params.map(move |(i, p)| {
+        let actual = display_type(graph, found, &p.ty);
+        let ty = if is_certain(&actual) {
+            actual.display()
+        } else {
+            p.ty.display()
+        };
+        let ty = match i == last && m.flags.contains(Flags::VARARGS) {
+            true => format!("{}...", ty.strip_suffix("[]").unwrap_or(&ty)),
+            false => ty,
+        };
+        let text = match m.flags.contains(Flags::UNNAMED) {
+            true => ty,
+            false => format!("{ty} {}", p.name),
+        };
+        (actual, text)
+    })
 }
 
 /// The methods of supertypes that the one with this name overrides, only the
@@ -569,35 +589,7 @@ pub(crate) fn above<'a>(analysis: &Analysis<'a>, name: Node<'a>) -> Vec<Found> {
     if own.member().span.offset as usize != name.start_byte() {
         return vec![own];
     }
-    overridden_by(analysis, &own)
-}
-
-pub(crate) fn overridden_by(analysis: &Analysis, own: &Found) -> Vec<Found> {
-    let m = own.member();
-    if m.kind != MemberKind::Method || m.flags.intersects(Flags::STATIC | Flags::PRIVATE) {
-        return Vec::new();
-    }
-    let erased = |f: &Found| -> Vec<TypeRef> {
-        let params = f.member().params.iter();
-        params.map(|p| analysis.graph.member_type(f, &p.ty)).collect()
-    };
-    let params = erased(own);
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for above in analysis.graph.supertypes(&own_type(&own.owner)) {
-        let same = analysis.graph.methods(&above, &m.name).into_iter().find(|f| {
-            let theirs = f.member();
-            theirs.params.len() == params.len()
-                && !theirs.flags.intersects(Flags::STATIC | Flags::PRIVATE)
-                && erased(f).iter().zip(&params).all(|(a, b)| same_erasure(a, b))
-        });
-        if let Some(found) = same
-            && seen.insert((found.owner.decl.name.clone(), found.index))
-        {
-            out.push(found);
-        }
-    }
-    out
+    crate::nav::overrides::above(analysis.graph, &own)
 }
 
 // ---- hints ---------------------------------------------------------------

@@ -1,5 +1,7 @@
 //! The graph of all known types: names, inheritance and generics.
 
+mod imports;
+
 use crate::decl::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;

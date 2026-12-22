@@ -331,3 +331,138 @@ fn anonymous_classes_and_shadowing() {
 fn self_referential_code_does_not_hang() {
     look("var x = x + 1; var f = f.apply(f); @@x++;");
 }
+
+#[test]
+fn static_import_priority_applies_before_selecting_an_overload() {
+    for imports in [
+        "import static shop.A.*; import static shop.B.pick; import static shop.B.ITEM;",
+        "import static shop.B.pick; import static shop.B.ITEM; import static shop.A.*;",
+    ] {
+        let source = format!(
+            r#"package shop;
+            {imports}
+            class A {{
+                static String pick(String value) {{ return value; }}
+                static String pick(int n, int m) {{ return ""; }}
+                static String ITEM;
+            }}
+            class B {{
+                static Integer pick(Object value) {{ return null; }}
+                static Integer ITEM;
+            }}
+            class Main {{
+                void run() {{
+                    @@pick("x").@@intValue();
+                    @@ITEM.@@intValue();
+                    @@pick(1,2);
+                    String ITEM = "";
+                    ITEM.@@trim();
+                }}
+            }}
+            class Local {{
+                String pick(String value) {{ return value; }}
+                void run() {{ @@pick("x").@@trim(); }}
+            }}"#
+        );
+        assert_eq!(
+            look_in(&source),
+            [
+                "B.pick(Object value)",
+                "Integer.intValue()",
+                "B.ITEM",
+                "Integer.intValue()",
+                "nothing",
+                "String.trim()",
+                "Local.pick(String value)",
+                "String.trim()"
+            ]
+        );
+    }
+}
+
+#[test]
+fn static_overloads_share_candidates_but_not_ambiguous_results() {
+    let source = r#"package shop;
+        import static shop.A.*;
+        import static shop.B.*;
+        import static shop.Parent.*;
+        class Parent { static String label() { return ""; } }
+        class A extends Parent {
+            static String parse(int n) { return ""; }
+            static String clash(int n) { return ""; }
+            static String choose(String n) { return ""; }
+            private static String hidden() { return ""; }
+        }
+        class B {
+            static Integer parse(String s) { return null; }
+            static Integer clash(int n) { return null; }
+            static Integer choose(Integer n) { return null; }
+            static Integer hidden() { return null; }
+        }
+        class Main {
+            void run() {
+                @@parse(1).@@trim();
+                @@parse("x").@@intValue();
+                @@clash(1).@@trim();
+                @@choose(null);
+                @@parse(unknown);
+                @@label().@@trim();
+                @@hidden().@@intValue();
+            }
+        }"#;
+    assert_eq!(
+        look_in(source),
+        [
+            "A.parse(int n)",
+            "String.trim()",
+            "B.parse(String s)",
+            "Integer.intValue()",
+            "nothing",
+            "nothing",
+            "nothing",
+            "nothing",
+            "Parent.label()",
+            "String.trim()",
+            "B.hidden()",
+            "Integer.intValue()",
+        ]
+    );
+}
+
+#[test]
+fn inherited_scope_and_strict_conversions_precede_imported_boxing() {
+    let source = r#"package shop;
+        import static shop.Tools.*;
+        import static shop.Other.*;
+        class Tools {
+            static Integer ITEM;
+            static Integer pick(String s) { return null; }
+            static Integer work(String s) { return null; }
+            static Integer convert(long n) { return null; }
+            static Integer wide(long n) { return null; }
+            static Integer mix(Integer n, Object o) { return null; }
+        }
+        class Other {
+            static String convert(Integer n) { return null; }
+            static String wide(double n) { return null; }
+            static String mix(Number n, String s) { return null; }
+        }
+        class Base { private static String ITEM; private static String pick(String s) { return ""; } }
+        interface Feature { static String work(String s) { return ""; } }
+        class Child extends Base implements Feature {
+            void run(Integer n) {
+                @@pick(""); @@ITEM.intValue(); @@work(""); @@convert(1); @@wide(1); @@mix(n, "");
+            }
+        }"#;
+    assert_eq!(
+        look_in(source),
+        [
+            "Tools.pick(String s)",
+            "Tools.ITEM",
+            "Tools.work(String s)",
+            "Tools.convert(long n)",
+            "Tools.wide(long n)",
+            "nothing"
+        ]
+    );
+}

@@ -46,6 +46,13 @@ impl Index {
         index
     }
 
+    /// Overlay an already parsed editor buffer on a request-local index.
+    pub(crate) fn with_editor(index: &mut Arc<Self>, path: &Path, unit: &Arc<SourceUnit>) {
+        if index.unit(path) != Some(unit) {
+            Arc::make_mut(index).take(vec![(Arc::from(path), Some(unit.clone()))]);
+        }
+    }
+
     fn take(&mut self, read: Vec<(Arc<Path>, Option<Arc<SourceUnit>>)>) {
         for (path, unit) in read {
             self.forget(&path);
