@@ -31,8 +31,16 @@ export default async function revise({ app, page, file, check, mod, isMac, openF
     await button("下移参数").first().click();
     await dialog.getByLabel("名称", { exact: true }).first().fill("number");
     await button("添加参数").click();
-    await dialog.getByLabel("名称", { exact: true }).last().fill("suffix");
-    await dialog.getByLabel("调用时的默认值").fill('"!"');
+    const name = dialog.getByLabel("名称", { exact: true }).last();
+    const literal = dialog.getByLabel("调用时的默认值");
+    await literal.waitFor();
+    assert.ok(await name.evaluate((field) => field === document.activeElement));
+    await page.keyboard.type("suffix");
+    await page.keyboard.press("Tab");
+    assert.ok(await literal.evaluate((field) => field === document.activeElement));
+    await literal.fill('"!"');
+    assert.equal(await name.inputValue(), "suffix");
+    assert.equal(await literal.inputValue(), '"!"');
     assert.equal(read(src), tags);
   });
   await check("previews both files with a real diff and does not write before confirmation", async () => {

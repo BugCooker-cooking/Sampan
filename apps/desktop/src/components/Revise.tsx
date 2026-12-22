@@ -22,7 +22,6 @@ type Parameter = SignatureParameter & { id: number };
 function Parameters({ items, change }: { items: Parameter[]; change: (newItems: Parameter[]) => void }) {
   const t = useT();
   const nextId = useRef(Math.max(0, ...items.map((item) => item.id)));
-  const form = useRef<HTMLDivElement>(null);
   const reorder = (from: number, by: number) => {
     const next = items.slice();
     next.splice(from + by, 0, ...next.splice(from, 1));
@@ -31,11 +30,10 @@ function Parameters({ items, change }: { items: Parameter[]; change: (newItems: 
   const add = () => {
     const id = ++nextId.current;
     change([...items, { id, source: null, name: "", ty: "String", value: '""' }]);
-    requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('[data-new="' + id + '"]')?.focus());
   };
   const update = (i: number, patch: Partial<Parameter>) =>
     change(items.map((item, index) => i === index ? { ...item, ...patch } : item));
-  return <div className="revise-params" ref={form}>
+  return <div className="revise-params">
     <div className="revise-row labels">
       <span>{t("revise.ty")}</span><span>{t("revise.name")}</span><span>{t("revise.literal")}</span>
     </div>
@@ -43,8 +41,9 @@ function Parameters({ items, change }: { items: Parameter[]; change: (newItems: 
     {items.map((p, i) => <div className="revise-row" key={p.id}>
       <input className="text mono" aria-label={t("revise.ty")} value={p.ty} spellCheck={false} maxLength={200}
         title={p.ty} readOnly={p.source !== null} onChange={(e) => update(i, { ty: e.currentTarget.value })} />
-      <input className="text mono" aria-label={t("revise.name")} data-new={p.id} value={p.name} spellCheck={false}
-        autoFocus={i === 0} onFocus={(e) => e.currentTarget.select()} maxLength={256}
+      {/* Focus on mount. A later frame can steal focus back from the default value. */}
+      <input className="text mono" aria-label={t("revise.name")} value={p.name} spellCheck={false}
+        autoFocus={i === 0 || (p.source === null && !p.name)} onFocus={(e) => e.currentTarget.select()} maxLength={256}
         onChange={(e) => update(i, { name: e.currentTarget.value })} />
       {p.source === null ? <input className="text mono" aria-label={t("revise.literal")} value={p.value} maxLength={1024}
         spellCheck={false} onChange={(e) => update(i, { value: e.currentTarget.value })} /> : <span className="revise-blank">—</span>}
