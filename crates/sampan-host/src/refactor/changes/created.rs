@@ -164,6 +164,8 @@ mod tests {
             |_| {},
         );
         let project = host.open_project(root.to_str().unwrap()).unwrap();
+        // The host removes the Windows verbatim drive prefix when opening a project.
+        let root = &project.root;
         let first = root.join("p/User.java");
         let second = root.join("p/mapper/UserMapper.xml");
         let draft = || {

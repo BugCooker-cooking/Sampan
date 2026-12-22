@@ -64,7 +64,7 @@ impl World {
     /// Opens a project that is made of these files only.
     pub fn project(files: &[(&str, &str)]) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap().join("shop");
+        let root = tmp.path().join("shop");
         for (path, text) in files {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -81,7 +81,9 @@ impl World {
         let opened = host.call("project.open", &json!({ "path": root })).unwrap();
         let mut world = World {
             tmp,
-            root,
+            // Use the host's path just like the desktop does. Windows canonical paths
+            // can otherwise have a verbatim prefix that the project root lacks.
+            root: PathBuf::from(opened["root"].as_str().unwrap()),
             host,
             events,
             id: opened["id"].as_u64().unwrap() as u32,
@@ -107,7 +109,10 @@ impl World {
     }
 
     pub fn path(&self, path: &str) -> String {
-        self.root.join(path).to_string_lossy().into_owned()
+        self.root
+            .join(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+            .to_string_lossy()
+            .into_owned()
     }
 
     pub fn edit(&self, path: &str, from: &str, to: &str) {

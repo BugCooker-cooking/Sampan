@@ -11,7 +11,7 @@ cargo fmt --all --check
 "${run[@]}" build
 # The desktop shell embeds the built front end, so it is checked after it.
 cargo clippy --workspace --all-targets -- -D warnings
-SAMPAN_REQUIRE_JDK=1 cargo test --workspace
+SAMPAN_REQUIRE_JDK=1 cargo test --workspace --no-fail-fast
 if git rev-parse --verify -q HEAD >/dev/null; then
   git diff --exit-code -- apps/desktop/src/bindings
 fi
