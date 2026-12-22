@@ -12,6 +12,8 @@ Open **Change Tracker** on the right. You can also press Option+F12 on macOS or 
 | Agent Terminal | Start another CLI, supply your own arguments or use a script. This terminal receives the three environment variables below. |
 | Track Edits Only | Follow a running command or an external editor. This opens no network port and starts no process. |
 
+**With a desktop app**　Open the exact folder the other app writes to, including its separate Git worktree if it uses one. Select **Track Edits Only** before the task starts. Place the windows side by side and choose a changed file to review the diff. The tracker cannot see the chat or distinguish your own saves from another tool's writes. Changes in a remote sandbox only appear after they reach this folder.
+
 Install and sign in to your preferred CLI first. The presets check `PATH` and `.local/bin` under your home directory. They also look in the Windows npm directory and for Codex bundled with macOS apps. Hover over a launch button to see the path.
 
 If a command is missing, choose **Agent CLI Settings** or open **Settings → Plugins**. Enter the absolute path of a trusted executable outside your project. Spaces are fine and quotes are unnecessary. Clear the field to restore automatic detection. For a shell alias or a version manager, start the tool yourself in an Agent Terminal. When you start a CLI manually, configure its MCP connection if you want it to call IDE tools.

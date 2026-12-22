@@ -14,6 +14,8 @@ A sampan is a small, light boat. The word came into English from Chinese, and pe
 
 > [Workbench guide](docs/workbench.en.md) · [Working with command-line agents](docs/agents.en.md) · [Roadmap](docs/roadmap.md)
 
+In this development branch, press Ctrl twice to run the current program or a saved configuration. See the [development guide](docs/workbench.en.md#try-the-development-build) for custom colours, terminal search and Java completion. These updates are not included in the 0.0.1 installers.
+
 ## Install and run
 
 Download a build from [GitHub Releases](https://github.com/BugCooker-cooking/Sampan/releases). On macOS, open the disk image and drag Sampan to Applications. On Windows, run the installer. Each release lists the signing status and SHA-256 checksums.

@@ -4,6 +4,24 @@
 
 Find an action by name with ⌘⇧A on macOS or Ctrl+Shift+A on Windows. In Settings → Keymap, click a binding to change it. The editor shows conflicts and lets you restore individual defaults.
 
+## Try the development build
+
+These controls are on the development branch after 0.0.1. If you installed the release, use the [0.0.1 guide](https://github.com/BugCooker-cooking/Sampan/blob/v0.0.1/docs/workbench.en.md).
+
+| Task | How |
+| --- | --- |
+| Find a class, file or action | Tap Shift twice on its own. In **Settings → Keymap**, you can change, disable or restore this gesture. |
+| Launch a program | Tap Ctrl twice to choose an entry point from the active file or a saved configuration. You can also enter a project command such as `mvn test` or `gradle build`. Confirm a result to run it. Choosing Terminal only focuses the terminal. |
+| Complete a name in place | Put the caret after the first `r` in `s.substrOld(1, 3)`, select `substring` and press Tab. This replaces the old suffix and keeps the arguments. Enter preserves unrelated trailing text. A single undo removes the completion and its automatic import. |
+| Switch terminals | Press Option+F12 on macOS or Alt+F12 on Windows to focus the terminal. Press again to resume editing. Use Ctrl+Tab or Ctrl+Shift+Tab within the terminal to switch sessions. |
+| Find output | Press ⌘F on macOS or Ctrl+Shift+F on Windows. Enter and Shift+Enter move between matches. Esc returns to the prompt. Search spans soft wraps and keeps the latest 2,000 hits. |
+
+In **Settings → Appearance → Colour scheme**, start with Sampan, Pine, Lagoon or Dusk and click **Edit colours**. Use a colour picker or a six-digit hex value to edit 16 colours including the accent, syntax and terminal text. Light and dark modes each keep one custom scheme. After trying a preset, choose **Custom** to recall your edits. In system mode, edits apply to the currently active mode.
+
+Buttons keep your chosen fill. Sampan adjusts links, button labels and carets when they would blend into the background. The colour editor warns about low contrast and preserves your syntax colours.
+
+Java navigation reads unsaved changes from the active editor and uses the on-disk versions of other files. If an overload or method reference has no unique target, the editor skips the jump.
+
 ## Keep two sources in view
 
 Open two files, right-click a tab and split the editor to the right or below. Each pane has its own selection, folds and scroll position. The temporary run target follows the focused pane. Drag tabs to reorder them. Drag a separator to resize, or double-click to reset. With the separator focused, use the arrows for small adjustments, Shift with an arrow for larger steps, and Enter to reset.

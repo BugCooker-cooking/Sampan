@@ -14,6 +14,8 @@ Sampan 是一个用 Rust 写的 Java IDE，支持 macOS 和 Windows。它不常�
 
 > [从打开项目到验证改动](docs/workbench.md) · [与命令行 Agent 协作](docs/agents.md) · [路线图](docs/roadmap.md)
 
+在这个开发分支，连按两次 Ctrl 可运行当前程序或已保存的配置。自定义配色、终端搜索和 Java 补全的使用方法见[开发版指南](docs/workbench.md#在开发版里试用)。这些更新尚未包含在 0.0.1 安装包中。
+
 ## 安装与第一次运行
 
 从 [GitHub Releases](https://github.com/BugCooker-cooking/Sampan/releases) 下载对应平台的安装包。macOS 打开磁盘映像后将 Sampan 拖到“应用程序”，Windows 运行安装程序。每个版本的签名情况和 SHA-256 校验值见发布页。
