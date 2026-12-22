@@ -330,8 +330,8 @@ export interface Methods {
   "debug.popFrame": [Run & FrameAt, null];
   "debug.swap": [P & Run, Swap];
   "debug.threads": [Run, ThreadInfo[]];
-  "debug.frames": [Run & { thread: number; from: number; count: number }, Frames];
-  "debug.locate": [Run & { thread: number; frame: number }, Location | null];
+  "debug.frames": [Run & { stop: number; thread: number; from: number; count: number }, Frames];
+  "debug.locate": [Run & FrameAt, Location | null];
   "debug.variables": [Run & FrameAt, Variable[]];
   "debug.children": [Run & FrameAt & { children: Children }, Variable[]];
   "debug.evaluate": [Run & FrameAt & { text: string }, Variable];

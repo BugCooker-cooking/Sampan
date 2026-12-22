@@ -279,6 +279,11 @@ fn shows_a_stopped_program_in_its_source() {
     let old = std::mem::replace(&mut d.at["stop"], json!(1));
     let gone = d.call("debug.evaluate", json!({ "text": "cart" })).unwrap_err();
     assert_eq!(gone.code, ErrorCode::Gone, "a question about an earlier stop");
+    for method in ["debug.frames", "debug.locate", "debug.inline"] {
+        // Even an empty page has to reject the old stop before reading the VM.
+        let late = d.call(method, json!({"frame": 500, "from": 500, "count": 1}));
+        assert_eq!(late.unwrap_err().code, ErrorCode::Gone, "{method}");
+    }
     d.at["stop"] = old;
     d.resume();
     assert_eq!(d.wait_for_exit(), Some(0));

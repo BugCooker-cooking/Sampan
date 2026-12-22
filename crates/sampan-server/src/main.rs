@@ -165,9 +165,20 @@ async fn serve() -> std::io::Result<()> {
         .route("/api/events", get(events))
         .fallback(asset)
         .with_state(app);
+    // A Windows parent cannot send Ctrl+C with ChildProcess.kill. Closing
+    // its pipe gives the host time to stop JDBC, PTYs and other child processes.
+    let parent = async {
+        let (done, wait) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            let _ = done.send(());
+        });
+        let _ = wait.await;
+    };
     tokio::select! {
         result = axum::serve(listener, routes) => result?,
         _ = tokio::signal::ctrl_c() => {}
+        _ = parent, if std::env::args().any(|arg| arg == "--exit-on-stdin-close") => {}
     }
     host.shut_down();
     Ok(())

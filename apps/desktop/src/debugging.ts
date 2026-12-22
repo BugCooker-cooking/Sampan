@@ -152,7 +152,7 @@ export function dropSession(run: number): void {
 
 /** Shows where a program has stopped. */
 async function arrive(run: number, stop: Stopped): Promise<void> {
-  const found = await call("debug.frames", { run, thread: stop.thread, from: 0, count: FRAMES });
+  const found = await call("debug.frames", { run, stop: stop.id, thread: stop.thread, from: 0, count: FRAMES });
   const isHere = () => debug().sessions[run]?.state.status.stop?.id === stop.id;
   if (!isHere()) return;
   // What went wrong in a library began in one's own code, most of the time.
@@ -174,13 +174,13 @@ async function arrive(run: number, stop: Stopped): Promise<void> {
 async function look(run: number): Promise<void> {
   const at = position(debug().sessions[run]);
   if (!at) return;
-  const place = await call("debug.locate", { run, thread: at.thread, frame: at.frame });
+  const place = await call("debug.locate", at);
   if (!isStill(at)) return;
   update(run, { place, inline: [] });
   if (place && debug().active === run) {
     await open({ path: place.path, libraryType: place.libraryType, span: place.span }, { remember: false, calm: true }).catch(report);
   }
-  await read(at);
+  if (isStill(at)) await read(at);
 }
 
 async function read(at: At): Promise<void> {
@@ -216,7 +216,10 @@ export async function selectFrame(run: number, frame: number): Promise<void> {
 }
 
 export async function selectThread(run: number, thread: number, threadName: string): Promise<void> {
-  const found = await call("debug.frames", { run, thread, from: 0, count: FRAMES });
+  const stop = debug().sessions[run]?.state.status.stop?.id;
+  if (stop === undefined) return;
+  const found = await call("debug.frames", { run, stop, thread, from: 0, count: FRAMES });
+  if (debug().sessions[run]?.state.status.stop?.id !== stop) return;
   const own = found.frames.find((f) => f.own && !f.synthetic);
   update(run, { ...nothing, thread, threadName, frame: own?.index ?? 0, ...found });
   await look(run);
@@ -224,8 +227,11 @@ export async function selectThread(run: number, thread: number, threadName: stri
 
 export async function moreFrames(run: number): Promise<void> {
   const session = debug().sessions[run];
-  if (!session || session.thread === null) return;
-  const { frames } = await call("debug.frames", { run, thread: session.thread, from: session.frames.length, count: 4 * FRAMES });
+  if (!session || session.thread === null || !session.state.status.stop) return;
+  const stop = session.state.status.stop.id;
+  const { frames } = await call("debug.frames", { run, stop, thread: session.thread, from: session.frames.length, count: 4 * FRAMES });
+  const current = debug().sessions[run];
+  if (current?.state.status.stop?.id !== stop || current.thread !== session.thread || current.frames !== session.frames) return;
   update(run, { frames: [...session.frames, ...frames] });
 }
 

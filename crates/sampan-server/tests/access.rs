@@ -21,11 +21,13 @@ fn strangers_are_turned_away() {
     std::fs::write(tmp.path().join("secret"), "x").unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_sampan-server"))
         .args([
+            "--exit-on-stdin-close",
             "--web",
             web.to_str().unwrap(),
             "--data",
             tmp.path().join("d").to_str().unwrap(),
         ])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -71,4 +73,14 @@ fn strangers_are_turned_away() {
     assert_eq!(get("/api/events?token=wrong"), 403);
     assert_ne!(get("/../secret"), 200);
     assert_ne!(get("/%2e%2e/secret"), 200);
+    drop(server.0.stdin.take());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(status) = server.0.try_wait().unwrap() {
+            assert!(status.success(), "server exited with {status}");
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "server ignored EOF");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

@@ -940,11 +940,16 @@ impl Host {
             "debug.swap" => reply(project()?.swap(field(params, "run")?)?),
             "debug.threads" => reply(program()?.threads()?),
             "debug.frames" => reply(program()?.frames(
+                field(params, "stop")?,
                 field(params, "thread")?,
                 field(params, "from")?,
                 field(params, "count")?,
             )?),
-            "debug.locate" => reply(program()?.locate(field(params, "thread")?, field(params, "frame")?)?),
+            "debug.locate" => reply(program()?.locate(
+                field(params, "stop")?,
+                field(params, "thread")?,
+                field(params, "frame")?,
+            )?),
             "debug.variables" => reply(program()?.variables(parse(params)?)?),
             "debug.children" => reply(program()?.children(parse(params)?, field(params, "children")?)?),
             "debug.evaluate" => {

@@ -1309,8 +1309,23 @@ impl Session {
 
     /// The calls of a thread, the innermost first, and how many there are.
     pub fn frames(&self, thread: u64, from: u32, count: u32) -> Result<(Vec<FrameInfo>, u32)> {
+        self.frames_at(None, thread, from, count)
+    }
+
+    /// Check the stop under the same lock that excludes resume and stepping.
+    /// A delayed read must never look at the next stop or a running thread.
+    pub fn frames_at(
+        &self,
+        stop: Option<u32>,
+        thread: u64,
+        from: u32,
+        count: u32,
+    ) -> Result<(Vec<FrameInfo>, u32)> {
         let thread = ObjectId(thread);
-        let _turn = self.turn.lock();
+        let _turn = match stop {
+            Some(stop) => self.turn(stop)?,
+            None => self.turn.lock(),
+        };
         self.stands(thread)?;
         let all = self.vm.frame_count(thread)? as u32;
         let count = count.min(all.saturating_sub(from));

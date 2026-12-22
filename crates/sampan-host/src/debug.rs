@@ -440,8 +440,8 @@ impl Program {
         Ok(self.session()?.threads()?)
     }
 
-    pub fn frames(&self, thread: u64, from: u32, count: u32) -> Result<Frames> {
-        let (list, total) = self.session()?.frames(thread, from, count)?;
+    pub fn frames(&self, stop: Option<u32>, thread: u64, from: u32, count: u32) -> Result<Frames> {
+        let (list, total) = self.session()?.frames_at(stop, thread, from, count)?;
         let project = self.project()?;
         let snapshot = project.snapshot();
         let mut maps: HashMap<PathBuf, Option<LineMap>> = HashMap::new();
@@ -478,8 +478,8 @@ impl Program {
     }
 
     /// Where the code of a frame can be read.
-    pub fn locate(&self, thread: u64, frame: u32) -> Result<Option<Location>> {
-        let (frames, _) = self.session()?.frames(thread, frame, 1)?;
+    pub fn locate(&self, stop: Option<u32>, thread: u64, frame: u32) -> Result<Option<Location>> {
+        let (frames, _) = self.session()?.frames_at(stop, thread, frame, 1)?;
         let Some(info) = frames.first() else {
             return Ok(None);
         };
@@ -567,7 +567,7 @@ impl Program {
 
     /// The file and line of a frame, if it is code of the project.
     fn own_place(&self, at: FrameAt) -> Result<Option<(PathBuf, u32)>> {
-        let found = self.locate(at.thread, at.frame)?;
+        let found = self.locate(Some(at.stop), at.thread, at.frame)?;
         Ok(found
             .filter(|l| l.library_type.is_none())
             .map(|l| (PathBuf::from(l.path), l.span.line)))

@@ -1,7 +1,7 @@
 // Starts the headless server and a browser. Used by the tests and for screenshots.
 
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -15,14 +15,18 @@ const web = copy ? join(copy, "dist") : join(repository, "apps/desktop/dist");
 
 /** Copies `project`, opens it, and hands over a page. */
 export async function launch(project = join(repository, "fixtures/shop"), { width = 1360, height = 860, scheme = "light", locale = "zh-CN" } = {}) {
-  const tmp = mkdtempSync(join(tmpdir(), "sampan-e2e-"));
+  // Native realpath expands Windows short names such as RUNNER~1 just as
+  // the host does when opening a project.
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "sampan-e2e-")));
   const folder = join(tmp, project.split(/[\\/]/).pop());
   cpSync(project, folder, { recursive: true, filter: (path) => !/[\\/](target|node_modules|\.git)$/.test(path) });
 
   // Git must neither see nor change the settings and passwords of whoever runs this.
   const env = { ...process.env, GIT_CONFIG_GLOBAL: join(tmp, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
-  const server = spawn(binary, ["--web", web, "--data", join(tmp, "sampan")], { env, stdio: ["ignore", "pipe", "inherit"] });
+  const server = spawn(binary, ["--web", web, "--data", join(tmp, "sampan"), "--exit-on-stdin-close"], { env, stdio: ["pipe", "pipe", "inherit"] });
+  const gone = new Promise((done) => server.once("close", (code, signal) => done({ code, signal })));
   const address = await new Promise((done, fail) => {
+    server.once("error", fail);
     createInterface({ input: server.stdout }).once("line", done);
     server.once("exit", () => fail(new Error("the server did not start")));
   });
@@ -53,10 +57,15 @@ export async function launch(project = join(repository, "fixtures/shop"), { widt
     open: () => page.goto(`${address}&open=${encodeURIComponent(folder)}`),
     async close() {
       await browser.close();
-      const gone = new Promise((done) => server.once("exit", done));
-      server.kill("SIGINT");
-      await gone;
+      // SIGINT force-terminates the Windows server, leaving the JDBC JVM
+      // holding the cache directory. First let the host shut down cleanly.
+      const fallback = setTimeout(() => server.kill("SIGKILL"), 15000);
+      if (process.platform === "win32") server.stdin.end();
+      else server.kill("SIGINT");
+      const { code, signal } = await gone;
+      clearTimeout(fallback);
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      if (code !== 0) throw new Error(`test host exited with ${signal ?? code}`);
     },
   };
 }
