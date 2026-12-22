@@ -52,7 +52,8 @@ export default async function insight({ app, page, check, isMac, mod, file, open
     await page.keyboard.press("Enter");
     await page.keyboard.type(".map(Order::total)");
     await page.keyboard.press("Enter");
-    await page.keyboard.type(".toList();");
+    // Stream.toList is unavailable when the project uses JDK 8 or 11.
+    await page.keyboard.insertText(".collect(java.util.stream.Collectors.toList());");
     await page.locator(".cm-hint.type", { hasText: "List<BigDecimal>" }).waitFor();
     await page.locator(".cm-hint.chain", { hasText: "Stream<BigDecimal>" }).waitFor();
   });

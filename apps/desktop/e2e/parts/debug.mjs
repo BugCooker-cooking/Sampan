@@ -69,7 +69,8 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
   });
 
   await check("works out what only a compiler understands", async () => {
-    await page.keyboard.type('java.util.stream.Stream.of(name, price).map(s -> s + "!").toList()');
+    // The Java 8 fixture can select an older installed JDK than the CI shell.
+    await page.keyboard.insertText('java.util.stream.Stream.of(name, price).map(s -> s + "!").collect(java.util.stream.Collectors.toList())');
     await page.keyboard.press("Enter");
     const answer = page.locator(".debug-values .row", { hasText: "size = 2" });
     await answer.locator(".chevron").click();
@@ -171,6 +172,15 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
     await page.keyboard.press("F8");
     await stopped('"Shop "');
     await page.keyboard.press("Alt+Shift+F7");
+    // Some JDKs check package access when ShopApplication first resolves
+    // StringBuilder. Step out of that frame before entering the constructor.
+    await page.locator(".banner", { hasText: /java\.lang\.(ClassLoader|StringBuilder)/ }).waitFor();
+    if (await page.locator(".banner", { hasText: "java.lang.ClassLoader" }).isVisible()) {
+      await page.locator(".debug-frames .frame .name", { hasText: "checkPackageAccess" }).first().waitFor();
+      await page.keyboard.press("Shift+F8");
+      await stopped('"Shop "');
+      await page.keyboard.press("Alt+Shift+F7");
+    }
     // Java 8 has nothing better than a builder to join strings.
     await page.locator(".banner", { hasText: "java.lang.StringBuilder" }).waitFor();
     await stopped("super(16);");
