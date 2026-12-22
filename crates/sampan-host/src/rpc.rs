@@ -252,6 +252,7 @@ pub const METHODS: &[&str] = &[
     "activity.clear",
     "terminal.open",
     "terminal.write",
+    // A resize in flight may arrive after a PTY has exited.
     "terminal.resize",
     "terminal.close",
 ];

@@ -439,6 +439,7 @@ export interface Methods {
   "activity.clear": [Session, null];
   "terminal.open": [P & { path: string; columns: number; rows: number }, number];
   "terminal.write": [Terminal & { text: string }, null];
+  /** A layout update queued before the terminal exited is harmless. */
   "terminal.resize": [Terminal & { columns: number; rows: number }, null];
   "terminal.close": [Terminal, null];
 }

@@ -297,11 +297,24 @@ fn a_terminal_ending_freezes_its_own_session_and_reports_its_exit_code() {
     w.wait(|e| matches!(e, Event::TerminalClosed { terminal, code: Some(7) } if *terminal == id));
     assert_eq!(status(&w)["running"], false);
     assert_eq!(diff(&w, "out.txt")["after"], "before exit");
+    let resize = |id: u32| w.call("terminal.resize", json!({"terminal":id,"columns":102,"rows":31}));
+    let ended = |id: u32| {
+        assert_eq!(resize(id).unwrap(), Value::Null);
+        let write = w.call("terminal.write", json!({"terminal":id,"text":"never delivered"}));
+        assert_eq!(write.unwrap_err().code, ErrorCode::NotFound);
+    };
+    ended(id);
+    assert_eq!(resize(0).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(resize(id + 1).unwrap_err().code, ErrorCode::NotFound);
     let second = w.call("activity.start", json!({"kind":"shell"})).unwrap();
+    let active = second["terminal"].as_u64().unwrap() as u32;
+    ended(id);
+    resize(active).unwrap();
     w.call("terminal.close", json!({"terminal":second["terminal"]}))
         .unwrap();
     assert_eq!(status(&w)["running"], false);
     assert_eq!(status(&w)["session"], second["session"]);
+    ended(active);
 }
 
 #[test]

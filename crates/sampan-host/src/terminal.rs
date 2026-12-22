@@ -149,9 +149,15 @@ impl Terminals {
 
     pub fn resize(&self, id: u32, columns: u16, rows: u16) -> Result<()> {
         let open = self.open.lock();
-        let terminal = open
-            .get(&id)
-            .ok_or_else(|| HostError::not_found("the terminal"))?;
+        let Some(terminal) = open.get(&id) else {
+            // The PTY is removed before the last bytes drain and the UI
+            // learns about the exit. A queued layout update is then a no-op.
+            // IDs are issued consecutively under this lock, starting at one.
+            if id != 0 && id <= self.next.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            return Err(HostError::not_found("the terminal"));
+        };
         let size = PtySize {
             rows: rows.max(2),
             cols: columns.max(10),

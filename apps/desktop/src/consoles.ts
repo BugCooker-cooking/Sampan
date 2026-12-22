@@ -240,7 +240,9 @@ export async function launchTerminal(start: () => Promise<number>, title?: strin
       }).catch(() => {});
     });
     console.terminal.onResize(({ cols, rows }) => {
-      if (!console.terminal.options.disableStdin) void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {});
+      if (terminalConsole(id) === console && !console.terminal.options.disableStdin) {
+        void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {});
+      }
     });
     if (first?.text) console.terminal.write(first.text);
     set((s) => {
