@@ -2,15 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { markReviewed, reviewNext, stopActivity, useActivity } from "../activity";
 import { reviewed } from "../activityModel";
 import type { Activity } from "../bindings/Activity";
+import type { ChatPhase } from "../bindings/ChatPhase";
 import type { DirEntry } from "../bindings/DirEntry";
 import { layout, togglePin, useCompanion } from "../companion";
 import { open } from "../editor/documents";
 import { call, inDesktopApp } from "../host/api";
 import { baseName, folderOf, isMac, relativePath } from "../host/platform";
-import { useT } from "../i18n";
+import { t, useT } from "../i18n";
+import { pair, requests } from "../localChat";
 import {
   ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, Circle, CircleCheck, DiffFile, Filter, Folder, Maximize, Pin, PinOff,
-  Refresh, Stop, Window,
+  Refresh, Spinner, Stop, Window,
 } from "../icons";
 import { projectId, report, toast, useStore } from "../state";
 import { Empty, FileIcon, IconButton, Menu, Rows } from "./common";
@@ -43,6 +45,7 @@ function Apps({ session }: { session: number }) {
     if (opening || project !== projectId() || useActivity.getState().current?.session !== session) return;
     sending(true);
     try {
+      if (app === "ChatGPT") { await layout("local"); return; }
       if (!await call("activity.openDesktop", { project, session, app })) toast(t("companion.unavailable", { app }), true);
     } catch (error) {
       report(error);
@@ -60,8 +63,47 @@ function Apps({ session }: { session: number }) {
       {t("companion.switch")}<ChevronDown size={13} />
     </button>
     {at && <Menu x={at.x} y={at.y} onClose={() => place(undefined)} initialFocus="first"
-      items={apps.map(app => ({ label: app, icon: <ArrowUpRight />, run: () => void launch(app) }))} />}
+      items={apps.map(app => ({ label: app, icon: app === "ChatGPT" ? <Window /> : <ArrowUpRight />, run: () => void launch(app) }))} />}
   </>;
+}
+
+function LocalApp({ project, session }: { project: number; session: number }) {
+  const label = useT();
+  const [phase, show] = useState<ChatPhase>("starting");
+  const link = useRef<ReturnType<typeof pair> | null>(null);
+  useLayoutEffect(() => {
+    const active = pair({
+      send: requests(project, session),
+      listen: async focus => {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        return getCurrentWindow().onFocusChanged(event => focus(event.payload));
+      },
+      show,
+      expand: () => { if (useCompanion.getState().mode === "local") void layout("wide"); },
+      failedRestore: () => toast(t("local.restoreFailed"), true),
+    });
+    link.current = active;
+    const frame = requestAnimationFrame(() => void active.start());
+    return () => {
+      cancelAnimationFrame(frame);
+      link.current = null;
+      active.close();
+    };
+  }, [project, session]);
+  const loading = phase === "starting" || phase === "detached" || phase === "moved";
+  return <div className="sc-client" data-phase={phase} role="status">
+    {loading ? <Spinner className="spin" size={24} /> : <Window size={32} />}
+    <strong>{label("local.native")}</strong>
+    <p>{label(`local.${phase}`)}</p>
+    {!loading && phase !== "linked" && <div className="sc-client-actions">
+      {phase === "permission" && <button type="button" className="button primary" onClick={() => void link.current?.authorize()}>
+        {label("local.authorize")}
+      </button>}
+      <button type="button" className={phase === "permission" ? "button" : "button primary"}
+        onClick={() => void link.current?.start()}><Refresh size={14} />{label("local.retry")}</button>
+      <button type="button" className="button" onClick={() => void layout("side")}>{label("local.side")}</button>
+    </div>}
+  </div>;
 }
 
 function Browse({ root, revision, stack, change }: {
@@ -170,26 +212,38 @@ export default function Companion() {
   const original = useRef({ id: project?.id, session: current?.session });
   const valid = !!project && original.current.id === project.id && current && original.current.session === current.session;
   const side = mode === "side";
+  const local = mode === "local";
+  const compact = local || side;
   useLayoutEffect(() => {
     if (busy) return;
     if (!valid) void layout("normal");
-    else if (side && dialog) void layout("wide");
-  }, [busy, valid, dialog, side]);
+    else if ((compact && dialog) || (local && !current?.running)) void layout("wide");
+  }, [busy, valid, dialog, compact, local, current?.running]);
   useLayoutEffect(() => {
-    if (!side || !valid) return;
+    if (!compact || !valid) return;
     const root = document.documentElement;
-    root.dataset.companion = "side";
+    root.dataset.companion = mode;
     document.querySelector<HTMLButtonElement>(".sc-expand")?.focus({ preventScroll: true });
     return () => { delete root.dataset.companion; };
-  }, [valid, side]);
-  if (!project || !current || !valid || !side) return null;
+  }, [valid, compact, mode]);
+  if (!project || !current || !valid || !compact) return null;
   return <aside className="companion" aria-label={t("companion.launch")}>
     <header data-tauri-drag-region>
-      <Apps key={current.session} session={current.session} />
-      <IconButton icon={pin ? Pin : PinOff} active={pin} disabled={busy}
-        label={t(pin ? "companion.unpin" : "companion.pin")} onClick={() => void togglePin()} />
+      {local ? <>
+        <button type="button" className="sc-apps" disabled={busy} onClick={() => void layout("wide")}>
+          <ArrowLeft size={15} />{t("local.back")}
+        </button>
+        <strong data-tauri-drag-region><Window size={15} />{t("local.native")}</strong>
+        <span data-tauri-drag-region>{t("local.hint")}</span>
+      </> : <>
+        <Apps key={current.session} session={current.session} />
+        <IconButton icon={pin ? Pin : PinOff} active={pin} disabled={busy}
+          label={t(pin ? "companion.unpin" : "companion.pin")} onClick={() => void togglePin()} />
+      </>}
       <IconButton icon={Window} disabled={busy} label={t("companion.restore")} onClick={() => void layout("normal")} />
     </header>
+    {/* Cancel before the first asynchronous window resize on the way out. */}
+    {local && !busy && current.running && <LocalApp project={project.id} session={current.session} />}
     <div className="sc-panel">
       <div className="sc-project">
         <strong title={project.root}>{project.name}</strong>

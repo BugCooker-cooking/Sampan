@@ -4,15 +4,15 @@ import {
   markReviewed, reviewNext, setFollowing, shareable, shareLocation, showLocation, startActivity, stopActivity, useActivity, useAgentPrograms,
 } from "../activity";
 import { layout, useCompanion } from "../companion";
-import { PanelRight } from "../icons";
+import { PanelRight, Window } from "../icons";
 import { build } from "../running";
 import { showReviewImpact } from "../hierarchy";
-import { call } from "../host/api";
+import { call, inDesktopApp } from "../host/api";
 import { reviewed } from "../activityModel";
 import type { Activity } from "../bindings/Activity";
 import type { ActivityFile } from "../bindings/ActivityFile";
 import type { ActivityKind } from "../bindings/ActivityKind";
-import { baseName, folderOf, relativePath } from "../host/platform";
+import { baseName, folderOf, isMac, relativePath } from "../host/platform";
 import { t, useT } from "../i18n";
 import {
   ArrowUpRight, Check, ChevronRight, Circle, CircleCheck, CircleDot, Console, DiffFile, EditFile, Eye, EyeOff, Filter, History,
@@ -28,14 +28,14 @@ import "./Activity.css";
 
 const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
 
-async function accompany() {
+async function accompany(mode: "side" | "local" = "side") {
   const project = projectId();
   if (!useActivity.getState().current) await startActivity("watch");
   const state = useActivity.getState().current;
   if (!project || projectId() !== project || state?.kind !== "watch" || !state.running) return;
   const previous = useActivity.getState().following;
   setFollowing(false);
-  if (!await layout("side") && previous && useActivity.getState().current?.session === state.session) setFollowing(true);
+  if (!await layout(mode) && previous && useActivity.getState().current?.session === state.session) setFollowing(true);
 }
 
 function Launcher() {
@@ -49,6 +49,11 @@ function Launcher() {
   return (
     <div className="activity-launch">
       <p>{t("activity.intro")}</p>
+      {inDesktopApp && isMac && <button type="button" className="sc-local-launch" onClick={() => void accompany("local").catch(report)}>
+        <Window size={18} className="tone-accent" />
+        <span>{t("local.launch")}<small>{t("local.guide")}</small></span>
+        <ChevronRight />
+      </button>}
       <Segments label={t("activity.permissions")} value={projectEdits ? "edit" : "inherit"}
         choices={[["edit", t("activity.editProject")], ["inherit", t("activity.inherit")]]}
         onChange={(mode) => useActivity.setState({ projectEdits: mode === "edit" })} />
@@ -219,8 +224,12 @@ export default function ChangeTracker() {
       </PanelHeader>
       {!current ? <Launcher /> : <>
         <Agent key={current.session} state={current} />
-        {current.kind === "watch" && current.running && mode === "normal" && <button type="button" className="sc-dock" disabled={busy || pending}
-          onClick={() => void accompany().catch(report)}><PanelRight />{t("companion.compact")}</button>}
+        {current.kind === "watch" && current.running && mode === "normal" && <div className="sc-modes">
+          {inDesktopApp && isMac && <button type="button" className="sc-dock" disabled={busy || pending}
+            onClick={() => void accompany("local").catch(report)}><Window />{t("local.short")}</button>}
+          <button type="button" className="sc-dock" disabled={busy || pending}
+            onClick={() => void accompany().catch(report)}><PanelRight />{t("companion.compact")}</button>
+        </div>}
         {current.running && !following && <button type="button" className="activity-resume" onClick={() => setFollowing(true)}><EyeOff size={14} />{t("activity.paused")}<span>{t("activity.resume")}</span></button>}
         <Files key={`files-${current.session}`} state={current} />
         {!current.running && <div className="activity-restart"><button type="button" className="button small" disabled={pending} onClick={() => void stopActivity(true)}>{t("activity.new")}</button></div>}

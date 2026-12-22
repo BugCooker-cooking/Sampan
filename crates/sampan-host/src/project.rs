@@ -495,6 +495,7 @@ impl Project {
     pub fn close(&self) {
         self.closed.store(true, std::sync::atomic::Ordering::Release);
         self.activity.close(self);
+        self.shared.chatgpt.dismiss(self.id, 0);
         *self.watcher.lock() = None;
     }
 

@@ -73,6 +73,8 @@
   .activity-summary { min-height: 28px; padding-left: 10px; }
   .activity-restart, .activity-skipped, .activity-resume { padding: 4px 8px; }
 }
-.activity-launch .sc-launch, .sc-dock { background: var(--selected); color: var(--accent); }
-.sc-dock { display: flex; align-items: center; justify-content: center; margin: 8px 10px; gap: 6px; border-radius: 6px; height: 30px; flex: none; }
+.activity-launch .sc-launch, .sc-dock, .activity-launch .sc-local-launch { background: var(--selected); color: var(--accent); }
+.activity-launch .sc-local-launch { margin-bottom: 12px; }
+.sc-modes { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 10px; }
+.sc-dock { display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; height: 30px; flex: 1 0 max-content; }
 .sc-dock:hover { box-shadow: inset 0 0 0 1px var(--ring); }

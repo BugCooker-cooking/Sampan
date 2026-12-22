@@ -242,6 +242,7 @@ pub const METHODS: &[&str] = &[
     "activity.clients",
     "activity.desktopApps",
     "activity.openDesktop",
+    "activity.localChat",
     "activity.start",
     "activity.status",
     "activity.reviewed",
@@ -1052,6 +1053,12 @@ impl Host {
             }
 
             "activity.clients" => reply(project()?.agent_programs()),
+            "activity.localChat" => reply(self.shared.chatgpt.execute(
+                self.desktop_companion,
+                project()?.as_ref(),
+                field(params, "session")?,
+                field(params, "action")?,
+            )),
             "activity.desktopApps" => {
                 let watch = project()?.activity.watching(field(params, "session")?);
                 reply(crate::desktop::available(self.desktop_companion && watch))

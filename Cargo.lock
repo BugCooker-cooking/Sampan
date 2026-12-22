@@ -3009,6 +3009,7 @@ name = "sampan-host"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "cc",
  "dirs",
  "encoding_rs",
  "getrandom 0.3.4",

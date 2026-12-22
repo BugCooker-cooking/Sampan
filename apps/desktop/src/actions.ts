@@ -280,7 +280,8 @@ export function startShortcuts(): void {
   const bindings = new Map<string, Action[]>();
   let keymap: Record<string, string> | undefined;
   const handle = (e: KeyboardEvent) => {
-    if (useCompanion.getState().mode === "side") {
+    const mode = useCompanion.getState().mode;
+    if (mode === "side" || mode === "local") {
       taps.reset();
       if (e.type === "keydown" && e.key === "Escape" && !e.repeat && !inputMethodKey(e) &&
           !document.querySelector(".companion .menu")) {

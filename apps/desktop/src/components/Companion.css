@@ -1,9 +1,28 @@
 /* Keep the original workbench mounted, preserving editors, terminals and scroll position. */
-html[data-companion="side"] .app > :is(.title-bar, .main, .status-bar) { display: none; }
+html[data-companion] .app > :is(.title-bar, .main, .status-bar) { display: none; }
 html[data-companion="side"] .toasts { max-width: calc(100% - 20px); left: 10px; right: 10px; bottom: 65px; }
 html[data-companion="side"] .toast { max-width: 100%; min-width: 0; }
 .companion, .sc-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; flex: 1; }
 .companion { background: var(--chrome); }
+/* In points. The native window occupies precisely this first grid cell.
+   Keep the sizes in sync with SPSlot in sampan-host/src/chatgpt/window.m. */
+html[data-companion="local"] .companion {
+  display: grid; grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: 46px minmax(0, 1fr);
+}
+html[data-companion="local"] .companion header { grid-column: 1 / -1; height: 46px; gap: 10px; }
+html[data-companion="local"] .companion header strong { display: flex; align-items: center; gap: 7px; color: var(--text); font-size: 13px; }
+html[data-companion="local"] .companion header span { color: var(--muted); font-size: 12px; }
+html[data-companion="local"] .sc-panel { grid-column: 2; }
+.sc-client {
+  min-width: 0; min-height: 0; margin: 0 0 6px 6px; overflow: auto; padding: 28px;
+  background: var(--panel); border-radius: 11px; box-shadow: inset 0 0 0 1px var(--edge);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center;
+}
+.sc-client > svg { color: var(--accent); margin-bottom: 5px; }
+.sc-client > strong { font-size: 18px; font-weight: 600; }
+.sc-client p { max-width: 430px; font-size: 13px; line-height: 1.75; color: var(--muted); }
+.sc-client-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
 .companion :is(header, .sc-project, .sc-path, .sc-summary, nav, footer, button, .sc-count) { display: flex; align-items: center; }
 .companion header { padding: 0 9px 0 17px; height: 42px; flex: none; gap: 4px; }
 .inset .companion header { padding-left: 84px; }

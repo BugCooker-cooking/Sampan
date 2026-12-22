@@ -250,7 +250,10 @@ impl Project {
         let mut book = self.activity.0.lock();
         let tracking = book.session(session)?;
         tracking.finish(self);
-        Ok(tracking.state.clone())
+        let result = tracking.state.clone();
+        drop(book);
+        self.shared.chatgpt.dismiss(self.id, session);
+        Ok(result)
     }
 
     pub(crate) fn terminal_ended(&self, terminal: u32) {
@@ -267,7 +270,10 @@ impl Project {
             book.session(id)?;
         }
         crate::workspace::remove(&self.private_file("reviews"))?;
-        if let Some(old) = book.current.take() {
+        let current = book.current.take();
+        drop(book);
+        if let Some(old) = current {
+            self.shared.chatgpt.dismiss(self.id, old.state.session);
             self.shared.sink.send(Event::Activity {
                 project: self.id,
                 session: old.state.session,

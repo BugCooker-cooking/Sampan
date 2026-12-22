@@ -19,3 +19,6 @@ sampan-host.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sampan-host = { workspace = true, features = ["local-chat"] }

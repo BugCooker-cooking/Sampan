@@ -3,6 +3,7 @@
 
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { Activity } from "../bindings/Activity";
+import type { ChatPhase } from "../bindings/ChatPhase";
 import type { ReviewHunk } from "../bindings/ReviewHunk";
 import type { ActivityDiff } from "../bindings/ActivityDiff";
 import type { ActivityKind } from "../bindings/ActivityKind";
@@ -428,6 +429,7 @@ export interface Methods {
   "activity.clients": [P, AgentPrograms];
   "activity.desktopApps": [Session, string[]];
   "activity.openDesktop": [Session & { app: string }, boolean];
+  "activity.localChat": [Session & { action: "probe" | "authorize" | "attach" | "check" | "detach" }, ChatPhase];
   /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings. */
   "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean }, Activity];
   "activity.status": [P, Activity | null];

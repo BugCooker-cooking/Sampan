@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Sampan Workbench",
+  "productName": "Sampan Inline",
   "version": "0.0.1",
-  "identifier": "dev.sampan.workbench.preview",
+  "identifier": "dev.sampan.inline.preview",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -11,13 +11,14 @@
   "app": {
     "windows": [
       {
-        "title": "Sampan Workbench",
+        "title": "Sampan Inline",
         "width": 1360,
         "height": 860,
         "minWidth": 820,
         "minHeight": 520,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "acceptFirstMouse": true,
         "trafficLightPosition": {
           "x": 16,
           "y": 21

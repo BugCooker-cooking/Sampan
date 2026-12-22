@@ -8,6 +8,7 @@ describe("desktop companion", () => {
   it("uses the work area after the menu strip and above the dock", () => {
     expect(arrange(main, trim, 2, "side", prev)).toEqual({ x:5376, y:60, width:640, height:3104 });
     expect(arrange(main, trim, 2, "wide", prev)).toEqual(main);
+    expect(arrange(main, trim, 2, "local", prev)).toEqual(main);
     expect(arrange(main, trim, 2, "normal", prev)).toEqual(prev.frame);
   });
   it("does not assume the monitor starts at zero", () => {

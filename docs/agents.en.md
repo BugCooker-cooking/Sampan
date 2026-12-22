@@ -11,6 +11,7 @@ Open **Change Tracker** on the right. You can also press Option+F12 on macOS or 
 | Codex or Claude Code | Launch an installed CLI at the project root with a temporary MCP server named `sampan`. |
 | Agent Terminal | Start another CLI, supply your own arguments or use a script. This terminal receives the three environment variables below. |
 | Track Edits Only | Follow a running command or an external editor. This opens no network port and starts no process. |
+| Use ChatGPT on This Mac | In the Sampan Inline preview, use the current ChatGPT.app window with a review column on the right. [Setup and limits](local-chatgpt.en.md) |
 
 **With a desktop app**　Open the exact folder the other app writes to, including its separate Git worktree if it uses one. Select **Track Edits Only** before the task starts. Place the windows side by side and choose a changed file to review the diff. The tracker cannot see the chat or distinguish your own saves from another tool's writes. Changes in a remote sandbox only appear after they reach this folder.
 

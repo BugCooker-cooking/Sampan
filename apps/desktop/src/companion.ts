@@ -3,7 +3,7 @@ import { inDesktopApp } from "./host/api";
 import { t } from "./i18n";
 import { report } from "./state";
 
-type Mode = "normal" | "side" | "wide";
+type Mode = "normal" | "side" | "wide" | "local";
 type Frame = { x: number; y: number; width: number; height: number };
 type Desktop = {
   frame: Frame;
@@ -22,7 +22,7 @@ let original: Desktop | undefined;
 export function arrange(area: Frame, frame: Frame, scale: number, mode: Mode, previous: Desktop) {
   const work = { ...area, width: area.width - frame.width, height: area.height - frame.height };
   if (mode !== "normal" && (work.width < 820 * scale || work.height < 520 * scale)) return null;
-  if (mode === "wide") return work;
+  if (mode === "wide" || mode === "local") return work;
   if (mode === "side") {
     const width = Math.round(320 * scale);
     return { ...work, width, x: work.x + work.width - width };
@@ -46,20 +46,27 @@ async function place(mode: Mode) {
   const scale = monitor.scaleFactor;
   const { position, size } = monitor.workArea;
   const area = { x: position.x, y: position.y, width: size.width, height: size.height };
-  if (wide && (mode !== "normal" || original)) await w.unmaximize();
+  // The IDE and the local-app workspace share one frame. Never unzoom
+  // and zoom again on each focus handoff.
+  const fill = mode === "wide" || mode === "local";
+  if (wide && !fill && (mode !== "normal" || original && !original.maximized)) await w.unmaximize();
   const [at, outer, inner] = await Promise.all([w.outerPosition(), w.outerSize(), w.innerSize()]);
   const border = { x: 0, y: 0, width: outer.width - inner.width, height: outer.height - inner.height };
   original ??= { frame: { x: at.x, y: at.y, width: inner.width, height: inner.height }, scale, maximized: wide, floating: pinned };
   const next = arrange(area, border, scale, mode, original);
   if (!next) throw new Error(t("companion.area"));
-  const floating = mode === "side" ? state().pin : original.floating;
+  const floating = mode === "side" ? state().pin : mode === "local" ? false : original.floating;
   if (pinned !== floating) await w.setAlwaysOnTop(floating);
   if (mode === "side") await w.setMinSize(new LogicalSize(300, 400));
-  await w.setSize(new PhysicalSize(next.width, next.height));
-  await w.setPosition(new PhysicalPosition(next.x, next.y));
+  if (!(wide && fill)) {
+    if (inner.width !== next.width || inner.height !== next.height)
+      await w.setSize(new PhysicalSize(next.width, next.height));
+    if (at.x !== next.x || at.y !== next.y || inner.height !== next.height)
+      await w.setPosition(new PhysicalPosition(next.x, next.y));
+  }
   if (mode !== "side") await w.setMinSize(new LogicalSize(820, 520));
   if (mode === "normal") {
-    if (original.maximized) await w.maximize();
+    if (original.maximized && !wide) await w.maximize();
     original = undefined;
   }
 }

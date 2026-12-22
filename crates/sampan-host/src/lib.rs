@@ -8,6 +8,7 @@
 pub mod activity;
 pub mod breakpoints;
 pub mod bundle;
+pub mod chatgpt;
 pub mod compile;
 pub mod complete;
 pub mod config;
@@ -67,10 +68,10 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn for_user() -> Self {
-        let home = || std::env::temp_dir().join("sampan-companion-preview");
+        let home = || std::env::temp_dir().join("sampan-inline-preview");
         Dirs {
-            data: dirs::data_dir().map_or_else(home, |d| d.join("Sampan Workbench Preview")),
-            cache: dirs::cache_dir().map_or_else(home, |d| d.join("Sampan Workbench Preview")),
+            data: dirs::data_dir().map_or_else(home, |d| d.join("Sampan Inline Preview")),
+            cache: dirs::cache_dir().map_or_else(home, |d| d.join("Sampan Inline Preview")),
         }
     }
 
@@ -87,6 +88,7 @@ type LibraryTexts = Vec<((PathBuf, String), nav::LibraryText)>;
 
 /// What all projects share.
 pub struct Shared {
+    chatgpt: chatgpt::Portal,
     pub dirs: Dirs,
     pub sink: Arc<dyn EventSink>,
     pub settings: Mutex<Settings>,
@@ -150,6 +152,7 @@ impl Host {
 
     pub fn new(dirs: Dirs, sink: impl EventSink) -> Self {
         let shared = Arc::new(Shared {
+            chatgpt: chatgpt::Portal::default(),
             settings: Mutex::new(Settings::load(&dirs.settings())),
             spoken: Mutex::default(),
             dirs,
@@ -203,6 +206,7 @@ impl Host {
 
     /// Ends all programs that were started. Call it before the app quits.
     pub fn shut_down(&self) {
+        self.shared.chatgpt.shutdown();
         self.shared.debugger.release_all(None);
         self.shared.runs.stop_all(None);
         self.shared.git_tasks.cancel_all();

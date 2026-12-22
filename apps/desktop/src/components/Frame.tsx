@@ -16,7 +16,8 @@ import type { ProjectStatus } from "../bindings/ProjectStatus";
 import { useDebug } from "../debugging";
 import { convert } from "../editor/documents";
 import { cancelWork, showConsole, useGit } from "../git";
-import { call } from "../host/api";
+import { call, inDesktopApp } from "../host/api";
+import { isMac } from "../host/platform";
 import { type Key, useT } from "../i18n";
 import { type MenuItem, report, set, type Tab, useStore } from "../state";
 import { openTool, pluginIds } from "../tools";
@@ -33,6 +34,7 @@ export function TitleBar() {
   const t = useT();
   const name = useStore((s) => s.project?.name ?? "");
   const { mode, busy } = useCompanion();
+  const watching = useActivity(s => s.current?.kind === "watch" && s.current.running);
   const root = useStore((s) => s.project?.root);
   const recent = useStore((s) => s.settings.recent);
   useStore((s) => s.settings.keymap);
@@ -58,6 +60,9 @@ export function TitleBar() {
         {searchKey && <kbd>{searchKey}</kbd>}
       </button>
       {mode === "wide" && <div className="sc-wide">
+        {inDesktopApp && isMac && watching &&
+          <button type="button" className="sc-redock sc-return-chat" title={t("local.launch")} disabled={busy}
+            onClick={() => void layout("local")}><Window /><span>{t("local.short")}</span></button>}
         <button type="button" className="sc-redock" title={t("companion.compact")} disabled={busy}
           onClick={() => void layout("side")}><PanelRight /><span>{t("companion.compact")}</span></button>
         <IconButton icon={Window} label={t("companion.restore")} disabled={busy} onClick={() => void layout("normal")} />

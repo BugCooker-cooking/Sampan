@@ -562,3 +562,29 @@ fn desktop_apps_only_belong_to_a_live_native_watch() {
     w.call("activity.stop", json!({"session":session})).unwrap();
     assert_eq!(apps(&w, session), json!([]));
 }
+
+#[test]
+fn local_chat_is_limited_to_desktop_and_the_matching_watch() {
+    let mut w = World::open();
+    let session = start(&w)["session"].as_u64().unwrap();
+    let run = |w: &World, id: u64, action: &str| {
+        w.call("activity.localChat", json!({"session":id,"action":action}))
+    };
+    // The HTTP host never probes, starts or manipulates a local application.
+    for action in ["probe", "authorize", "attach", "check", "detach"] {
+        assert_eq!(run(&w, session, action).unwrap(), "unsupported");
+    }
+    assert_eq!(run(&w, session, "openURL").unwrap_err().code, ErrorCode::Invalid);
+    w.host = w.host.clone().with_desktop_companion();
+    let inactive = if cfg!(target_os = "macos") {
+        "detached"
+    } else {
+        "unsupported"
+    };
+    for action in ["attach", "check", "authorize"] {
+        assert_eq!(run(&w, session + 1, action).unwrap(), inactive);
+        assert_eq!(run(&w, 0, action).unwrap(), inactive);
+    }
+    w.call("activity.stop", json!({"session":session})).unwrap();
+    assert_eq!(run(&w, session, "attach").unwrap(), inactive);
+}
