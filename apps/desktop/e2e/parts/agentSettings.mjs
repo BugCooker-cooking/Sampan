@@ -32,6 +32,10 @@ async function preset(edit) {
   assert.equal(readFileSync(path, "utf8"), before);
   writeFileSync(path + ".tmp", after);
   renameSync(path + ".tmp", path);
+  // An interactive agent stays around until its terminal has attached.
+  // activity.mjs covers a tool that exits immediately after the edit.
+  await new Promise((done) => process.stdin.once("data", done));
+  process.stdin.pause();
 }
 
 export default async function agentSettings({ app, page, check, file, openFile }) {
@@ -40,6 +44,12 @@ export default async function agentSettings({ app, page, check, file, openFile }
   const settings = () => page.locator(".tool-strip [aria-label=插件]").click();
   const toggle = (name) => page.locator(".settings-check", { hasText: name }).locator("input");
   const save = (method) => page.waitForResponse((r) => r.url().endsWith("/api/call") && r.request().postDataJSON().method === method && r.ok());
+  const launch = async (name, mode) => {
+    await Promise.all([save("terminal.resize"), panel.locator("[data-launch=" + name + "]").click()]);
+    await panel.getByText(name + " " + mode + " test").waitFor();
+    await page.locator(".console .xterm-helper-textarea").last().press("Enter");
+    await panel.getByText("跟踪已结束").waitFor();
+  };
   const script = join(app.tmp, "test agent.mjs");
   const command = process.platform === "win32" ? join(app.tmp, "test agent.cmd") : script;
   const setPath = async (name, path) => {
@@ -93,9 +103,7 @@ export default async function agentSettings({ app, page, check, file, openFile }
       if (name === "codex" && mode === "inherit") await choice.click();
       assert.equal(await choice.getAttribute("aria-checked"), "true");
       writeFileSync(file(name + ".txt"), "before\n");
-      await panel.locator("[data-launch=" + name + "]").click();
-      await panel.getByText(name + " " + mode + " test").waitFor();
-      await panel.getByText("跟踪已结束").waitFor();
+      await launch(name, mode);
       await panel.getByText(name + ".txt").waitFor();
       assert.equal(readFileSync(file(name + ".txt"), "utf8"), name + " " + mode + "\n");
       assert.equal(await panel.locator(".activity-review").count(), 1);
@@ -136,9 +144,7 @@ export default async function agentSettings({ app, page, check, file, openFile }
     const idle = () => chooser.getByText("选择运行配置").waitFor();
     await idle();
     await panel.getByRole("radio", { name: "编辑项目" }).click();
-    await panel.locator("[data-launch=codex]").click();
-    await panel.getByText("codex edit test").waitFor();
-    await panel.getByText("跟踪已结束").waitFor();
+    await launch("codex", "edit");
     await chooser.getByText("CliDemo", { exact: true }).waitFor();
     assert.equal(readFileSync(file(path), "utf8"), after);
     await page.locator(".run-box .run-button").first().click();

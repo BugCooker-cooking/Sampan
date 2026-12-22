@@ -40,7 +40,10 @@ function tools(app, part, progress) {
     tab: () => page.locator(".tab.active .tab-title").innerText(),
     /** Opens a class or file by its name. */
     async openFile(name) {
-      await search(name.replace(/\.\w+$/, ""));
+      // The search tests exercise double Shift. Opening a fixture should
+      // not depend on two browser round trips fitting the gesture interval.
+      await page.locator(".title-bar .search-box").click();
+      await page.locator(".picker-input input").fill(name.replace(/\.\w+$/, ""));
       await page.locator(".picker .row.selected", { hasText: name.replace(/\.java$/, "") }).waitFor();
       await page.keyboard.press("Enter");
       await page.waitForFunction((name) => document.querySelector(".tab.active .tab-title")?.textContent === name, name);
