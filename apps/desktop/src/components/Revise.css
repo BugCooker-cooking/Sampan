@@ -1,0 +1,35 @@
+.revise-heading, .revise-row, .revise-diff, .revise-diff section { display: flex; min-width: 0; }
+.revise-heading { align-items: center; gap: 10px; margin-bottom: 14px; }
+.revise-heading code, .revise-diff nav strong, .revise-diff nav small, .revise-places code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.revise-heading code { font-size: 13px; color: var(--accent); }
+.revise-heading span { flex: none; }
+.revise-heading span, .revise p, .revise-row.labels, .revise-blank, .revise-count, .revise-diff nav small { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.revise-count { margin-right: auto; }
+.revise-row { display: grid; grid-template-columns: 1fr 1.18fr 1fr auto; align-items: center; gap: 8px; margin-bottom: 6px; }
+.revise-row .tools { display: flex; gap: 1px; }
+.revise-row.labels { grid-template-columns: 1fr 1.18fr 1fr 80px; }
+.revise-row input { min-width: 0; }
+.revise-row [readonly] { background: var(--over); border-color: transparent; }
+.revise-blank { text-align: center; }
+.revise-params .button { margin: 6px 0 10px; }
+.revise-diff { height: min(48vh, 534px); margin-bottom: 10px; gap: 12px; }
+.revise-diff nav { width: 26%; flex: none; overflow: auto; }
+.revise-diff nav button, .revise-places button { display: block; width: 100%; text-align: left; padding: 8px 9px; border-radius: 6px; }
+.revise-diff nav button:hover, .revise-places button:hover { background: var(--over); }
+.revise-diff nav button[aria-current="true"] { color: var(--accent); background: var(--selected); }
+.revise-diff nav small { margin-top: 3px; direction: rtl; }
+.revise-diff section { flex: 1; flex-direction: column; gap: 7px; }
+.revise-path { font-size: 12px; overflow-wrap: anywhere; }
+.revise-path span { color: var(--accent); }
+.revise-diff .code-view { flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.revise-diff .cm-editor { height: 100%; }
+.revise-places { max-height: 44vh; overflow: auto; margin-top: 10px; }
+.revise-places code { margin-top: 4px; font-size: 12px; }
+.revise p[role="alert"], .revise p.bad { color: var(--bad); }
+@media (max-width: 680px) {
+  .revise-diff { flex-direction: column; }
+  .revise-diff nav { width: auto; max-height: 25%; }
+  .revise-row { gap: 4px; }
+  .revise-diff section { min-height: 0; }
+  .revise-count { display: none; }
+}

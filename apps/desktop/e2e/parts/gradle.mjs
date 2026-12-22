@@ -10,7 +10,7 @@ export const project = "gradle-shop";
 
 const junit = join(homedir(), ".m2/repository/org/junit/jupiter/junit-jupiter/5.8.2/junit-jupiter-5.8.2.jar");
 
-export default async function gradle({ app, page, check, file, search }) {
+export default async function gradle({ app, page, check, file, search, openFile }) {
   // A stand-in for Gradle that says what it was asked for.
   writeFileSync(file("gradlew"), '#!/bin/sh\necho "Gradle was asked for: $*"\necho "BUILD SUCCESSFUL"\n', { mode: 0o755 });
   writeFileSync(file("gradlew.bat"), "@echo Gradle was asked for: %*\r\n@echo BUILD SUCCESSFUL\r\n");
@@ -21,7 +21,7 @@ export default async function gradle({ app, page, check, file, search }) {
     await app.open();
     await page.locator(".tree .row", { hasText: "core" }).waitFor();
     await page.locator(".status-bar", { hasText: "个类" }).waitFor();
-    await page.locator(".run-box", { hasText: "ShopApplication" }).waitFor();
+    assert.ok(await page.locator(".run-button").first().isDisabled());
   });
 
   await check("shows its projects and what they depend on", async () => {
@@ -44,6 +44,7 @@ export default async function gradle({ app, page, check, file, search }) {
   });
 
   await check("runs the application without Gradle", async () => {
+    await openFile("ShopApplication.java");
     await page.locator(".run-button").first().click();
     await page.locator(".run-status", { hasText: "退出码 0" }).waitFor();
     await page.locator(".console", { hasText: "Order costs 33.00, paid: true" }).waitFor();

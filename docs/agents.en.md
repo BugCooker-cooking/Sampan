@@ -18,6 +18,15 @@ If a command is missing, choose **Agent CLI Settings** or open **Settings → Pl
 
 On Windows, Sampan checks for `.exe`, `.cmd` and `.ps1` in that order in each directory. For npm shims it sets [PowerShell native argument passing](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_parsing?view=powershell-7.5) in the child process only. If local policy blocks scripts, you can select an installed `.exe` in Settings.
 
+## Choose write permissions
+
+**Edit project** is selected when you open a project. Your choice applies to the next Codex or Claude Code launch from Sampan, including the terminal menu and action search. Closing the project resets it.
+
+- **Edit project** starts Codex with [`--sandbox workspace-write`](https://developers.openai.com/codex/agent-approvals-security/) so it can edit source files in the workspace. Claude Code starts with [`--permission-mode default`](https://code.claude.com/docs/en/permissions). Watch for approval prompts in the terminal.
+- **CLI defaults** keeps the tool's own permission mode. Choose this if you normally work in read-only mode, use plan mode or have a custom permission profile.
+
+If a write fails, check the terminal's working directory and the file location. In Codex, use `/status` to inspect the workspace. Check write access to the file and its parent directory, and look for system or CLI approval prompts. Some directories such as `.git` remain protected. **Track Edits Only** and **Agent Terminal** leave permissions for existing processes and manually launched commands alone. The diff is a read-only snapshot. Choose **Open File** in the change list to edit the source.
+
 ## Review edits
 
 In **Settings → Plugins**, turn off **Follow edits when tracking starts** to begin each session with a file list and choose when to open a diff.
@@ -30,6 +39,12 @@ In **Settings → Plugins**, turn off **Follow edits when tracking starts** to b
 
 When the same file changes on disk while you have unsaved edits, select **Show Diff** to compare both versions. For independent changes, choose **Preview Merge** and then **Apply Merge and Save**. If either side changes in the meantime, compare again. Restoring a deleted file also needs an explicit save.
 
+## Review individual changes
+
+Open the diff from the source gutter or the list of changed files. **Mark as Reviewed** records progress. **Keep** updates the comparison baseline and leaves the file on disk alone. **Undo** restores the corresponding text from the left side. These actions are available for hunks, files and the full review. Reverting an addition moves the file to the system trash. Reverting a deletion recreates it.
+
+Review combined IDE and external edits one hunk at a time. Whole-file reverts are blocked for mixed edits. Resolve unsaved conflicts first. A later change to the file, even a change of encoding or line endings, invalidates the previous revert. The IDE also rejects redirected paths.
+
 ## From a Java edit to endpoints and tests
 
 In a Spring controller the diff marks HTTP mappings added (`+`), removed (`−`) and modified (`~`) in that file. Click a path to jump to the handler. The comparison uses the two snapshots and includes changes to method bodies. An incomplete controller, a dynamic path or ambiguous mappings can prevent a reliable comparison.
@@ -40,13 +55,15 @@ To see which requests may be affected by a change in a service, select the hiera
 
 Analysis uses the saved Java sources and shows one shortest call path per entry point. Calls through an interface can reach multiple implementations. Runtime dispatch, reflection, deferred lambdas and unresolved calls can affect coverage. Refresh after changes. When a frozen review differs from the file on disk, start a new query in the current source.
 
+To verify changes across files, analyze the endpoints and tests for the whole review. Check the call paths before compiling and running the related tests. If compilation or a test fails, preview the failure summary, remove sensitive details and copy it to the clipboard. You choose whether to paste it into the CLI.
+
 The search follows up to eight calls and shows up to 100 paths. It examines up to 2,048 Java files of at most 1 MiB each. It stops after the batch that reaches 24 MiB of source or 50,000 call edges. The panel flags skipped files and limits.
 
 ## Request progress updates
 
 Disk edits appear automatically. The progress bar appears when the agent reports steps. Select the information icon beside the agent name to preview and copy a prompt to include with your task. You can also use the following instruction.
 
-> Check sampan's get_context for a location I shared. Use open_file as you start editing each file and report_progress when you finish each step.
+> Check sampan's get_context for a location I shared. Write files with your own editing tools. Use open_file as you start editing an existing file or after creating a new one. Use report_progress when you finish each step.
 
 By default, `get_context` returns `{"location":null}`. Select lines in an open file and choose **Share Location with Agent** from the panel or the editor context menu. Only the project-relative path and inclusive line range are shared. Moving the cursor does not change that choice. You can revoke it at any time.
 
@@ -82,12 +99,14 @@ Both interfaces use `Authorization: Bearer <token>`. The script API accepts `POS
 - Keep `message` to a single line of at most 240 characters. Omit both counters or supply both, with `0 ≤ step ≤ total` and `total > 0`. The panel keeps the 12 most recent messages.
 - An example of a shared location is `{"location":{"path":"src/Order.java","startLine":46,"endLine":48}}`.
 - MCP replies are stateless JSON. The listener accepts loopback traffic with the expected Host and bearer token, rejects browser requests with an Origin header and limits request bodies to 32 KiB. The credentials expire when tracking ends.
-- The presets use [Codex command-line overrides](https://developers.openai.com/codex/cli/reference/) and [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp). They leave project settings, global configuration and approval policies intact. Your CLI may ask you to approve individual tool calls.
+- The presets use [Codex command-line overrides](https://developers.openai.com/codex/cli/reference/) and [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp). Launch options apply only to the new process. Project and global configuration files stay unchanged. Your CLI may ask you to approve individual tool calls.
 
 ## Scope
 
 One session runs per project. The list shows net disk changes, which may include other programs. File notifications cannot identify the author. Regular IDE saves update the starting point of files that have no external changes yet. Once a file has changed externally, the review shows its combined changes.
 
-Snapshots stay in memory and follow the project's indexing and ignore rules. Binary, unreadable and over-budget files are skipped. Text limits are 1 MiB per file, 32 MiB for initial contents and 48 MiB including updates, with up to 500 changed files. Comparisons normalize line endings. Tracking creates no project files or Git worktrees.
+By default, snapshots stay in memory and follow the project's indexing and ignore rules. Binary, unreadable and over-budget files are skipped. Text limits are 1 MiB per file, 32 MiB for initial contents and 48 MiB including updates, with up to 500 changed files. Comparisons normalize line endings. Tracking creates no project files or Git worktrees.
+
+Enable **Remember the last review when closing a project** under **Settings → Plugins** to continue a frozen review next time. Sampan saves both versions of changed files and review marks in its local application data directory. The text may be sensitive. The review archive excludes terminal output, prompts, connection tokens and shared locations. Turning the option off clears saved reviews across projects. [Local History](workbench.en.md#recover-a-previous-version) is managed separately.
 
 Opening a project never launches an agent. The bridge cannot read source text for the caller, write files, run commands or forward arbitrary IDE calls. The CLI itself keeps its own file and network permissions. Child processes of the linked terminal may inherit its credentials. Run trusted tools there and avoid logging or sharing your environment.

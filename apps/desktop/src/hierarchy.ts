@@ -3,6 +3,8 @@
 
 import type { EditorView } from "@codemirror/view";
 import { create } from "zustand";
+import { useActivity } from "./activity";
+import { saveBeforeLaunch } from "./editor/documents";
 import type { Call } from "./bindings/Call";
 import type { Family } from "./bindings/Family";
 import type { Impact } from "./bindings/Impact";
@@ -14,13 +16,13 @@ export type TypeView = "all" | "above" | "below";
 export type CallView = "callers" | "callees" | "impact";
 
 interface Hierarchy {
-  shown: "types" | "calls" | null;
+  shown: "types" | "calls" | "review" | null;
   family: Family | null;
   typeView: TypeView;
   /** The method the calls begin with. */
   root: Call | null;
   callView: CallView;
-  impact: { revision: number; result?: Impact | null } | null;
+  impact: { revision: number; review?: string; result?: Impact | null } | null;
 }
 
 const initial: Hierarchy = { shown: null, family: null, typeView: "all", root: null, callView: "callers", impact: null };
@@ -73,6 +75,29 @@ export function selectCalls(callView: CallView, refresh = false) {
     useHierarchy.setState({ impact: { ...request, result: null } });
     report(e);
   });
+}
+
+export function reviewVersion() {
+  const state = useActivity.getState().current;
+  return state && [state.session, ...state.files.map((f) => f.revision)].join("/");
+}
+
+export async function showReviewImpact() {
+  const project = projectId();
+  if (!await saveBeforeLaunch(project)) return;
+  const state = useActivity.getState().current;
+  if (!state) return;
+  const request = { revision: get().project?.revision ?? 0, review: reviewVersion()! };
+  useHierarchy.setState({ shown: "review", impact: request });
+  set({ bottom: "hierarchy", focused: "hierarchy" });
+  try {
+    const result = await call("activity.impact", { project, session: state.session, revision: state.revision });
+    if (useHierarchy.getState().impact === request) useHierarchy.setState({ impact: { ...request, result } });
+  } catch (e) {
+    if (useHierarchy.getState().impact !== request) return;
+    useHierarchy.setState({ impact: { ...request, result: null } });
+    report(e);
+  }
 }
 
 export const callsOf = (location: Location, view: CallView): Promise<Call[]> =>

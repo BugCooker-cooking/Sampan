@@ -67,7 +67,11 @@ export function refont(look: EditorSettings): void {
 
 async function create(key: string, output: boolean, dir?: string): Promise<Console> {
   // Loaded when the first console is opened, to keep the start quick.
-  const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+  const [{ Terminal }, { FitAddon }] = await Promise.all([
+    import("@xterm/xterm"),
+    import("@xterm/addon-fit"),
+    import("@xterm/xterm/css/xterm.css"),
+  ]);
   const terminal = new Terminal({
     fontFamily: codeFonts(),
     fontSize: terminalSize(lookOf()),
@@ -125,6 +129,7 @@ export async function runConsole(id: number, node = 0): Promise<Console> {
   }
   const console = await create(runKey(id), true);
   console.terminal.onData((text) => {
+    if (!get().runs.some((run) => run.id === id && run.state === "running")) return;
     // A pipe does not echo, so the console does.
     const typed = text === "\r" ? "\n" : text;
     console.terminal.write(typed);

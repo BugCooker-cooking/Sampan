@@ -16,7 +16,7 @@ const isMac = process.platform === "darwin";
 const mod = isMac ? "Meta" : "Control";
 
 /** What every part needs to find its way around. */
-function tools(app, part, done) {
+function tools(app, part, progress) {
   const { page, folder } = app;
   const search = async (query) => {
     await page.keyboard.press("Shift");
@@ -27,10 +27,13 @@ function tools(app, part, done) {
     app, page, isMac, mod, search,
     file: (...path) => join(folder, ...path),
     async check(title, body) {
+      progress.step = title;
       const start = performance.now();
       await body();
-      done.push(title);
-      if (values.shots) await page.screenshot({ path: join(values.shots, `${part}-${String(done.length).padStart(2, "0")}.png`) });
+      if (values.shots) await page.screenshot({ path: join(values.shots, `${part}-${String(progress.count + 1).padStart(2, "0")}.png`) });
+      progress.count++;
+      progress.last = title;
+      progress.step = null;
       console.log(`✓ ${title} (${Math.round(performance.now() - start)} ms)`);
     },
     lines: () => page.locator(".cm-content").first().innerText(),
@@ -61,25 +64,28 @@ function tools(app, part, done) {
 }
 
 let count = 0;
+let failures = 0;
 for (const part of positionals.length > 0 ? positionals : all) {
   assert.ok(all.includes(part), `there is no part "${part}", only: ${all.join(", ")}`);
   // A part can name the project it works on, which is one in `fixtures`.
   const { default: walk, project } = await import(`./parts/${part}.mjs`);
   console.log(`— ${part}`);
-  const done = [];
+  const progress = { step: null, last: "the start", count: 0 };
   const fixture = project && join(import.meta.dirname, "../../../fixtures", project);
   const app = await launch(fixture, { scheme: values.scheme });
   app.page.setDefaultTimeout(15000);
   try {
-    await walk(tools(app, part, done));
+    await walk(tools(app, part, progress));
     assert.deepEqual(app.errors, []);
   } catch (e) {
     if (values.shots) await app.page.screenshot({ path: join(values.shots, `${part}-failed.png`) });
-    console.error(`✗ ${part}, after "${done.at(-1) ?? "the start"}":`, e.message, "\npage errors:", app.errors);
+    failures++;
+    const where = progress.step ? `in "${progress.step}"` : `after "${progress.last}"`;
+    console.error(`✗ ${part}, ${where}:`, e.stack ?? e, "\npage errors:", app.errors);
     process.exitCode = 1;
   } finally {
     await app.close();
   }
-  count += done.length;
+  count += progress.count;
 }
-console.log(`${count} steps passed`);
+console.log(`${count} steps passed${failures ? `, failed parts: ${failures}` : ""}`);

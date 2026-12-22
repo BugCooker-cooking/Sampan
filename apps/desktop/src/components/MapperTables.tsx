@@ -2,12 +2,13 @@
 // the code if nothing is known yet.
 
 import { useEffect, useState } from "react";
-import { Database, Plug, Refresh, RotateCcw, Spinner, X } from "../icons";
+import { Database, Eye, Plug, Refresh, RotateCcw, Spinner, X } from "../icons";
 import type { MapperTables } from "../bindings/MapperTables";
 import { connect, readTables, sourceOf, useDatabase } from "../database";
 import { relativePath } from "../host/platform";
 import { type Key, useT } from "../i18n";
-import { chooseDatabase, readMapper, useMappers } from "../mappers";
+import { chooseDatabase, previewMapper, readMapper, useMappers } from "../mappers";
+import { shortcut } from "../shortcuts";
 import { type MenuItem, report, set, type Tab, useStore } from "../state";
 import { Menu } from "./common";
 
@@ -52,6 +53,9 @@ export function MapperStatus({ tab }: { tab: Tab }) {
   const label = isNamed ? name : t(from === "nowhere" ? "mapper.noTables" : scripts.length > 0 ? "mapper.scripts" : "mapper.classes");
   return (
     <>
+      <button type="button" className="mapper-open" aria-label={t("mapper.preview")} title={`${t("mapper.preview")} ${shortcut("mapperPreview")}`} onClick={previewMapper}>
+        <Eye size={14} /> {t("mapper.previewShort")}
+      </button>
       <button
         type="button" className={`mapper-tables ${from === "nowhere" && !isConnecting ? "warn" : from === "connection" ? "open" : ""}`} title={explain(known, root, t)}
         onClick={(e) => {

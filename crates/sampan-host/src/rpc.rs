@@ -39,6 +39,9 @@ pub const METHODS: &[&str] = &[
     "settings.plugin",
     "settings.agents",
     "settings.editor",
+    "settings.keymap",
+    "settings.templates",
+    "java.templates",
     "settings.maven",
     "settings.gradle",
     "settings.forgetRecent",
@@ -49,6 +52,7 @@ pub const METHODS: &[&str] = &[
     "project.open",
     "project.close",
     "project.status",
+    "project.resume",
     "project.reload",
     "project.settings",
     "project.configure",
@@ -59,6 +63,10 @@ pub const METHODS: &[&str] = &[
     "fs.create",
     "fs.rename",
     "fs.delete",
+    "history.list",
+    "history.preview",
+    "history.restore",
+    "history.clear",
     "search.everywhere",
     "project.graph",
     "search.text",
@@ -90,10 +98,17 @@ pub const METHODS: &[&str] = &[
     "java.surround",
     "config.complete",
     "config.problems",
+    // An optional Java buffer shadows only the declaration in params.path.
+    "spring.inspect",
+    "spring.request",
     "bundle.read",
     "bundle.set",
     "bundle.rename",
     "bundle.remove",
+    "refactor.inspect",
+    "refactor.preview",
+    "refactor.apply",
+    "refactor.unused",
     "rename.start",
     "rename.plan",
     "rename.apply",
@@ -110,9 +125,12 @@ pub const METHODS: &[&str] = &[
     "gradle.tools",
     "build.run",
     "run.targets",
+    // Main methods, tests and optional Spring endpoints from the same editor revision.
+    "run.markers",
     "run.java",
     "run.maven",
     "run.gradle",
+    "run.repeatBuild",
     "run.list",
     "run.output",
     "run.input",
@@ -123,6 +141,7 @@ pub const METHODS: &[&str] = &[
     "run.select",
     "run.start",
     "tests.marks",
+    "tests.related",
     "tests.run",
     "tests.again",
     "tests.tree",
@@ -212,12 +231,20 @@ pub const METHODS: &[&str] = &[
     "database.copy",
     "database.entityDefaults",
     "database.entity",
+    "database.entityFiles",
+    "database.createEntityFiles",
     "mapper.tables",
     "mapper.complete",
     "mapper.meaning",
+    "mapper.inspect",
+    "mapper.preview",
     "activity.clients",
     "activity.start",
     "activity.status",
+    "activity.reviewed",
+    "activity.decide",
+    "activity.lines",
+    "activity.impact",
     "activity.diff",
     "activity.share",
     "activity.stop",
@@ -414,7 +441,35 @@ impl Host {
             }
             "settings.agents" => {
                 let agents = field::<AgentSettings>(params, "agents")?;
-                reply(self.change_settings(|s| s.agents = agents)?)
+                let clear = !agents.keep_review && shared.settings.lock().agents.keep_review;
+                let settings = self.change_settings(|s| s.agents = agents)?;
+                if clear {
+                    crate::activity::clear_archives(&shared.dirs.data)?;
+                }
+                reply(settings)
+            }
+            "java.templates" => reply(crate::complete::templates::built_in()),
+            "settings.templates" => {
+                let templates = field::<Vec<crate::complete::templates::LiveTemplate>>(params, "templates")?;
+                crate::complete::templates::validate(&templates)?;
+                reply(self.change_settings(|s| s.templates = templates)?)
+            }
+            "settings.keymap" => {
+                let bindings = field::<std::collections::BTreeMap<String, String>>(params, "keymap")?;
+                if bindings.len() > 512
+                    || bindings.iter().any(|(id, b)| {
+                        id.is_empty()
+                            || id.len() > 100
+                            || b.len() > 128
+                            || !id
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                            || !b.bytes().all(|c| c.is_ascii_alphanumeric() || b"+ ".contains(&c))
+                    })
+                {
+                    return Err(HostError::invalid("invalid key binding"));
+                }
+                reply(self.change_settings(|s| s.keymap = bindings)?)
             }
             "settings.editor" => {
                 let editor = field::<EditorSettings>(params, "editor")?.cleaned();
@@ -484,6 +539,7 @@ impl Host {
                 reply(())
             }
             "project.status" => reply(project()?.status()),
+            "project.resume" => reply(project()?.resume_files(field(params, "paths")?)),
             "project.reload" => {
                 let project = project()?;
                 std::thread::spawn(move || project.import());
@@ -524,7 +580,13 @@ impl Host {
                         files::write(&path, &save.text, &save.encoding, save.line_ends, expected)
                     }
                 };
-                let written = project.while_writing(&path, &save.text, save.breakpoints.as_deref(), write)?;
+                let written = project.while_writing(
+                    &path,
+                    &save.text,
+                    (&save.encoding, save.line_ends),
+                    save.breakpoints.as_deref(),
+                    write,
+                )?;
                 project.saved(&path);
                 reply(written)
             }
@@ -534,7 +596,7 @@ impl Host {
                 let kind = field::<NewEntry>(params, "what")?;
                 files::create(&path, kind, &text)?;
                 if kind == NewEntry::File {
-                    project.track_written(&path, &text);
+                    project.track_written(&path, &text, ("UTF-8", files::LineEnds::Lf));
                 }
                 reply(())
             }
@@ -552,9 +614,22 @@ impl Host {
                         "the project folder itself cannot be deleted here",
                     ));
                 }
-                files::delete(&path)?;
+                project.with_history(&path, true, || files::delete(&path))?;
                 project.moved(&path, None);
                 reply(())
+            }
+
+            "history.list" => reply(project()?.history()?),
+            "history.preview" => reply(project()?.history_preview(&field::<String>(params, "id")?)?),
+            "history.restore" => reply(project()?.restore_history(
+                &field::<String>(params, "id")?,
+                field::<Option<String>>(params, "version")?.as_deref(),
+            )?),
+            "history.clear" => {
+                if !field::<bool>(params, "confirmed")? {
+                    return Err(HostError::invalid("confirmation required"));
+                }
+                reply(project()?.clear_history()?)
             }
 
             "search.everywhere" => {
@@ -609,6 +684,8 @@ impl Host {
             "java.complete" => cursor().and_then(|(p, at)| reply(p.complete(&at))),
             "config.complete" => cursor().and_then(|(p, at)| reply(p.config_complete(&at))),
             "config.problems" => cursor().and_then(|(p, at)| reply(p.config_problems(&at))),
+            "spring.inspect" => reply(project()?.spring_inspect(parse(params)?)?),
+            "spring.request" => reply(project()?.spring_request(field(params, "request")?)?),
             "bundle.read" => {
                 let (project, path) = path()?;
                 reply(bundle::read(&path, project.old_java_at(&path))?)
@@ -661,6 +738,18 @@ impl Host {
             "java.surround" => {
                 let (project, at) = selection()?;
                 reply(project.surround(&at, field(params, "with")?)?)
+            }
+            "refactor.inspect" => cursor().and_then(|(p, at)| reply(p.inspect_refactor(&at)?)),
+            "refactor.preview" => {
+                let (p, at) = cursor()?;
+                reply(p.preview_refactor(&at, field(params, "request")?)?)
+            }
+            "refactor.apply" => {
+                let (p, at) = cursor()?;
+                reply(p.apply_refactor(&at, field(params, "request")?, &field::<String>(params, "token")?)?)
+            }
+            "refactor.unused" => {
+                reply(project()?.unused_members(field::<Option<String>>(params, "path")?.as_deref())?)
             }
             "rename.start" => cursor().and_then(|(p, at)| reply(p.start_rename(&at)?)),
             "rename.plan" | "rename.apply" => {
@@ -720,12 +809,17 @@ impl Host {
             }
 
             "run.targets" => reply(project()?.run_targets()),
+            "run.markers" => {
+                let (project, path) = path()?;
+                reply(project.run_markers(&path, field(params, "text")?))
+            }
             "run.java" => {
                 let debug = field::<Option<bool>>(params, "debug")?.unwrap_or(false);
                 reply(project()?.run_java(&field::<String>(params, "mainClass")?, debug)?)
             }
             "run.maven" => reply(project()?.run_maven(&parse::<MavenRequest>(params)?)?),
             "run.gradle" => reply(project()?.run_gradle(&parse::<GradleRequest>(params)?)?),
+            "run.repeatBuild" => reply(project()?.repeat_build(field(params, "run")?)?),
             "run.list" => reply(shared.runs.list(field(params, "project")?)),
             "run.output" => {
                 let node = field::<Option<u32>>(params, "node")?.unwrap_or(0);
@@ -759,7 +853,12 @@ impl Host {
             "run.select" => {
                 let project = project()?;
                 match field::<Option<String>>(params, "mainClass")? {
-                    Some(main) => drop(project.configuration_for_class(&main)?),
+                    Some(main) => {
+                        let source = field::<Option<String>>(params, "path")?
+                            .map(|p| files::resolve(&project.root, &p))
+                            .transpose()?;
+                        project.configuration_for_source(&main, source.as_deref())?;
+                    }
                     None => {
                         let id = field::<Option<String>>(params, "id")?;
                         self.change_project(&project, |s| s.selected = id)?;
@@ -772,6 +871,7 @@ impl Host {
                 reply(project()?.run_configuration(&field::<String>(params, "id")?, debug)?)
             }
 
+            "tests.related" => reply(project()?.related_tests(field(params, "selection")?, false)?),
             "tests.marks" => {
                 let (project, path) = path()?;
                 reply(project.test_marks(&path, field(params, "text")?))
@@ -919,10 +1019,55 @@ impl Host {
             }
             "mapper.complete" => cursor().and_then(|(p, at)| reply(p.mapper_complete(&at))),
             "mapper.meaning" => cursor().and_then(|(p, at)| reply(p.mapper_meaning(&at))),
+            "mapper.inspect" => {
+                let (p, at) = cursor()?;
+                let linked = field::<Option<bool>>(params, "includeXml")?.unwrap_or(false);
+                reply(p.mapper_inspect(&at, linked)?)
+            }
+            "mapper.preview" => {
+                let (p, at) = cursor()?;
+                let input = parse(params)?;
+                let source: Option<String> = field(params, "source")?;
+                reply(p.mapper_preview(&at, &input, source.as_deref())?)
+            }
 
             "activity.clients" => reply(project()?.agent_programs()),
-            "activity.start" => reply(project()?.start_activity(field(params, "kind")?)?),
-            "activity.status" => reply(project()?.activity.status()),
+            "activity.start" => reply(project()?.start_activity(
+                field(params, "kind")?,
+                field::<Option<bool>>(params, "projectEdits")?.unwrap_or(false),
+            )?),
+            "activity.status" => {
+                let project = project()?;
+                reply(project.activity.status(&project))
+            }
+            "activity.impact" => {
+                reply(project()?.review_impact(field(params, "session")?, field(params, "revision")?)?)
+            }
+            "activity.lines" => {
+                let (project, path) = path()?;
+                reply(project.review_lines(
+                    field(params, "session")?,
+                    &path,
+                    field(params, "revision")?,
+                    &field::<String>(params, "version")?,
+                )?)
+            }
+            "activity.decide" => reply(project()?.decide_review(
+                field(params, "session")?,
+                field(params, "revision")?,
+                field(params, "path")?,
+                field(params, "hunk")?,
+                field(params, "keep")?,
+            )?),
+            "activity.reviewed" => {
+                let (project, path) = path()?;
+                reply(project.activity.reviewed(
+                    field(params, "session")?,
+                    &path,
+                    field(params, "revision")?,
+                    field(params, "reviewed")?,
+                )?)
+            }
             "activity.diff" => {
                 let (project, path) = path()?;
                 reply(project.activity.diff(field(params, "session")?, &path)?)

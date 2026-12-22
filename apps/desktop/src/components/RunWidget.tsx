@@ -2,55 +2,70 @@
 // configuration, and buttons that start it.
 
 import { Bug, ChevronDown, Pencil, Play, Plug, Stop } from "../icons";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import type { RunTarget } from "../bindings/RunTarget";
+import { runChoices, runFile } from "../runChoices";
 import { shortcut } from "../shortcuts";
 import { useT } from "../i18n";
 import { chooseConfiguration, chooseTarget, runSelected, stopCurrent } from "../running";
 import { type MenuItem, report, set, useStore } from "../state";
 import { KindBadge, Menu } from "./common";
-import { ConfigIcon } from "./Configurations";
+import { ConfigIcon } from "./ConfigIcon";
+
+const targetIcon = (target: RunTarget) => target.springBoot ? <ConfigIcon kind="springBoot" /> : <KindBadge kind="class" />;
 
 export function RunWidget() {
   const t = useT();
-  const targets = useStore((s) => s.targets);
-  const { list, selected } = useStore((s) => s.configurations);
+  const tab = useStore(runFile);
+  const { configs, targets, chosen, target, focus, canRun, canDebug } = runChoices(useStore((s) => s.configurations), tab);
   const runs = useStore((s) => s.runs);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const chosen = list.find((c) => c.id === selected) ?? null;
-  // Without a configuration, the first class is started, which makes one.
-  const first = chosen ? undefined : targets[0];
-  const canRun = chosen ? chosen.kind !== "remote" : first !== undefined;
-  const canDebug = chosen !== null || first !== undefined;
-  const isRunning = runs.some((r) => r.state !== "exited");
+  const [menu, setMenu] = useState<{ x: number; y: number; initialFocus?: "first" | "last" } | null>(null);
+  const openMenu = (button: HTMLButtonElement, initialFocus?: "first" | "last") => {
+    const box = button.getBoundingClientRect();
+    setMenu({ x: box.left, y: box.bottom + 4, initialFocus });
+  };
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const alive = runs.filter((r) => r.state !== "exited");
+  const isRunning = alive.length > 0;
+  const stopHint = alive.length === 1 ? t("run.stopNamed", { name: alive[0]!.title })
+    : isRunning ? t("run.stopChoose") : t("title.stop");
   const isDebugging = runs.some((r) => r.debug && r.state !== "exited");
+  const name = chosen?.name ?? target?.name;
+  const runHint = name ? `${t("tests.runNamed", { name })} ${shortcut("run")}` : t("title.noTargetHint");
+  const debugHint = name ? `${t("tests.debugNamed", { name })} ${shortcut("debug")}` : t("title.noTargetHint");
+  const currentFile = target && [t("title.currentFile"), target.ambiguous && target.module, target.mainClass].filter(Boolean).join(" · ");
 
-  const configured = new Set(list.filter((c) => c.kind === "application" || c.kind === "springBoot").map((c) => c.mainClass));
-  const others = targets.filter((x) => !configured.has(x.mainClass));
-  const items: MenuItem[] = [
-    ...list.map((c) => ({ label: c.name, icon: <ConfigIcon kind={c.kind} />, checked: c.id === selected, run: () => void chooseConfiguration(c.id).catch(report) })),
-    ...others.map((x, i) => ({ label: x.name, hint: x.module, icon: <KindBadge kind="class" />, separated: i === 0 && list.length > 0, run: () => void chooseTarget(x).catch(report) })),
-    { label: t("configs.edit"), icon: <Pencil />, separated: list.length + others.length > 0, run: () => set({ dialog: { kind: "configurations", focus: chosen?.id ?? null } }) },
+  const items: MenuItem[] = menu ? [
+    ...configs.map((c) => ({ label: c.name, icon: <ConfigIcon kind={c.kind} />, checked: c === chosen, run: () => void chooseConfiguration(c.id).catch(report) })),
+    ...targets.map((x, i) => ({
+      label: x.name, hint: t("title.currentFile"), icon: targetIcon(x), checked: x === target, separated: i === 0 && configs.length > 0,
+      run: () => void chooseTarget(x).catch(report),
+    })),
+    { label: t("configs.edit"), icon: <Pencil />, separated: configs.length + targets.length > 0, run: () => set({ dialog: { kind: "configurations", focus } }) },
     { label: t("title.attach"), icon: <Plug />, run: () => set({ dialog: { kind: "attach" } }) },
-  ];
+  ] : [];
 
   return (
     <div className={`run-box ${isDebugging ? "debugging" : isRunning ? "running" : ""}`}>
       <button
-        type="button" className="chooser" title={chosen ? `${chosen.name}${chosen.mainClass ? ` · ${chosen.mainClass}` : ""}` : first?.mainClass}
-        onClick={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          setMenu({ x: box.left, y: box.bottom + 4 });
+        type="button" className="chooser" aria-haspopup="menu" aria-expanded={!!menu}
+        title={chosen ? [chosen.name, chosen.mainClass, chosen.mainFile].filter(Boolean).join(" · ") : currentFile ?? t("title.noTargetHint")}
+        onClick={(e) => openMenu(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
+          openMenu(e.currentTarget, e.key === "ArrowDown" ? "first" : "last");
         }}
       >
         {chosen ? <><ConfigIcon kind={chosen.kind} /> <span>{chosen.name}</span></>
-          : first ? <><KindBadge kind="class" /> <span>{first.name}</span></>
+          : target ? <>{targetIcon(target)} <span>{target.name}</span></>
           : <span className="faint">{t("title.noTarget")}</span>}
         <ChevronDown />
       </button>
-      <button type="button" className="run-button" disabled={!canRun} title={`${t("title.run")} ${shortcut("run")}`} aria-label={t("title.run")} onClick={() => void runSelected().catch(report)}><Play /></button>
-      <button type="button" className="run-button debug-button" disabled={!canDebug} title={`${t("title.debug")} ${shortcut("debug")}`} aria-label={t("title.debug")} onClick={() => void runSelected(true).catch(report)}><Bug /></button>
-      <button type="button" className="stop-button" disabled={!isRunning} title={`${t("title.stop")} ${shortcut("stop")}`} aria-label={t("title.stop")} onClick={() => void stopCurrent().catch(report)}><Stop /></button>
-      {menu && <Menu x={menu.x} y={menu.y} items={items} onClose={() => setMenu(null)} />}
+      <button type="button" className="run-button" disabled={!canRun} title={chosen?.kind === "remote" ? t("configs.remote") : runHint} aria-label={t("title.run")} onClick={() => void runSelected().catch(report)}><Play /></button>
+      <button type="button" className="run-button debug-button" disabled={!canDebug} title={debugHint} aria-label={t("title.debug")} onClick={() => void runSelected(true).catch(report)}><Bug /></button>
+      <button type="button" className="stop-button" disabled={!isRunning} title={`${stopHint} ${shortcut("stop")}`} aria-label={stopHint} aria-haspopup={alive.length > 1 ? "menu" : undefined} onClick={() => void stopCurrent().catch(report)}><Stop /></button>
+      {menu && <Menu {...menu} items={items} onClose={closeMenu} />}
     </div>
   );
 }

@@ -818,7 +818,7 @@ impl Client for Program {
                 )
             }
         };
-        project.shared.runs.print(self.run, &project.shared, text);
+        project.shared.runs.logpoint(self.run, &project.shared, text);
     }
 
     fn changed(&self) {

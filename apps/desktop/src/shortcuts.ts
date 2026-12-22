@@ -45,5 +45,5 @@ export function written(keys: string, mac = isMac): string {
 export function shortcut(id: string): string {
   const [keys] = keysOf(id);
   if (keys) return written(keys);
-  return id === "search" ? (isMac ? "⇧⇧" : "Shift Shift") : "";
+  return id === "search" && get().settings.keymap[id] === undefined ? (isMac ? "⇧⇧" : "Shift Shift") : "";
 }

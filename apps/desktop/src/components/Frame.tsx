@@ -3,7 +3,7 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import {
   BranchPlus, ChevronDown, CircleAlert, Coffee, CommitTool, DatabaseTool, DebugTool, FindTool, Gear, GitTool, GradleTool, GraphTool, HierarchyTool, type Icon, MavenTool, OpenFolder, PluginsTool, ProblemsTool, ProjectTool, RunTool, Search,
-  ActivityTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
+  ActivityTool, EndpointsTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
 } from "../icons";
 import { showTerminal, toggleBottom, toggleLeft, toggleRight } from "../actions";
 import { useActivity } from "../activity";
@@ -46,7 +46,10 @@ export function TitleBar() {
       </button>
       <BranchWidget />
       <button type="button" className="search-box" onClick={() => set({ dialog: { kind: "search", scope: "all" } })}>
-        <Search /> <span>{t("title.search")}</span> <kbd>{shortcut("search")}</kbd>
+        <Search />
+        <span className="full">{t("title.search")}</span>
+        <span className="short">{t("actions.searchEverywhere")}</span>
+        <kbd>{shortcut("search")}</kbd>
       </button>
       <RunWidget />
       <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
@@ -109,6 +112,7 @@ export function Strip() {
       <ToolButton icon={CommitTool} label={t("panel.commit")} keys="commitPanel" panel="commit" active={left === "commit"} mark={ofChanges} onClick={toggleLeft("commit")} />
       <ToolButton icon={StructureTool} label={t("panel.structure")} keys="outline" panel="structure" active={left === "structure"} onClick={toggleLeft("structure")} />
       <span className="space" />
+      <ToolButton icon={ServicesTool} label={t("panel.services")} keys="services" panel="services" active={bottom === "services"} onClick={toggleBottom("services")} />
       <ToolButton icon={RunTool} label={t("panel.run")} keys="runPanel" panel="run" active={bottom === "run"} mark={isRunning && { light: "on" }} onClick={toggleBottom("run")} />
       <ToolButton icon={DebugTool} label={t("panel.debug")} keys="debugPanel" panel="debug" active={bottom === "debug"} mark={debugged.length > 0 && { light: hasStopped ? "warn" : "on" }} onClick={toggleBottom("debug")} />
       <ToolButton icon={ProblemsTool} label={t("panel.problems")} keys="problems" panel="problems" active={bottom === "problems"} mark={errors > 0 && { count: errors, tone: "bad" }} onClick={toggleBottom("problems")} />
@@ -120,7 +124,7 @@ export function Strip() {
   );
 }
 
-const toolIcons: Record<Plugin, Icon> = { database: DatabaseTool, graph: GraphTool, deployment: ServicesTool, activity: ActivityTool };
+const toolIcons: Record<Plugin, Icon> = { database: DatabaseTool, graph: GraphTool, spring: EndpointsTool, deployment: ServicesTool, activity: ActivityTool };
 
 export function ToolStrip() {
   const t = useT();
@@ -142,7 +146,7 @@ export function ToolStrip() {
         return <ToolButton key={id} icon={toolIcons[id]} label={t(`tools.${id}`)} keys={id} panel={id} mark={id === "activity" && mark} active={isOpen} onClick={toggle} />;
       })}
       <span className="space" />
-      <ToolButton icon={PluginsTool} label={t("plugins.title")} active={false} onClick={() => set({ dialog: { kind: "settings", plugins: true } })} />
+      <ToolButton icon={PluginsTool} label={t("plugins.title")} active={false} onClick={() => set({ dialog: { kind: "settings", section: "plugins" } })} />
     </nav>
   );
 }
@@ -228,7 +232,7 @@ export function StatusBar() {
       {tab && <MapperStatus key={tab.id} tab={tab} />}
       {tab && !tab.table && <span className="place">{t("status.line", cursor)}</span>}
       {tab && !tab.libraryType && !tab.table && <Format tab={tab} />}
-      <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings" } })}><Coffee size={14} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
+      <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings", section: "jdk" } })}><Coffee size={14} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
       {memory > 0 && <span title={t("status.memoryHint")}>{t("status.memory", { size: megabytes(memory) })}</span>}
     </footer>
   );

@@ -10,7 +10,7 @@ import { type Key, useT } from "../i18n";
 import { type Answers, ask, type MenuItem, report, set, useStore } from "../state";
 import { branchMenu, tagMenu } from "./branchMenu";
 import { Menu, Rows } from "./common";
-import { Distance, useRefs } from "./Log";
+import { Distance, useRefs } from "./Refs";
 
 export function BranchWidget() {
   const t = useT();

@@ -342,7 +342,7 @@ fn in_library(name: &str) -> HostError {
 }
 
 /// The byte offset of a span, whatever the line ends are.
-fn offset_of(text: &str, span: Span) -> usize {
+pub(super) fn offset_of(text: &str, span: Span) -> usize {
     let start: usize = text
         .split_inclusive('\n')
         .take(span.line as usize)
@@ -359,9 +359,20 @@ fn offset_of(text: &str, span: Span) -> usize {
     start + byte_offset(&text[start..], span.column as usize)
 }
 
-/// Whether a file can contain the names of classes although it is no code.
-fn is_readable(path: &Path) -> bool {
-    const KINDS: [&str; 22] = [
+/// Code we can search for usages but cannot type-check or rewrite as Java.
+pub(super) fn foreign_code(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        [
+            "kt", "kts", "groovy", "gradle", "scala", "sc", "jsp", "jspx", "clj",
+        ]
+        .iter()
+        .any(|kind| ext.eq_ignore_ascii_case(kind))
+    })
+}
+
+/// Whether a non-Java file may reference a type.
+pub(super) fn is_readable(path: &Path) -> bool {
+    const KINDS: &[&str] = &[
         "xml",
         "properties",
         "yml",
@@ -380,20 +391,16 @@ fn is_readable(path: &Path) -> bool {
         "ftl",
         "ftlh",
         "vm",
-        "jsp",
-        "kt",
-        "groovy",
-        "gradle",
     ];
     let is_service = path.parent().is_some_and(|p| p.ends_with("META-INF/services"));
     let is_known = path
         .extension()
         .is_some_and(|x| KINDS.iter().any(|k| x.eq_ignore_ascii_case(k)));
-    is_service || is_known || path.file_name().is_some_and(|n| n == "lombok.config")
+    is_service || is_known || foreign_code(path) || path.file_name().is_some_and(|n| n == "lombok.config")
 }
 
 /// Where a qualified name is in a text. `after` is what may follow it.
-fn qualified(text: &str, name: &str) -> Vec<Range<usize>> {
+pub(super) fn qualified(text: &str, name: &str) -> Vec<Range<usize>> {
     let is_part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let found = text.match_indices(name).map(|(at, _)| at..at + name.len());
     found

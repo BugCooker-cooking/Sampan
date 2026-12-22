@@ -729,3 +729,167 @@ fn a_connection_comes_first() {
     let of_report = "<mapper namespace=\"shop.core.ReportMapper\"></mapper>";
     assert_eq!(about(&w, of_report), "report: 2 project");
 }
+
+#[test]
+fn previews_dynamic_mapper_without_connecting_or_executing() {
+    let w = world();
+    let xml = r#"<mapper namespace="shop.core.OrderMapper">
+        <sql id="columns">id, order_no</sql>
+        <select id="search">
+            SELECT <include refid="columns"/> FROM t_order
+            <where>
+                <if test="query.status != null"> AND status = #{query.status} </if>
+                <if test="query.orderNo != null"> AND order_no = #{query.orderNo} </if>
+            </where>
+            LIMIT #{limit}
+        </select>
+    </mapper>"#;
+    let mut at = json!({"path": w.path(XML_PATH), "text": xml, "offset": xml.find("select").unwrap() });
+    let found = w.call("mapper.preview", at.clone()).unwrap();
+    assert_eq!(found["statement"]["name"], "search");
+    assert_eq!(found["statement"]["issues"], json!([]));
+    assert_eq!(found["parameters"][0]["name"], "query.status");
+    assert_eq!(found["parameters"][2]["ty"], "int");
+    assert_eq!(found["ready"], false);
+    let first = found["choices"][0]["key"].as_str().unwrap();
+    at["choices"] = json!({(first):0});
+    at["values"] = json!({"query.orderNo":"O'Neil", "limit":"15"});
+    let preview = w.call("mapper.preview", at).unwrap();
+    let sql = preview["sql"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert_eq!(
+        sql,
+        "SELECT id, order_no FROM t_order WHERE order_no = 'O''Neil' LIMIT 15"
+    );
+    assert_eq!(preview["ready"], true);
+    assert_eq!(preview["kind"], "mysql");
+    let source = preview["source"].as_str().unwrap();
+    assert!(!source.is_empty());
+    assert_eq!(
+        w.call("database.schemas", json!({"source": source}))
+            .unwrap_err()
+            .code,
+        sampan_host::ErrorCode::NotConnected
+    );
+}
+
+#[test]
+fn mapper_warnings_point_to_the_original_utf16_text_and_skip_open_scopes() {
+    let w = world();
+    let xml = r#"<mapper namespace="shop.core.OrderMapper">
+        <!-- 🛶 商品查询 -->
+        <select id="search">SELECT o.order_nu FROM t_order o WHERE o.id = #{query.orderNu} LIMIT #{lmiit}</select>
+        <select id="findOne">SELECT * FROM lost_table WHERE id = #{anyScalarName}</select>
+        <select id="count">SELECT status FROM t_order WHERE id = #{mapKey}</select>
+    </mapper>"#;
+    let entries = w
+        .call(
+            "mapper.inspect",
+            json!({"path": w.path(XML_PATH), "text": xml, "offset":0}),
+        )
+        .unwrap();
+    let items = entries.as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let all: Vec<_> = items
+        .iter()
+        .flat_map(|item| item["issues"].as_array().unwrap())
+        .collect();
+    let names = all
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        ["order_nu", "query.orderNu", "lmiit", "lost_table"],
+        "{entries}"
+    );
+    let text: Vec<_> = xml.encode_utf16().collect();
+    for item in all {
+        let start = item["from"].as_u64().unwrap() as usize;
+        let end = item["to"].as_u64().unwrap() as usize;
+        assert_eq!(item["name"], String::from_utf16(&text[start..end]).unwrap());
+    }
+}
+
+#[test]
+fn mapper_annotations_preview_unsaved_script_arrays_and_reject_dynamic_java() {
+    let w = world();
+    let text = r#"package shop.core;
+    import org.apache.ibatis.annotations.*;
+    interface OrderMapper {
+        String COLS = "id, order_no";
+        @Select("SELECT " + COLS + " FROM t_order WHERE user_id = #{uid}")
+        Order find(@Param("userId") long user);
+        @Select({"<script>", "SELECT * FROM t_order", "<where><if test='id != null'> AND id = #{id}</if></where>", "</script>"})
+        Order findOne(@Param("id") long id);
+        @Update("UPDATE t_order SET status = 1 " + Missing.WHERE) void updateAll();
+        @Delete("DELETE FROM t_order WHERE ${predicate}") void delete();
+    }"#;
+    let mut at = json!({"path": w.path(JAVA_PATH), "text":text,"offset":0});
+    let entries = w.call("mapper.inspect", at.clone()).unwrap();
+    assert_eq!(entries.as_array().unwrap().len(), 4);
+    assert_eq!(entries[0]["issues"][0]["name"], "uid", "{entries}");
+    let mut preview = |i: usize| {
+        at["offset"] = entries[i]["from"].clone();
+        at["values"] = json!({"id":"9"});
+        w.call("mapper.preview", at.clone()).unwrap()
+    };
+    assert!(
+        preview(0)["sql"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("SELECT id, order_no FROM t_order")
+    );
+    let script = preview(1);
+    assert_eq!(script["ready"], true, "{script}");
+    assert_eq!(script["choices"][0]["kind"], "condition");
+    assert_eq!(
+        script["sql"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        "SELECT * FROM t_order WHERE id = 9"
+    );
+    assert_eq!(preview(2)["limit"], "incomplete");
+    assert_eq!(preview(3)["limit"], "raw");
+}
+
+#[test]
+fn xml_is_linked_from_a_java_declaration_only_when_explicit_and_unambiguous() {
+    let java = "package shop.core; public interface OrderMapper { long findOne(long id); }";
+    let xml = r#"<mapper namespace = 'shop.core.OrderMapper'>
+      <!-- <delete id="findOne">DELETE FROM orders</delete> -->
+      <select id = 'findOne'>SELECT id FROM orders WHERE id = #{id}</select>
+    </mapper>"#;
+    let w = World::with(&[(JAVA_PATH, java), (XML_PATH, xml)]);
+    let mut at =
+        json!({"path": w.path(JAVA_PATH), "text": java, "offset": java.find("findOne").unwrap() + 2 });
+    let implementation = w.call("java.implementations", at.clone()).unwrap();
+    assert_eq!(implementation[0]["path"], w.path(XML_PATH));
+    assert_eq!(implementation[0]["span"]["line"], 2);
+    assert_eq!(w.call("mapper.inspect", at.clone()).unwrap(), json!([]));
+    at["includeXml"] = json!(true);
+    let choices = w.call("mapper.inspect", at.clone()).unwrap();
+    assert_eq!(choices[0]["linked"]["path"], w.path(XML_PATH), "{choices}");
+    at["values"] = json!({"id":"42"});
+    let preview = w.call("mapper.preview", at.clone()).unwrap();
+    assert_eq!(preview["ready"], true, "{preview}");
+    assert!(preview["sql"].as_str().unwrap().ends_with("id = 42"));
+    let other = World::with(&[
+        (JAVA_PATH, java),
+        (XML_PATH, xml),
+        ("src/main/resources/Also.xml", xml),
+    ]);
+    at["path"] = json!(other.path(JAVA_PATH));
+    assert_eq!(other.call("mapper.inspect", at.clone()).unwrap(), json!([]));
+    assert_eq!(other.call("mapper.preview", at).unwrap(), Value::Null);
+}

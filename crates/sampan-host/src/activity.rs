@@ -2,8 +2,11 @@
 //! changed, never which process did it. Only explicit requests from the
 //! terminal are attributed to the connected tool.
 
+mod archive;
+pub(crate) use archive::clear_archives;
 mod bridge;
 mod launch;
+mod review;
 mod routes;
 mod snapshot;
 
@@ -26,7 +29,7 @@ pub enum ActivityKind {
     Claude,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum ActivityChange {
@@ -35,7 +38,7 @@ pub enum ActivityChange {
     Deleted,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ActivityFile {
     path: String,
@@ -45,6 +48,12 @@ pub struct ActivityFile {
     // The latest edit, counted from 1.
     line: u32,
     revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    reviewed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    mixed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -54,6 +63,7 @@ pub struct ActivityDiff {
     before: Arc<str>,
     after: Arc<str>,
     routes: Vec<routes::ActivityRoute>,
+    hunks: Vec<review::ReviewHunk>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -155,16 +165,6 @@ impl Book {
 }
 
 impl Tracker {
-    pub(crate) fn close(&self) {
-        let mut book = self.0.lock();
-        book.closed = true;
-        book.current = None;
-    }
-
-    pub(crate) fn status(&self) -> Option<Activity> {
-        self.0.lock().current.as_ref().map(|s| s.state.clone())
-    }
-
     pub(crate) fn diff(&self, session: u32, path: &Path) -> Result<ActivityDiff> {
         let mut diff = self
             .0
@@ -173,6 +173,7 @@ impl Tracker {
             .texts
             .diff(path)
             .ok_or_else(gone)?;
+        diff.hunks = review::hunks(&diff);
         // Parse on demand, outside the session lock, even for a frozen review.
         if path.extension().is_some_and(|ext| ext == "java") {
             diff.routes = routes::changes(&diff.before, &diff.after);
@@ -182,7 +183,11 @@ impl Tracker {
 }
 
 impl Project {
-    pub(crate) fn start_activity(self: &Arc<Self>, kind: ActivityKind) -> Result<Activity> {
+    pub(crate) fn start_activity(
+        self: &Arc<Self>,
+        kind: ActivityKind,
+        project_edits: bool,
+    ) -> Result<Activity> {
         let mut book = self.activity.0.lock();
         if book.closed
             || self
@@ -208,7 +213,7 @@ impl Project {
             (None, None)
         } else {
             let bridge = bridge::Bridge::start(self, session)?;
-            let command = launch::command(self, kind, program, &bridge);
+            let command = launch::command(self, kind, program, &bridge, project_edits);
             let id = self.shared.terminals.open(self, &self.root, 100, 20, command)?;
             (Some(id), Some(bridge))
         };
@@ -255,6 +260,7 @@ impl Project {
         if let Some(id) = session {
             book.session(id)?;
         }
+        crate::workspace::remove(&self.private_file("reviews"))?;
         if let Some(old) = book.current.take() {
             self.shared.sink.send(Event::Activity {
                 project: self.id,
@@ -300,9 +306,13 @@ impl Project {
         });
     }
 
-    pub(crate) fn track_written(&self, path: &Path, text: &str) {
+    pub(crate) fn track_written(&self, path: &Path, text: &str, (encoding, ends): (&str, files::LineEnds)) {
         if path.starts_with(&self.root) {
-            self.update_activity(|texts, revision| texts.written(&self.root, path, text, revision));
+            let format = snapshot::Format {
+                ends,
+                gb: encoding == "GB18030",
+            };
+            self.update_activity(|texts, revision| texts.written(&self.root, path, text, format, revision));
         }
     }
 

@@ -1,0 +1,28 @@
+.templates { display: grid; grid-template-columns: clamp(92px, 25%, 152px) minmax(0,1fr); min-height: 285px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 12px; }
+.templates-left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
+.templates-left > .tools { padding: 2px 5px; border-bottom: 1px solid var(--border); }
+.template-list { overflow: auto; height: 0; flex: 1; padding: 4px; }
+.template-list button { display: flex; align-items: center; gap: 5px; width: 100%; padding: 5px 8px; border-radius: 5px; }
+.template-list button:hover { background: var(--over); }
+.template-list button[aria-selected=true] { background: var(--selected); }
+.template-list code { overflow: hidden; text-overflow: ellipsis; }
+.template-list i { flex: none; width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+.template-form { display: flex; flex-direction: column; padding: 12px; gap: 12px; align-items: flex-start; min-width: 0; }
+.template-form label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.template-form label small { color: var(--muted); font-size: 11px; }
+.template-form input.text { flex: 1; min-width: 70px; width: 120px; font: 12px var(--mono); }
+.template-form textarea.text { height: auto; resize: vertical; min-height: 100px; line-height: 1.55; font-family: var(--mono); tab-size: 4; width: 100%; }
+.template-form .tools { align-self: flex-end; flex-wrap: wrap; gap: 8px; }
+.template-form .settings-note { margin: 0; }
+
+.template-mark { width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
+.template-warning { font-size: 12px; margin-right: auto; }
+@media (max-height: 710px) {
+  .settings-page:has(.templates) { padding: 10px 16px; }
+  .settings-page:has(.templates) h2 { margin-bottom: 6px; }
+  .settings-page:has(.templates) > .settings-note { margin: 0 0 8px; font-size: 11px; }
+  .templates { min-height: 0; }
+  .template-form { gap: 6px; padding: 8px; }
+  .template-form textarea.text { min-height: 58px; height: clamp(58px, 68vh - 290px, 144px); }
+  .template-form .settings-note { font-size: 11px; line-height: 1.4; }
+}

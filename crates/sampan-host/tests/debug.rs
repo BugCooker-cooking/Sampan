@@ -328,15 +328,13 @@ fn conditions_logs_and_lambdas() {
     )
     .unwrap();
     assert_eq!(d.stop()["reason"]["kind"], "cursor");
-    let plain = d.output().replace("\u{1b}[36m", "").replace("\u{1b}[0m", "");
-    let mut lines: Vec<_> = plain.lines().collect();
-    // The output of the program itself takes another way.
-    lines.sort_unstable();
-    let messages = [
-        format!("Cart:{} adding 12", line("sum += ") + 1),
-        format!("Cart:{} adding 30", line("sum += ") + 1),
-    ];
-    assert_eq!(lines[..2], messages, "{plain}");
+    // The pipe can still be delivering program output. Check every logpoint
+    // as a complete console line, including the location and ANSI reset.
+    let output = d.output();
+    let lines: Vec<_> = output.lines().filter(|s| s.contains("Cart:")).collect();
+    let location = format!("\u{1b}[36mCart:{}\u{1b}[0m", line("sum += ") + 1);
+    let messages = [format!("{location} adding 30"), format!("{location} adding 12")];
+    assert_eq!(lines, messages, "{output}");
     d.call("run.stop", json!({})).unwrap();
     d.wait_for_exit();
 }

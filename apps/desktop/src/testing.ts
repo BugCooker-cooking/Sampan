@@ -8,7 +8,7 @@ import type { TestRequest } from "./bindings/TestRequest";
 import type { TestState } from "./bindings/TestState";
 import type { TestSummary } from "./bindings/TestSummary";
 import { showRun } from "./debugging";
-import { open, openLocation, saveAll } from "./editor/documents";
+import { open, openLocation, saveBeforeLaunch } from "./editor/documents";
 import { call } from "./host/api";
 import { t } from "./i18n";
 import { forgetRun, refreshConfigurations, stopAndWait } from "./running";
@@ -93,8 +93,10 @@ export function testsEnded(run: RunInfo): void {
 
 /** Asks for the trees of runs that were there before this window. */
 export async function findTests(): Promise<void> {
+  const project = projectId();
   for (const run of get().runs.filter((r) => r.tests)) {
-    const tree = await call("tests.tree", { project: projectId(), run: run.id }).catch(() => null);
+    const tree = await call("tests.tree", { project, run: run.id }).catch(() => null);
+    if (project !== projectId()) return;
     if (tree) testsChanged(run.id, tree.nodes, tree.summary);
   }
 }
@@ -185,6 +187,7 @@ function showTestRun(run: RunInfo): void {
 
 async function start(debug: boolean, begin: (debug: boolean) => Promise<RunInfo>): Promise<void> {
   const run = await begin(debug);
+  if (run.project !== projectId()) return;
   const old = get().runs.filter((other) => other.tests && other.id !== run.id && other.state === "exited");
   const isSame = (other: RunInfo) => same(other.tests, run.tests) || (run.config !== null && other.config === run.config);
   const surplus = old.filter((other) => !isSame(other)).slice(0, -KEPT);
@@ -197,24 +200,44 @@ async function start(debug: boolean, begin: (debug: boolean) => Promise<RunInfo>
 const stopSame = (request: TestRequest) =>
   Promise.all(get().runs.filter((run) => run.state !== "exited" && same(run.tests, request)).map((run) => stopAndWait(run.id)));
 
+let launchingRelated = false;
+export async function runRelated(selection: TestRequest[], current: () => boolean): Promise<void> {
+  if (launchingRelated || !selection.length) return;
+  launchingRelated = true;
+  try {
+    const project = projectId();
+    if (!await saveBeforeLaunch(project)) return;
+    if (!current()) return toast(t("impact.outdated"), true);
+    await start(false, () => call("tests.related", { project, selection }));
+  } finally {
+    launchingRelated = false;
+  }
+}
+
 export async function runTests(request: TestRequest, debug = false): Promise<void> {
-  await saveAll();
+  const project = projectId();
+  if (!await saveBeforeLaunch(project)) return;
   await stopSame(request);
-  await start(debug, (debug) => call("tests.run", { project: projectId(), ...request, debug }));
+  if (project !== projectId()) return;
+  await start(debug, (debug) => call("tests.run", { project, ...request, debug }));
 }
 
 export async function runTestsAgain(run: RunInfo, what: Again, debug = run.debug): Promise<void> {
-  await saveAll();
+  const project = projectId();
+  if (!await saveBeforeLaunch(project)) return;
   if (what.kind !== "node") await stopSame(run.tests!);
-  await start(debug, (debug) => call("tests.again", { project: projectId(), run: run.id, what, debug }));
+  if (project !== projectId()) return;
+  await start(debug, (debug) => call("tests.again", { project, run: run.id, what, debug }));
 }
 
 /** Runs the tests of a file, or all in a folder. */
 export async function runPath(path: string, isFolder: boolean, debug: boolean): Promise<void> {
   if (isFolder) return runTests({ path, tests: [] }, debug);
-  await saveAll();
-  const { text } = await call("fs.read", { project: projectId(), path });
-  const marks = await call("tests.marks", { project: projectId(), path, text });
+  const project = projectId();
+  if (!await saveBeforeLaunch(project)) return;
+  const { text } = await call("fs.read", { project, path });
+  const marks = await call("tests.marks", { project, path, text });
+  if (project !== projectId()) return;
   const classes = marks.filter((mark) => mark.method === "");
   // Classes inside of others are run with them.
   const outer = classes.filter((mark) => !classes.some((other) => other !== mark && mark.className.startsWith(`${other.className}$`)));

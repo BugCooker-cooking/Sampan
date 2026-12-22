@@ -7,4 +7,4 @@ export type Done = { undo: number,
 /**
  * The files that are different now, by their new names.
  */
-files: Array<string>, moves: Array<[string, string]>, };
+files: Array<string>, removed: Array<string>, moves: Array<[string, string]>, };

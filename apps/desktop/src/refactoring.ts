@@ -4,8 +4,10 @@ import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Done } from "./bindings/Done";
 import type { ExtraKind } from "./bindings/ExtraKind";
+import type { RevisionRequest } from "./bindings/RevisionRequest";
 import type { RenameStart } from "./bindings/RenameStart";
 import { activeTab, docOf, isRewriting, rewrite, saveAll } from "./editor/documents";
+import { isJava } from "./editor/languages";
 import { call, HostFailure } from "./host/api";
 import { t } from "./i18n";
 import { get, projectId, report, set, type Tab, toast } from "./state";
@@ -23,8 +25,9 @@ let steps: Step[] = [];
 export const resetRefactoring = () => void (steps = []);
 
 /** Does something to many files. The undo key takes it back as a whole. */
-export async function perform(job: () => Promise<Done>, text: (done: Done) => string): Promise<Done> {
+export async function perform(job: () => Promise<Done>, text: (done: Done) => string, onCreated?: (done: Done) => Promise<void>): Promise<Done> {
   const done = await rewrite(job);
+  if (onCreated) await onCreated(done).catch(report);
   const after = new Map<string, Text>();
   for (const tab of get().tabs) {
     const doc = docOf(tab.id);
@@ -36,14 +39,23 @@ export async function perform(job: () => Promise<Done>, text: (done: Done) => st
 }
 
 async function takeBack(undo: number): Promise<void> {
-  steps = steps.filter((step) => step.undo !== undo);
+  if (isRewriting()) return;
+  const forget = () => { steps = steps.filter((step) => step.undo !== undo); };
   try {
     await rewrite(() => call("changes.undo", { project: projectId(), undo }));
+    forget();
     toast(t("refactor.undone"), false, null, "refactoring");
   } catch (e) {
     if (!(e instanceof HostFailure) || (e.code !== "conflict" && e.code !== "gone")) throw e;
-    toast(t("refactor.cannotUndo"), true, null, "refactoring");
+    if (e.code === "gone") forget();
+    toast(t("refactor.cannotUndo"), true, e.code === "conflict" ? { label: t("revise.retry"), run: () => void takeBack(undo).catch(report) } : null, "refactoring");
   }
+}
+
+export async function undoLastChange() {
+  const last = steps.at(-1);
+  if (last) await takeBack(last.undo);
+  else toast(t("revise.nothing"));
 }
 
 /** For the undo key: whether the last thing that happened to this file was a refactoring. */
@@ -81,4 +93,36 @@ export async function applyRename({ id, name: old }: RenameStart, name: string, 
     () => call("rename.apply", { project: projectId(), id, name, extras }),
     (done) => t("rename.done", { old, name, count: places, files: done.files.length }),
   );
+}
+
+export const startRevision = (mode: RevisionRequest["kind"]) => async (tab: Tab, view: EditorView) => {
+  if (tab.readOnly || tab.libraryType || tab.comparison) return toast(t("code.readOnly"));
+  if (!isJava(tab.path, null)) return toast(t("code.onlyJava"));
+  await reviseAt(mode, tab.path, view.state.doc.toString(), view.state.selection.main.head);
+};
+
+export async function reviseAt(mode: RevisionRequest["kind"], path: string, text: string, offset: number) {
+  const cursor = { project: projectId(), path, text, offset, libraryType: null };
+  await saveAll();
+  if (cursor.project !== projectId()) return;
+  try {
+    const target = await call("refactor.inspect", cursor);
+    if (mode === "signature" && target.kind !== "method") return toast(t("revise.method"));
+    if (mode === "move" && target.kind !== "type") return toast(t("revise.type"));
+    if (cursor.project === projectId() && !get().dialog) set({ dialog: { kind: "revise", cursor, mode, target } });
+  } catch (e) {
+    if (e instanceof HostFailure && e.code === "noName") return toast(t("revise.noName"));
+    throw e;
+  }
+}
+
+export async function findUnused(path: string | null) {
+  const project = projectId();
+  if (!project) return;
+  await saveAll();
+  if (projectId() !== project) return;
+  const locations = await call("refactor.unused", { project, path });
+  if (projectId() !== project || get().dialog) return;
+  if (!locations.length) return toast(t("revise.none"));
+  set({ dialog: { kind: "locations", title: t("revise.results", { count: locations.length }), locations } });
 }

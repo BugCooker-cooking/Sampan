@@ -7,6 +7,9 @@
 //! Such a file is in the middle of being written. Nothing here fails because a
 //! tag is not closed yet, or because of a `<` that should have been a `&lt;`.
 
+pub mod inspect;
+pub mod preview;
+
 use std::collections::HashMap;
 use std::ops::Range;
 

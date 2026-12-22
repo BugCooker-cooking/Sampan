@@ -81,7 +81,8 @@ function AgentMenu() {
   const [at, show] = useState<{ x: number; y: number } | null>(null);
   const visible = useStore((s) => s.right === "activity");
   const disabled = useStore((s) => s.settings.disabledPlugins.includes("activity"));
-  const { current, pending } = useActivity();
+  const { current, pending, projectEdits } = useActivity();
+  const hint = t(projectEdits ? "activity.editProject" : "activity.inherit");
   if (disabled) return null;
   return <>
     <button type="button" className={`terminal-agent${visible ? " active" : ""}`} disabled={pending}
@@ -93,8 +94,8 @@ function AgentMenu() {
       <Sparkles />{t("tools.activity")}{current ? <span>{current.files.length}</span> : <ChevronDown size={13} />}
     </button>
     {at && <Menu {...at} onClose={() => show(null)} items={[
-      { label: t("activity.startCodex"), icon: <Sparkles />, run: () => void startActivity("codex") },
-      { label: t("activity.startClaude"), icon: <Sparkles />, run: () => void startActivity("claude") },
+      { label: t("activity.startCodex"), hint, icon: <Sparkles />, run: () => void startActivity("codex") },
+      { label: t("activity.startClaude"), hint, icon: <Sparkles />, run: () => void startActivity("claude") },
       { label: t("activity.shell"), icon: <Console />, run: () => void startActivity("shell") },
       { label: t("activity.watch"), icon: <Eye />, separated: true, run: () => void startActivity("watch") },
     ]} />}

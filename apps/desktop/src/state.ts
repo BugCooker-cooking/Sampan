@@ -17,6 +17,9 @@ import type { Location } from "./bindings/Location";
 import type { Plugin } from "./bindings/Plugin";
 import type { Problem } from "./bindings/Problem";
 import type { ProjectStatus } from "./bindings/ProjectStatus";
+import type { Cursor } from "./bindings/Cursor";
+import type { RefactorTarget } from "./bindings/RefactorTarget";
+import type { RevisionRequest } from "./bindings/RevisionRequest";
 import type { RenameStart } from "./bindings/RenameStart";
 import type { RunInfo } from "./bindings/RunInfo";
 import type { RunKind } from "./bindings/RunKind";
@@ -68,11 +71,13 @@ export interface Tab {
   bundle?: boolean;
   /** Shows the rows of a table. There is no file then, and `path` is empty. */
   table?: TablePlace;
+  /** Main methods of this editor buffer, shared with its gutter. */
+  runTargets?: RunTarget[];
 }
 
 export type LeftPanel = "project" | "commit" | "structure";
 export type RightPanel = "maven" | "database" | "activity";
-export type BottomPanel = "run" | "debug" | "problems" | "find" | "terminal" | "git" | "hierarchy";
+export type BottomPanel = "run" | "debug" | "problems" | "find" | "terminal" | "git" | "hierarchy" | "services";
 
 export interface Terminal {
   id: number;
@@ -135,7 +140,7 @@ export interface Choice {
 
 export type Dialog =
   | { kind: "search"; scope: SearchScope | "actions" }
-  | { kind: "settings"; plugins?: boolean }
+  | { kind: "settings"; section?: "plugins" | "jdk" | "editor" | "keymap" | "templates" | "maven" | "gradle" }
   | { kind: "packages"; module?: number | null }
   | { kind: "recentFiles" }
   | { kind: "structure" }
@@ -145,9 +150,12 @@ export type Dialog =
   | { kind: "newTest"; path: string; proposal: TestProposal }
   | { kind: "folder"; title: string; done: (path: string) => void }
   | { kind: "prompt"; title: string; value: string; select?: number; done: (value: string) => void }
+  | { kind: "failures"; text: string }
+  | { kind: "history"; path?: string }
   | { kind: "confirm"; title: string; done: () => void }
   | { kind: "choice"; title: string; text?: string; details?: string; choices: Choice[]; done: (id: string) => void }
   | { kind: "form"; title: string; text?: string; fields: Field[]; accept: string; done: (answers: Answers) => void }
+  | { kind: "revise"; cursor: Cursor & { project: number }; target: RefactorTarget; mode: RevisionRequest["kind"] }
   | { kind: "rename"; start: RenameStart; x: number; y: number }
   | { kind: "push"; repo: string }
   | { kind: "clone" }
@@ -163,6 +171,7 @@ export type Dialog =
   | { kind: "source"; source: DatabaseSource | null; trouble?: string }
   | { kind: "password"; source: DatabaseSource; trouble: string; done: (answer: { password: string; keep: boolean }) => void }
   | { kind: "schemas"; source: DatabaseSource }
+  | { kind: "mapperPreview"; id: string; path: string; offset: number }
   | { kind: "entity"; place: TablePlace }
   /** `language`: the end of a file name, to show it with colours. `database`: what its SQL is for. `accept`: what can be done with it. */
   | { kind: "text"; title: string; text: string; language?: string; database?: DatabaseKind; accept?: { label: string; run: () => void } }
@@ -193,7 +202,9 @@ export interface State {
   focused: string;
   tool: Plugin | null;
   toolTabs: Plugin[];
+  springFocus?: import("./spring").SpringFocus;
   tabs: Tab[];
+  split: { first: string; second: string; axis: "right" | "down" } | null;
   active: string | null;
   /** The tabs in the order they were used, newest first. */
   recentTabs: string[];
@@ -201,8 +212,6 @@ export interface State {
   syntax: Record<string, SyntaxIssue[]>;
   problems: Problem[];
   building: boolean;
-  /** The classes with a main method. */
-  targets: RunTarget[];
   /** The run configurations, and the one the run button starts. */
   configurations: Configurations;
   runs: RunInfo[];
@@ -223,9 +232,9 @@ export interface State {
 }
 
 const emptySettings: Settings = {
-  theme: "", language: "", disabledPlugins: [], keymap: {}, jdks: [], recent: [], projects: {},
-  agents: { programs: { codex: null, claude: null }, startPaused: false },
-  editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true },
+  theme: "", language: "", disabledPlugins: [], keymap: {}, templates: [], jdks: [], recent: [], projects: {},
+  agents: { programs: { codex: null, claude: null }, startPaused: false, keepReview: false },
+  editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true, localHistory: true },
   maven: { userSettings: null, localRepository: null, offline: false, updateSnapshots: false, skipTests: false, threads: "", vmOptions: "" },
   gradle: { userHome: null, offline: false, arguments: "", vmOptions: "" },
 };
@@ -235,14 +244,15 @@ const fresh = {
   filesVersion: 0,
   tool: null,
   toolTabs: [],
+  springFocus: undefined,
   tabs: [],
+  split: null,
   active: null,
   recentTabs: [],
   cursor: { line: 1, column: 1 },
   syntax: {},
   problems: [],
   building: false,
-  targets: [],
   configurations: { list: [], selected: null },
   runs: [],
   activeRun: null,
@@ -274,7 +284,7 @@ export const useStore = create<State>()(() => ({
 export const get = useStore.getState;
 export const set = useStore.setState;
 
-export const resetProject = (project: ProjectStatus | null) => set({ ...fresh, project, bottom: null, right: null });
+export const resetProject = (project: ProjectStatus | null) => set({ ...fresh, project, left: "project", bottom: null, right: null });
 
 export const projectId = (): number => get().project?.id ?? 0;
 

@@ -18,7 +18,8 @@ use sampan_java::syntax::{children, type_kind};
 use sampan_java::types::TypeEntry;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ts_rs::TS;
 
@@ -53,8 +54,15 @@ pub struct Impact {
     pub outdated: bool,
 }
 
+/// Changed rows in the actual, saved source. An empty range is a deletion.
+pub(crate) struct ReviewSource {
+    pub text: Arc<str>,
+    pub ranges: Vec<Range<usize>>,
+}
+
 #[derive(Default)]
 struct Calls {
+    roots: BTreeSet<Thing>,
     callers: HashMap<Thing, BTreeSet<Thing>>,
     targets: HashMap<Thing, Vec<ImpactTarget>>,
     edges: usize,
@@ -100,7 +108,22 @@ fn start(s: &Snapshot, at: &Spot, title: &str) -> Option<Thing> {
 }
 
 impl Calls {
-    fn scan(s: &Snapshot, path: &Arc<Path>, text: String, names: &HashSet<&str>) -> Option<Self> {
+    fn scan(
+        s: &Snapshot,
+        path: &Arc<Path>,
+        text: String,
+        names: &HashSet<&str>,
+        review: Option<&ReviewSource>,
+    ) -> Option<Self> {
+        if let Some(change) = review
+            && (if text.contains('\r') {
+                files::LineEnds::split_off(text.clone()).0 != *change.text
+            } else {
+                text != *change.text
+            })
+        {
+            return None;
+        }
         let doc = Document::new(s, path, text, false);
         // Never combine offsets from the index with a different declaration.
         if doc.tree.root_node().has_error() || doc.unit != *s.index.unit(path)? {
@@ -150,6 +173,16 @@ impl Calls {
             let name = match node.kind() {
                 "method_declaration" | "constructor_declaration" | "compact_constructor_declaration" => {
                     caller = node.child_by_field_name("name").map(|n| n.start_byte() as u32);
+                    if let (Some(edit), Some(offset)) = (review, caller) {
+                        let line = node.start_position().row;
+                        let end = node.end_position().row;
+                        // An empty range is inside a method only when there
+                        // is still a line of that method on either side.
+                        let first = edit.ranges.partition_point(|r| r.end <= line);
+                        if edit.ranges.get(first).is_some_and(|r| r.start <= end) {
+                            calls.roots.insert(own(offset));
+                        }
+                    }
                     None
                 }
                 // Creating a lambda or a method reference doesn't call it.
@@ -195,9 +228,11 @@ impl Calls {
 
     // Breadth first gives one shortest path per entry point. It also
     // handles recursion and diamonds without duplicating the same test.
-    fn trace(mut self, s: &Snapshot, root: Thing) -> Impact {
+    fn trace(mut self, s: &Snapshot) -> Impact {
         let mut next = HashMap::<Thing, Thing>::new();
-        let mut queue = VecDeque::from([(root.clone(), 0usize)]);
+        // For multiple changed methods, start at all of them so a test
+        // reaching more than one appears just once with its shortest path.
+        let mut queue: VecDeque<_> = self.roots.iter().cloned().map(|r| (r, 0usize)).collect();
         let mut paths = Vec::new();
         while let Some((key, depth)) = queue.pop_front() {
             let Some((ty, method)) = declaration(s, &key) else {
@@ -237,7 +272,7 @@ impl Calls {
             let inherited = overridden(s, ty, method);
             for callee in std::iter::once(&key).chain(&inherited) {
                 for caller in self.callers.get(callee).into_iter().flatten() {
-                    if *caller == root || next.contains_key(caller) {
+                    if self.roots.contains(caller) || next.contains_key(caller) {
                         continue;
                     }
                     if depth == MAX_DEPTH {
@@ -259,17 +294,31 @@ impl Calls {
 
 impl Project {
     pub(crate) fn impact(&self, at: &Spot, title: &str) -> Impact {
-        rayon::scope(|_| self.trace_calls(at, title))
+        rayon::scope(|_| self.trace_calls(Some((at, title)), &HashMap::new()))
     }
 
-    fn trace_calls(&self, at: &Spot, title: &str) -> Impact {
+    pub(crate) fn impact_of_edits(&self, edits: &HashMap<PathBuf, ReviewSource>) -> Impact {
+        if edits.is_empty() {
+            return Impact::default();
+        }
+        rayon::scope(|_| self.trace_calls(None, edits))
+    }
+
+    fn trace_calls(&self, at: Option<(&Spot, &str)>, edits: &HashMap<PathBuf, ReviewSource>) -> Impact {
         let outdated = || Impact {
             outdated: true,
             ..Impact::default()
         };
         let s = self.snapshot();
-        let Some(root) = start(&s, at, title) else {
-            return outdated();
+        let mut graph = Calls::default();
+        if let Some((at, title)) = at {
+            let Some(root) = start(&s, at, title) else {
+                return outdated();
+            };
+            graph.roots.insert(root);
+        }
+        let selected = |path: &Path| {
+            at.is_some_and(|(spot, _)| path.to_str() == Some(&spot.path)) || edits.contains_key(path)
         };
         let names: HashSet<_> = s
             .index
@@ -279,11 +328,8 @@ impl Project {
             .map(|m| m.name.as_str())
             .collect();
         let mut paths: Vec<_> = s.index.java_files().map(|(p, _)| p).collect();
-        paths.sort_unstable_by_key(|p| (p.to_str() != Some(&at.path), p.as_os_str()));
-        let mut graph = Calls {
-            partial: paths.len() > MAX_FILES,
-            ..Calls::default()
-        };
+        paths.sort_unstable_by_key(|p| (!selected(p), p.as_os_str()));
+        graph.partial = paths.len() > MAX_FILES || edits.keys().any(|p| s.index.unit(p).is_none());
         paths.truncate(MAX_FILES);
         let mut bytes = 0;
         // Only a few syntax trees are live at a time. A changed project
@@ -297,7 +343,7 @@ impl Project {
                 .map(|p| {
                     let text = files::small_text(&self.root, p, MAX_FILE)?;
                     let size = text.len();
-                    Some((size, Calls::scan(&s, p, text, &names)))
+                    Some((size, Calls::scan(&s, p, text, &names, edits.get(p.as_ref()))))
                 })
                 .collect();
             for (path, result) in batch.iter().zip(scanned) {
@@ -306,7 +352,7 @@ impl Project {
                     found
                 });
                 let Some(file) = file else {
-                    if path.to_str() == Some(&at.path) {
+                    if selected(path) {
                         return outdated();
                     }
                     graph.partial = true;
@@ -318,13 +364,14 @@ impl Project {
                     graph.callers.entry(callee).or_default().extend(callers);
                 }
                 graph.targets.extend(file.targets);
+                graph.roots.extend(file.roots);
             }
             if bytes >= MAX_BYTES || graph.edges >= MAX_EDGES {
                 graph.partial = true;
                 break;
             }
         }
-        let result = graph.trace(&s, root);
+        let result = graph.trace(&s);
         if !Arc::ptr_eq(&s.index, &self.snapshot().index) {
             outdated()
         } else {

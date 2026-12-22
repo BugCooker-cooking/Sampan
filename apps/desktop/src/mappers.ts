@@ -2,12 +2,14 @@
 // mapper is for. Nobody has to be connected while writing one.
 
 import { create } from "zustand";
+import type { MapperIssue } from "./bindings/MapperIssue";
 import type { MapperTables } from "./bindings/MapperTables";
 import { connect, refreshDatabases, useDatabase } from "./database";
-import { textOf } from "./editor/documents";
+import { activeTab, editor, textOf } from "./editor/documents";
 import { call } from "./host/api";
 import { extensionOf } from "./host/platform";
-import { projectId, type Tab, type TablePlace } from "./state";
+import { t } from "./i18n";
+import { projectId, set, type Tab, type TablePlace } from "./state";
 
 interface MapperState {
   /** By the path of the mapper. */
@@ -30,12 +32,40 @@ export function hasStatements(path: string, text: string): boolean {
   return extension === "xml" ? /<mapper[\s>]/.test(text) : extension === "java" && text.includes("org.apache.ibatis.annotations");
 }
 
+export function mapperProblem(issue: MapperIssue): string {
+  return t(`mapper.issue.${issue.kind}`, { name: issue.name, owner: issue.owner });
+}
+
+export function previewable(tab = activeTab()): boolean {
+  if (!tab || tab.libraryType || tab.comparison || tab.table || !/\.(java|xml)$/i.test(tab.path)) return false;
+  const doc = editor()?.state.doc;
+  if (!doc) return false;
+  const head = doc.sliceString(0, 64 * 1024);
+  // Plain mapper interfaces without annotations can have an XML implementation.
+  // Their lookup stays explicit, so opening Java never causes a project-wide scan.
+  return hasStatements(tab.path, head) ||
+    (tab.path.endsWith("Mapper.java") && /\binterface\s+\w+Mapper\b/.test(head) && !head.includes("org.mapstruct."));
+}
+
+export function previewMapper() {
+  const tab = activeTab();
+  if (!tab || !previewable(tab)) return;
+  set({ dialog: { kind: "mapperPreview", id: tab.id, path: tab.path, offset: editor()?.state.selection.main.head ?? 0 } });
+}
+
 /** Finds out again where the tables of a mapper are known from. */
 export async function readMapper(tab: Tab): Promise<void> {
   const { id, path } = tab;
   if (tab.libraryType || tab.comparison || tab.table || !/\.(xml|java)$/i.test(path)) return;
   const text = textOf(id);
-  if (text === undefined || !hasStatements(path, text)) return;
+  if (text === undefined || !hasStatements(path, text)) {
+    if (tablesOf(path)) useMappers.setState((s) => {
+      const tables = { ...s.tables };
+      delete tables[path];
+      return { tables };
+    });
+    return;
+  }
   if (!useDatabase.getState().list) await refreshDatabases();
   const project = projectId();
   const found = await call("mapper.tables", { project, path, text });

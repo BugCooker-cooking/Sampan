@@ -73,6 +73,9 @@ impl Terminals {
         };
         let pair = native_pty_system().openpty(size).map_err(failed)?;
         command.cwd(dir);
+        // Directly launched CLIs have no shell to correct the PWD inherited
+        // from the IDE. Their logical workspace must match the actual cwd.
+        command.env("PWD", dir);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "Sampan");

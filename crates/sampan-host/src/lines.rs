@@ -26,6 +26,31 @@ impl LineMap {
         (after.len() - same, before.len() - same)
     }
 
+    /// Runs of differing lines as half-open, zero-based ranges. The exact
+    /// same matches determine both summary counts and review actions.
+    pub(crate) fn hunks(old: &str, new: &str) -> Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+        let before: Vec<_> = old.split_inclusive('\n').collect();
+        let after: Vec<_> = new.split_inclusive('\n').collect();
+        let map = Self::from_lines(&before, &after);
+        let mut changes = Vec::new();
+        let (mut a, mut b) = (0, 0);
+        for (i, j) in map
+            .now
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, j)| j.map(|j| (i, j as usize)))
+            .chain(std::iter::once((before.len(), after.len())))
+        {
+            debug_assert!(i >= a && j >= b);
+            if i != a || j != b {
+                changes.push((a..i, b..j));
+            }
+            a = i + 1;
+            b = j + 1;
+        }
+        changes
+    }
+
     fn from_lines(before: &[&str], after: &[&str]) -> Self {
         let mut now = vec![None; before.len()];
         for (a, b) in anchors(before, after) {

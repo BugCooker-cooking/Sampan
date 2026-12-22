@@ -175,6 +175,11 @@ pub(crate) fn call(project: &Arc<Project>, method: &str, params: &Value) -> Resu
         "database.copy" => reply(export::copy(parse::<CopyRequest>(params)?)),
         "database.entityDefaults" => reply(project.entity_defaults(&source()?, &text("table")?)?),
         "database.entity" => reply(project.entity_draft(&parse::<EntityRequest>(params)?)?),
+        "database.entityFiles" => reply(project.entity_files(&parse::<EntityRequest>(params)?)?),
+        "database.createEntityFiles" => reply(project.create_entity_files(
+            &parse::<EntityRequest>(params)?,
+            &field::<Vec<_>>(params, "expected")?,
+        )?),
         other => Err(crate::HostError::invalid(format!("there is no method {other}"))),
     }
 }

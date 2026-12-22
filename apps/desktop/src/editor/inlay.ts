@@ -39,7 +39,9 @@ class Word extends WidgetType {
 const field = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(marks, tr) {
-    let next = marks.map(tr.changes);
+    // A refactoring can reorder arguments. Mapping an old parameter label
+    // through that diff briefly assigns it to the wrong argument.
+    let next = tr.isUserEvent("reload") ? Decoration.none : marks.map(tr.changes);
     for (const effect of tr.effects) {
       if (!effect.is(setHints)) continue;
       const { length } = tr.state.doc;
@@ -76,7 +78,10 @@ class Follower {
   }
 
   update(update: ViewUpdate): void {
-    if (update.docChanged) this.schedule(DELAY);
+    if (update.docChanged) {
+      this.found = [];
+      this.schedule(update.transactions.some((tr) => tr.isUserEvent("reload")) ? 0 : DELAY);
+    }
   }
 
   destroy(): void {

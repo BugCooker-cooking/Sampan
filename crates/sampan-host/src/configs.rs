@@ -80,6 +80,10 @@ pub struct RunConfiguration {
     /// Remote: where the program waits for the debugger. Tomcat uses port for HTTP.
     pub host: String,
     pub port: u16,
+    // Source file for a main class declared in several modules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub main_file: Option<String>,
 }
 
 impl Default for RunConfiguration {
@@ -90,6 +94,7 @@ impl Default for RunConfiguration {
             kind: RunKind::default(),
             temporary: false,
             main_class: String::new(),
+            main_file: None,
             test_path: String::new(),
             test_class: String::new(),
             test_method: String::new(),
@@ -241,7 +246,18 @@ impl Project {
                 if config.main_class.trim().is_empty() {
                     return Err(HostError::invalid("no main class was chosen"));
                 }
-                self.run_class(config.main_class.trim(), config.name.clone(), launch, debug)
+                let path = config
+                    .main_file
+                    .as_deref()
+                    .map(|file| crate::files::resolve(&self.root, file))
+                    .transpose()?;
+                self.run_class(
+                    config.main_class.trim(),
+                    path.as_deref(),
+                    config.name,
+                    launch,
+                    debug,
+                )
             }
             RunKind::Junit => self.run_tests_with(self.test_request(&config)?, debug, Some(launch)),
             RunKind::Maven => {
@@ -280,23 +296,33 @@ impl Project {
     /// The id of the configuration that starts a class, made if needed. It
     /// becomes the one the run button starts.
     pub fn configuration_for_class(&self, main_class: &str) -> Result<String> {
-        let targets = self.run_targets();
-        let target = targets
-            .iter()
-            .find(|t| t.main_class == main_class)
-            .ok_or_else(|| HostError::not_found(main_class))?;
+        self.configuration_for_source(main_class, None)
+    }
+
+    pub(crate) fn configuration_for_source(&self, main_class: &str, path: Option<&Path>) -> Result<String> {
+        let target = self.snapshot().run_target(main_class, path)?;
         let key = self.root.to_string_lossy().into_owned();
         let id = self.shared.change_settings(|s| {
             let project = s.projects.entry(key).or_default();
             let found = project
                 .configurations
                 .iter()
-                .find(|c| c.kind.starts_a_class() && c.main_class == main_class)
+                .filter(|c| {
+                    c.kind.starts_a_class()
+                        && c.main_class == main_class
+                        && c.main_file
+                            .as_ref()
+                            .map_or(!target.ambiguous, |p| p == &target.path)
+                })
+                .min_by_key(|c| (c.temporary, Some(&c.id) != project.selected.as_ref()))
                 .map(|c| c.id.clone());
             let id = match found {
                 Some(id) => id,
                 None => {
                     let mut made = RunConfiguration::for_class(main_class, true, RunOptions::default());
+                    if target.ambiguous {
+                        made.main_file = Some(target.path.clone());
+                    }
                     if target.spring_boot {
                         made.kind = RunKind::SpringBoot;
                     }

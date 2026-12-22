@@ -1,9 +1,10 @@
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Children, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Folder, FolderExcluded, FolderModule, FolderOpened, FolderPackage, FolderResources, FolderSources, FolderTestResources, FolderTests, type Icon } from "../icons";
 import type { FolderRole } from "../bindings/FolderRole";
 import type { HitKind } from "../bindings/HitKind";
 import { fileSign, type Sign, signs } from "../signs";
 import type { MenuItem } from "../state";
+import { useT } from "../i18n";
 
 /** What a panel says while it has nothing to show, in the middle of it. */
 export function Empty({ icon: Icon, spin, action, children }: { icon: Icon; spin?: boolean; action?: ReactNode; children: ReactNode }) {
@@ -28,37 +29,59 @@ export function FileIcon({ name, kind, size }: { name: string; kind?: HitKind | 
   return <span className="sign"><Sign size={size} /></span>;
 }
 
-/** The tabs in a panel's header. They scroll sideways, the chosen one into view. */
-export function Subtabs({ active, children }: { active: unknown; children: ReactNode }) {
+/** Both tab bars keep the active item visible when their available width
+ * changes. Scrolling by hand stays put until the next selection or resize. */
+function tabEdges(bar: HTMLDivElement) {
+  bar.toggleAttribute("data-more-left", bar.scrollLeft > 1);
+  bar.toggleAttribute("data-more-right", bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1);
+}
+
+function revealActive(bar: HTMLDivElement) {
+  const chosen = bar.querySelector<HTMLElement>(":scope > .active");
+  if (chosen && bar.scrollWidth > bar.clientWidth) {
+    const outer = bar.getBoundingClientRect();
+    const inner = chosen.getBoundingClientRect();
+    const gap = Math.min(18, Math.max(0, (outer.width - inner.width) / 2));
+    if (inner.left < outer.left + gap) bar.scrollLeft += inner.left - outer.left - gap;
+    else if (inner.right > outer.right - gap) bar.scrollLeft += inner.right - outer.right + gap;
+  }
+  tabEdges(bar);
+}
+
+export function useTabScroll(active: unknown, count: number) {
   const box = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState("");
-  // Fades say on which side there are more tabs.
-  const measure = () => {
-    const el = box.current;
-    if (!el) return;
-    const left = el.scrollLeft > 1;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setEdges(`${left ? " more-left" : ""}${right ? " more-right" : ""}`);
-  };
+  const empty = count === 0;
   useLayoutEffect(() => {
-    const el = box.current;
-    const tab = el?.querySelector(".subtab.active");
-    if (el && tab) {
-      const outer = el.getBoundingClientRect();
-      const inner = tab.getBoundingClientRect();
-      if (inner.left < outer.left) el.scrollLeft -= outer.left - inner.left;
-      else if (inner.right > outer.right) el.scrollLeft += inner.right - outer.right;
-    }
-  }, [active]);
-  useLayoutEffect(measure);
+    if (box.current && count) revealActive(box.current);
+  }, [active, count]);
   useEffect(() => {
     const el = box.current;
-    if (!el) return;
-    const observer = new ResizeObserver(measure);
+    if (!el || empty) return;
+    const observer = new ResizeObserver(() => revealActive(el));
     observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return <div ref={box} className={`subtabs${edges}`} onScroll={measure}>{children}</div>;
+    const scroll = () => tabEdges(el);
+    // A mouse with a single wheel should be enough. Keep native horizontal
+    // trackpad gestures, shifted scrolling and zoom untouched.
+    const wheel = (e: WheelEvent) => {
+      if (e.deltaX || !e.deltaY || e.shiftKey || e.ctrlKey || e.metaKey || el.scrollWidth <= el.clientWidth) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1;
+      el.scrollLeft += e.deltaY * unit;
+      e.preventDefault();
+    };
+    el.addEventListener("scroll", scroll);
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", scroll);
+      el.removeEventListener("wheel", wheel);
+    };
+  }, [empty]);
+  return box;
+}
+
+export function Subtabs({ active, children }: { active: unknown; children: ReactNode }) {
+  const box = useTabScroll(active, Children.count(children));
+  return <div ref={box} className="subtabs">{children}</div>;
 }
 
 const roleIcons: Record<FolderRole, Icon> = { module: FolderModule, sources: FolderSources, tests: FolderTests, resources: FolderResources, testResources: FolderTestResources };
@@ -154,22 +177,46 @@ export const keepFocus = (e: React.MouseEvent) => {
   if (!(e.target as Element).closest("input, label, select, textarea")) e.preventDefault();
 };
 
-export function Menu({ x, y, items, above, onClose }: {
+export function Menu({ x, y, items, above, initialFocus, onClose }: {
   x: number;
   y: number;
   items: MenuItem[];
   /** It ends at `y` instead of starting there. */
   above?: boolean;
+  initialFocus?: "first" | "last";
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState({ left: x, top: y });
   useLayoutEffect(() => {
-    const size = box.current?.getBoundingClientRect();
-    if (size) setAt({ left: Math.min(x, innerWidth - size.width - 8), top: above ? Math.max(8, y - size.height) : Math.min(y, innerHeight - size.height - 8) });
+    const el = box.current;
+    if (!el) return;
+    const place = () => {
+      // Measure the unscaled box. Origin follows the trigger even near an edge
+      // or when the menu opens upwards from the status bar.
+      const width = el.offsetWidth, height = el.offsetHeight;
+      const left = Math.max(8, Math.min(x, innerWidth - width - 8));
+      const top = Math.max(8, Math.min(above ? y - height : y, innerHeight - height - 8));
+      const originX = Math.max(0, Math.min(x - left, width));
+      const originY = Math.max(0, Math.min(y - top, height));
+      el.style.left = `${left}px`;
+      el.style.top = `${top}px`;
+      el.style.transformOrigin = `${originX}px ${originY}px`;
+    };
+    place();
+    const resize = new ResizeObserver(place);
+    resize.observe(el);
+    window.addEventListener("resize", place);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", place);
+    };
   }, [x, y, above]);
   useEffect(() => {
     const before = document.activeElement;
+    if (initialFocus) {
+      const enabled = box.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
+      enabled?.[initialFocus === "first" ? 0 : enabled.length - 1]?.focus();
+    }
     const close = (e: Event) => void (box.current?.contains(e.target as Node) || onClose());
     // All keys are for the menu while it is open, and not for what it belongs to.
     const keyDown = (e: KeyboardEvent) => {
@@ -194,11 +241,11 @@ export function Menu({ x, y, items, above, onClose }: {
       window.removeEventListener("keydown", keyDown, true);
       window.removeEventListener("blur", onClose);
     };
-  }, [onClose]);
+  }, [onClose, initialFocus]);
   // Labels line up when some of the items have an icon.
   const hasIcons = items.some((item) => item.icon || item.checked !== undefined);
   return (
-    <div ref={box} className="menu" role="menu" style={at}>
+    <div ref={box} className="menu" role="menu">
       {items.map((item, i) => (
         <button
           key={`${i}:${item.label}`} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
@@ -219,10 +266,17 @@ export function Menu({ x, y, items, above, onClose }: {
 
 /** The size of a panel, which is kept for the next time. */
 export function useSize(name: string, initial: number): [number, (size: number) => void] {
-  const [size, setSize] = useState(() => Number(localStorage.getItem(`size.${name}`)) || initial);
-  return [size, (next) => {
-    setSize(next);
-    localStorage.setItem(`size.${name}`, String(next));
+  const read = () => {
+    try {
+      const saved = Number(localStorage.getItem(`size.${name}`));
+      return Number.isFinite(saved) && saved > 0 ? saved : initial;
+    } catch { return initial; }
+  };
+  const [stored, setStored] = useState(() => ({ name, size: read() }));
+  if (name !== stored.name) setStored({ name, size: read() });
+  return [stored.size, (size) => {
+    setStored({ name, size });
+    try { localStorage.setItem(`size.${name}`, String(size)); } catch { /* Session only. */ }
   }];
 }
 
@@ -236,40 +290,61 @@ export function useFlag(name: string, initial: boolean): [boolean, (on: boolean)
 }
 
 /** A bar between two panels that can be dragged. */
-export function Splitter({ vertical, size, reversed, min, max, onChange }: {
+export function Splitter({ vertical, size, reversed, min, max, reset, onChange }: {
   vertical?: boolean;
   size: number;
   reversed?: boolean;
   min: number;
   max: number;
+  reset?: number;
   onChange: (size: number) => void;
 }) {
+  const t = useT();
+  const bound = (v: number) => Math.round(Math.min(max, Math.max(min, v)));
+  // CSS can shrink panels when a window moves between displays. Start a
+  // drag at the separator the user sees, not at a hidden preferred width.
+  const measured = (bar: HTMLElement) => {
+    const pane = reversed ? bar.nextElementSibling : bar.previousElementSibling;
+    return (vertical ? pane?.clientHeight : pane?.clientWidth) || size;
+  };
   const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
     e.preventDefault();
     const bar = e.currentTarget;
     bar.setPointerCapture(e.pointerId);
+    const initial = measured(bar);
     const origin = vertical ? e.clientY : e.clientX;
     const move = (m: PointerEvent) => {
       const moved = (vertical ? m.clientY : m.clientX) - origin;
-      onChange(Math.round(Math.min(max, Math.max(min, size + (reversed ? -moved : moved)))));
+      onChange(bound(initial + (reversed ? -moved : moved)));
     };
     const stop = () => {
       bar.removeEventListener("pointermove", move);
-      bar.removeEventListener("pointerup", stop);
+      bar.removeEventListener("lostpointercapture", stop);
     };
     bar.addEventListener("pointermove", move);
-    bar.addEventListener("pointerup", stop);
+    bar.addEventListener("lostpointercapture", stop);
   };
-  return <div className={`splitter ${vertical ? "vertical" : ""}`} role="separator" onPointerDown={start} />;
+  return <div className={`splitter ${vertical ? "vertical" : ""}`} role="separator" tabIndex={0}
+    aria-label={t(vertical ? "split.height" : "split.width")}
+    aria-orientation={vertical ? "horizontal" : "vertical"}
+    aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={bound(size)}
+    onPointerDown={start}
+    onDoubleClick={() => { if (reset !== undefined) onChange(bound(reset)); }}
+    onKeyDown={(e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const backward = vertical ? "ArrowUp" : "ArrowLeft";
+      const forward = vertical ? "ArrowDown" : "ArrowRight";
+      if (e.key === "Enter" && reset !== undefined) onChange(bound(reset));
+      else if (e.key === backward || e.key === forward) {
+        const step = e.shiftKey ? 40 : 12;
+        onChange(bound(measured(e.currentTarget) + ((e.key === backward) !== !!reversed ? -step : step)));
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }} />;
 }
 
 export function Logo({ size = 24 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="logo">
-      <path className="logo-roof" d="M15.500 33.500C16 24.500 21.500 20 32 20S48 24.500 48.500 33.500C43.500 34.400 38 34.700 32 34.700S20.500 34.400 15.500 33.500Z" />
-      <path className="logo-ribs" d="M23.400 21.500C22.300 25.500 21.900 29.800 21.900 34M32 20V34.700M40.600 21.500C41.700 25.500 42.100 29.800 42.100 34" />
-      <path className="logo-hull" d="M4.500 30C9 34.200 17.500 36 32 36s23-1.800 27.500-6C58 41.500 48.500 47.500 32 47.500S6 41.500 4.500 30Z" />
-      <path className="logo-water" d="M12 54.500c3.300-1.800 6.700-1.800 10 0s6.700 1.800 10 0 6.700-1.800 10 0 6.700 1.800 10 0" />
-    </svg>
-  );
+  return <img className="logo" src="/icon.svg" decoding="async" alt="" width={size} height={size} draggable={false} />;
 }

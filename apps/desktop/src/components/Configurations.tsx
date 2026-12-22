@@ -2,36 +2,25 @@
 // the left, what the chosen one starts with on the right. Nothing is kept
 // until it is saved.
 
-import { ArchiveFile, Copy, Flask, Gradle, type Icon, Leaf, Maven, OpenFolder, Pin, Plus, Remote, Tomcat as TomcatIcon, Trash, Window } from "../icons";
+import { ArchiveFile, Copy, OpenFolder, Pin, Plus, Trash } from "../icons";
 import { useEffect, useRef, useState } from "react";
 import type { Jdk } from "../bindings/Jdk";
 import type { ModuleView } from "../bindings/ModuleView";
 import type { RunConfiguration } from "../bindings/RunConfiguration";
 import type { RunKind } from "../bindings/RunKind";
+import type { RunTarget } from "../bindings/RunTarget";
 import { closeDialog } from "../editor/documents";
 import { call, inDesktopApp } from "../host/api";
 import { folderOf, pickFile, pickFolder, relativePath } from "../host/platform";
-import { type Key, useT } from "../i18n";
+import { useT } from "../i18n";
 import { runConfiguration } from "../running";
 import { type MenuItem, projectId, report, set, useStore } from "../state";
 import { Empty, IconButton, Menu } from "./common";
 import { Modal, Segments } from "./Modal";
 
-export const kinds: Record<RunKind, { icon: Icon; tone: string; title: Key }> = {
-  application: { icon: Window, tone: "blue", title: "configs.application" },
-  springBoot: { icon: Leaf, tone: "green", title: "configs.springBoot" },
-  tomcat: { icon: TomcatIcon, tone: "orange", title: "configs.tomcat" },
-  junit: { icon: Flask, tone: "green", title: "configs.junit" },
-  maven: { icon: Maven, tone: "orange", title: "configs.maven" },
-  gradle: { icon: Gradle, tone: "blue", title: "configs.gradle" },
-  remote: { icon: Remote, tone: "purple", title: "configs.remote" },
-};
-const order: RunKind[] = ["application", "springBoot", "tomcat", "junit", "maven", "gradle", "remote"];
+import { ConfigIcon, kinds } from "./ConfigIcon";
 
-export function ConfigIcon({ kind, size = 14 }: { kind: RunKind; size?: number }) {
-  const { icon: Icon, tone } = kinds[kind];
-  return <Icon className={`icon tone-${tone}`} size={size} />;
-}
+const order: RunKind[] = ["application", "springBoot", "tomcat", "junit", "maven", "gradle", "remote"];
 
 let made = 0;
 /** Ids the host keeps as they are. */
@@ -101,11 +90,16 @@ function finished({ config, env, scope }: Draft, unnamed: string): RunConfigurat
 }
 
 /** Says what keeps a configuration from starting. */
-function problemOf({ config: c, scope }: Draft, t: ReturnType<typeof useT>): string | null {
+function problemOf({ config: c, scope }: Draft, t: ReturnType<typeof useT>, targets: RunTarget[]): string | null {
   switch (c.kind) {
     case "application":
-    case "springBoot":
-      return c.mainClass.trim() ? null : t("configs.needMainClass");
+    case "springBoot": {
+      const main = c.mainClass.trim();
+      if (!main) return t("configs.needMainClass");
+      const found = targets.filter((x) => x.mainClass === main);
+      if (c.mainFile && found.length && !found.some((x) => x.path === c.mainFile)) return t("configs.needMainFile");
+      return found.length > 1 && !c.mainFile ? t("configs.needMainFile") : null;
+    }
     case "junit":
       if (scope !== "folder" && !c.testClass.trim()) return t("configs.needTestClass");
       return scope === "method" && !c.testMethod.trim() ? t("configs.needMethod") : null;
@@ -128,7 +122,7 @@ function problemOf({ config: c, scope }: Draft, t: ReturnType<typeof useT>): str
 export function ConfigurationsDialog({ focus, add }: { focus?: string | null; add?: RunKind }) {
   const t = useT();
   const project = useStore((s) => s.project);
-  const targets = useStore((s) => s.targets);
+  const [targets, setTargets] = useState<RunTarget[]>([]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [chosen, choose] = useState<string | null>(null);
   const [jdks, setJdks] = useState<Jdk[]>([]);
@@ -136,6 +130,15 @@ export function ConfigurationsDialog({ focus, add }: { focus?: string | null; ad
   const [adding, setAdding] = useState<{ x: number; y: number } | null>(null);
   const firstField = useRef<HTMLDivElement>(null);
   const unnamed = t("configs.unnamed");
+
+  // Only the main-class field needs candidates from other files.
+  const needsTargets = drafts?.some((d) => d.config.kind === "application" || d.config.kind === "springBoot");
+  useEffect(() => {
+    if (!needsTargets || !project || project.loading) return;
+    let live = true;
+    void call("run.targets", { project: project.id }).then((all) => { if (live) setTargets(all); }, report);
+    return () => { live = false; };
+  }, [needsTargets, project]);
 
   useEffect(() => {
     void call("run.configurations", { project: projectId() }).then(({ list, selected }) => {
@@ -154,9 +157,14 @@ export function ConfigurationsDialog({ focus, add }: { focus?: string | null; ad
   }, [focus, add]);
 
   const current = drafts?.find((d) => d.config.id === chosen) ?? null;
-  const problem = current ? problemOf(current, t) : null;
+  const problem = current ? problemOf(current, t, targets) : null;
   const change = (patch: Partial<RunConfiguration>, rest: Partial<Omit<Draft, "config">> = {}) =>
-    setDrafts((all) => all?.map((d) => (d.config.id === chosen ? { ...d, ...rest, config: { ...d.config, ...patch, temporary: false } } : d)) ?? null);
+    setDrafts((all) => all?.map((d) => {
+      if (d.config.id !== chosen) return d;
+      const config = { ...d.config, ...patch, temporary: false };
+      if (config.mainClass.trim() !== d.config.mainClass.trim()) delete config.mainFile;
+      return { ...d, ...rest, config };
+    }) ?? null);
   const addKind = (kind: RunKind) => {
     const fresh = blank(kind);
     setDrafts((all) => [...(all ?? []), draftOf(fresh)]);
@@ -232,7 +240,7 @@ export function ConfigurationsDialog({ focus, add }: { focus?: string | null; ad
                   >
                     <ConfigIcon kind={kind} />
                     <span>{nameOf(d.config, unnamed)}</span>
-                    {problemOf(d, t) && <i className="configs-wrong" title={problemOf(d, t) ?? ""} />}
+                    {problemOf(d, t, targets) && <i className="configs-wrong" title={problemOf(d, t, targets) ?? ""} />}
                   </button>
                 ))}
               </div>
@@ -259,7 +267,7 @@ export function ConfigurationsDialog({ focus, add }: { focus?: string | null; ad
 function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
   draft: Draft;
   problem: string | null;
-  targets: ReturnType<typeof useStore.getState>["targets"];
+  targets: RunTarget[];
   jdks: Jdk[];
   modules: ModuleView[];
   change: (patch: Partial<RunConfiguration>, rest?: Partial<Omit<Draft, "config">>) => void;
@@ -290,7 +298,8 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
     </div>
   );
   const isClass = c.kind === "application" || c.kind === "springBoot";
-  const knownClass = !c.mainClass.trim() || targets.length === 0 || targets.some((x) => x.mainClass === c.mainClass.trim());
+  const sources = targets.filter((x) => x.mainClass === c.mainClass.trim());
+  const knownClass = !c.mainClass.trim() || targets.length === 0 || sources.length > 0;
   const ofKind = modules.filter((m) => (c.kind === "gradle" ? m.gradle !== null : m.gradle === null));
   const folderOfModule = (m: ModuleView) => relativePath(root, folderOf(m.pom));
   const option = c.kind === "remote" ? `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=${["localhost", "127.0.0.1"].includes(c.host.trim()) ? "" : "*:"}${c.port || 5005}` : "";
@@ -311,7 +320,13 @@ function Form({ draft, problem, targets, jdks, modules, change, unnamed }: {
       {isClass && (
         <>
           {row(t("configs.mainClass"), text("mainClass", "shop.ShopApplication", "configs-main-classes"), knownClass ? undefined : t("configs.mainClassMissing"))}
-          <datalist id="configs-main-classes">{targets.map((x) => <option key={x.mainClass} value={x.mainClass}>{x.module}</option>)}</datalist>
+          <datalist id="configs-main-classes">{targets.map((x) => <option key={x.path + ":" + x.mainClass} value={x.mainClass}>{x.module}</option>)}</datalist>
+          {(sources.length > 1 || c.mainFile) && row(t("configs.mainFile"), (
+            <select className="text" value={c.mainFile ?? ""} onChange={(e) => change({ mainFile: e.target.value || undefined })}>
+              <option value="">{t("configs.chooseMainFile")}</option>
+              {sources.map((x) => <option key={x.path} value={x.path}>{relativePath(root, x.path)}</option>)}
+            </select>
+          ))}
           {row(t("run.args"), text("args"))}
         </>
       )}

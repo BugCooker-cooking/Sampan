@@ -97,6 +97,13 @@ export default async function test({ app, page, check, file, isMac, mod, openFil
     await summary("2 个失败");
     await summary("4 个通过");
     await summary("1 个跳过");
+    const progress = await page.locator(".tests-progress").evaluate(async (bar) => {
+      await Promise.all(bar.getAnimations({ subtree: true }).map((a) => a.finished));
+      const width = bar.getBoundingClientRect().width;
+      const count = (selector) => Math.round(7 * bar.querySelector(selector).getBoundingClientRect().width / width);
+      return [bar.getAttribute("aria-valuenow"), count(".bad"), count(".good"), count(".calm")];
+    });
+    assert.deepEqual(progress, ["7", 2, 6, 7]);
     // The first failure that became known is shown without a click.
     await page.locator(".tests-tree .row.selected", { has: page.locator(".said.bad") }).waitFor();
     await row("describesItself").click();

@@ -115,7 +115,7 @@ impl Access {
                 }
                 let Some(text) = snapshot::text(&project.root, &path) else {
                     return Err(HostError::invalid(
-                        "expected a project text file of at most 1 MiB",
+                        "open_file can only display an existing project text file up to 1 MiB. Use your own editing tools to create or modify files.",
                     ));
                 };
                 let (line, column) = position(&text, line, column);
@@ -226,7 +226,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "open_file",
-            "description": "Show the user the project file you are editing in Sampan. Use a project-relative path. Line and UTF-16 column start at 1. The user may pause following.",
+            "description": "Show an existing project file in Sampan. This is navigation only. Use your own editing tools to write files, then open newly created files here. Use a project-relative path. Line and UTF-16 column start at 1. The user may pause following.",
             "annotations": {"destructiveHint": false, "openWorldHint": false},
             "inputSchema": {
                 "type": "object", "additionalProperties": false, "required": ["path"],
@@ -299,7 +299,7 @@ async fn mcp(State(access): State<Arc<Access>>, headers: HeaderMap, Json(request
             json!({
                 "protocolVersion": version, "capabilities": {"tools": {}},
                 "serverInfo": {"name": "sampan", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Use open_file when editing a project file and report_progress at milestones. get_context returns only a location the user chose to share."
+                "instructions": "Write files with your own editing tools. Use open_file to show an existing project file or a new file after creation. Use report_progress at milestones. get_context returns only a location the user chose to share."
             })
         }
         "ping" => json!({}),

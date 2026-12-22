@@ -2,16 +2,17 @@
 // method, as deep as one opens it.
 
 import { useEffect, useMemo, useState } from "react";
+import { useActivity } from "../activity";
 import type { Call } from "../bindings/Call";
 import type { Location } from "../bindings/Location";
 import type { Relative } from "../bindings/Relative";
 import { open, openLocation } from "../editor/documents";
-import { type CallView, callsOf, centreOn, selectCalls, type TypeView, useHierarchy } from "../hierarchy";
+import { type CallView, callsOf, centreOn, reviewVersion, selectCalls, showReviewImpact, type TypeView, useHierarchy } from "../hierarchy";
 import { baseName } from "../host/platform";
 import { useT } from "../i18n";
 import { ArrowRight, ChevronDown, ChevronRight, EndpointNode, HierarchyTool, Play, Refresh, Spinner, TestNode } from "../icons";
-import { report, set, useStore } from "../state";
-import { runTests } from "../testing";
+import { get, report, set, useStore } from "../state";
+import { runRelated, runTests } from "../testing";
 import { Empty, IconButton, Rows } from "./common";
 import { Hide } from "./Hide";
 import { Segments } from "./Modal";
@@ -30,11 +31,12 @@ export function Hierarchy() {
     <section className="panel hierarchy">
       <header className="panel-header">
         <h2>{t("panel.hierarchy")}</h2>
+        {shown === "review" && <span className="run-status">{t("hierarchy.impact")}</span>}
         {shown === "types" && <Segments label={t("actions.typeHierarchy")} value={typeView} choices={typeViews} onChange={(next) => useHierarchy.setState({ typeView: next })} />}
         {shown === "calls" && <Segments label={t("actions.callHierarchy")} value={callView} choices={callViews} onChange={(next) => selectCalls(next)} />}
         <div className="tools"><Hide /></div>
       </header>
-      {shown === "types" ? <Types /> : shown === "calls" && callView === "impact" && root
+      {shown === "review" ? <Impact /> : shown === "types" ? <Types /> : shown === "calls" && callView === "impact" && root
         ? <Impact root={root.location} /> : shown === "calls" ? <Calls /> : <Empty icon={HierarchyTool}>{t("hierarchy.none")}</Empty>}
     </section>
   );
@@ -46,23 +48,29 @@ const go = (location: Location) => void openLocation(location).catch(report);
 
 const methodName = (at: Location) => `${at.container.split(".").at(-1)}.${at.title}`;
 
-function Impact({ root }: { root: Location }) {
+function Impact({ root }: { root?: Location }) {
   const t = useT();
   const revision = useStore((s) => s.project?.revision);
   const request = useHierarchy((s) => s.impact);
+  const review = useActivity(() => request?.review && reviewVersion());
+  const building = useStore((s) => s.building);
   const result = request?.result;
   if (result === undefined) return <Empty icon={Spinner} spin>{t("impact.loading")}</Empty>;
-  const outdated = result?.outdated || revision !== request?.revision;
+  const outdated = result?.outdated || revision !== request?.revision || review !== request?.review;
   const paths = result?.paths ?? [];
+  const selection = paths.flatMap(({target, steps}) => target.kind === "test" && steps[0] ? [{path: steps[0].path, tests:[target.test]}] : []);
+  const valid = () => get().project?.revision === request?.revision && (!review || review === reviewVersion());
   return <>
     <div className="impact-summary">
-      <strong title={`${root.container}.${root.title}`}>{methodName(root)}</strong>
+      {root ? <strong title={`${root.container}.${root.title}`}>{methodName(root)}</strong> : <strong>{t("review.source")}</strong>}
       {result && !outdated && <span>{t("impact.count", { count: paths.length })}</span>}
       {result?.partial && !outdated && <span className="impact-partial">{t("impact.partial")}</span>}
-      <IconButton icon={Refresh} label={t("tree.refresh")} onClick={() => selectCalls("impact", true)} />
+      {!outdated && selection.length > 0 && <button type="button" className="link run-related" disabled={building}
+        onClick={() => void runRelated(selection, valid).catch(report)}><Play size={13} /> {t("review.run", {count:selection.length})}</button>}
+      <IconButton icon={Refresh} label={t("tree.refresh")} onClick={() => root ? selectCalls("impact", true) : void showReviewImpact().catch(report)} />
     </div>
     {!result || outdated || !paths.length
-      ? <Empty icon={HierarchyTool}>{t(!result ? "impact.failed" : outdated ? "impact.outdated" : "impact.none")}</Empty>
+      ? <Empty icon={HierarchyTool}>{t(!result ? "impact.failed" : outdated ? "impact.outdated" : root ? "impact.none" : "review.none")}</Empty>
       : <ol className="impact-paths" aria-label={t("hierarchy.impact")}>
         {paths.map(({ target, steps }, i) => {
           const first = steps[0]!;

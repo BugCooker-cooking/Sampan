@@ -203,16 +203,28 @@ impl Drop for Debuggee {
 }
 
 fn debug(args: &[&str], wishes: Wishes) -> Option<Debuggee> {
+    debug_with(args, wishes, |_, _| {})
+}
+
+fn debug_with(
+    args: &[&str],
+    wishes: Wishes,
+    prepare: impl FnOnce(&Path, &mut Vec<PathBuf>),
+) -> Option<Debuggee> {
     let jdk = find_jdk()?;
     let dir = TempDir::new().unwrap();
     let classes = dir.path().join("classes");
     std::fs::create_dir_all(&classes).unwrap();
-    let files = SOURCES.map(|s| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/java/shop")
-            .join(s)
-            .with_extension("java")
-    });
+    let mut files = SOURCES
+        .into_iter()
+        .map(|s| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/java/shop")
+                .join(s)
+                .with_extension("java")
+        })
+        .collect();
+    prepare(dir.path(), &mut files);
     let mut command = vec![Path::new("-d"), &classes];
     command.extend(files.iter().map(PathBuf::as_path));
     javac(&jdk, &command).unwrap();
@@ -651,7 +663,7 @@ fn steps() {
         "{lambda}"
     );
     assert_eq!(d.eval("n * 100 + factor"), "int 302");
-    d.step(Step::Over);
+    assert_eq!(d.step(Step::Over), lambda);
     assert_eq!(d.eval("n * 100 + factor"), "int 502");
     assert_eq!(d.step(Step::Out), "shop.Stops.stream @stream");
     assert_eq!(d.step(Step::Over), "shop.Stops.stream numbers.forEach(n -> {");
@@ -905,17 +917,44 @@ fn a_step_is_shown_before_a_thread_that_stops_meanwhile() {
     assert_eq!(d.go_on(), None);
 }
 
+/// Wait for the actual sleep, even on a busy runner. If the thread returned
+/// between the status request and the pause, catch it on the next iteration.
+fn pause_in_sleep(d: &mut Debuggee) -> (Stopped, Vec<FrameInfo>) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < deadline, "main never slept");
+        std::thread::sleep(Duration::from_millis(10));
+        let threads = d.session.threads().unwrap();
+        if !threads
+            .iter()
+            .any(|t| t.name == "main" && t.status == ThreadStatus::Sleeping)
+        {
+            continue;
+        }
+        d.session.pause().unwrap();
+        let stop = d.next().unwrap();
+        let (frames, _) = d.session.frames(stop.thread, 0, 50).unwrap();
+        if frames
+            .first()
+            .is_some_and(|f| f.class == "java.lang.Thread" && f.method.starts_with("sleep"))
+            && frames
+                .iter()
+                .any(|f| f.class == "shop.Stops" && f.method == "waits")
+        {
+            return (stop, frames);
+        }
+        d.session.resume().unwrap();
+    }
+}
+
 #[test]
 fn pause_and_continue() {
     let Some(mut d) = debug(&["waits"], Wishes::default()) else {
         return;
     };
-    std::thread::sleep(Duration::from_millis(800));
-    d.session.pause().unwrap();
-    let stop = d.next().unwrap();
+    let (stop, frames) = pause_in_sleep(&mut d);
     assert_eq!((stop.reason, stop.can_run), (StopReason::Pause, false));
     assert_eq!(stop.thread_name, "main");
-    let (frames, _) = d.session.frames(stop.thread, 0, 50).unwrap();
     let own = frames.iter().position(|f| f.method == "waits").unwrap() as u32;
     // Fields and variables can be read, but nothing can run.
     assert!(d.eval_at(own, "i + calls").starts_with("long "));
@@ -938,6 +977,58 @@ fn pause_and_continue() {
     assert_eq!(d.eval("i = 2_000_000"), "long 2000000");
     d.session.wish(Wishes::default()).unwrap();
     assert_eq!(d.go_on(), None);
+}
+
+#[test]
+fn pause_in_a_library_differs_from_stepping_into_it_or_setting_a_breakpoint() {
+    // A mapped wrapper reproduces the Java frames above the native sleep
+    // even on JDKs with no line tables or a directly native Thread.sleep.
+    let Some(mut d) = debug_with(&["waits"], Wishes::default(), |dir, files| {
+        let stops = dir.join("Stops.java");
+        std::fs::write(
+            &stops,
+            source("Stops").replace("Thread.sleep(5);", "lib.Clock.nap();"),
+        )
+        .unwrap();
+        *files.iter_mut().find(|p| p.ends_with("Stops.java")).unwrap() = stops;
+        let clock = dir.join("Clock.java");
+        std::fs::write(
+            &clock,
+            r#"package lib;
+public class Clock {
+    static int ticks;
+    public static void nap() throws InterruptedException {
+        ticks++;
+        Thread.sleep(50);
+        ticks++;
+    }
+}"#,
+        )
+        .unwrap();
+        files.push(clock);
+    }) else {
+        return;
+    };
+    let (_, frames) = pause_in_sleep(&mut d);
+    assert!(frames.iter().any(|f| f.class == "lib.Clock" && f.line.is_some()));
+    assert_eq!(
+        d.step(Step::Over),
+        "shop.Stops.waits for (long i = 0; i < 1_000_000; i++) {"
+    );
+    assert_eq!(d.step(Step::Over), "shop.Stops.waits @waits");
+    assert_eq!(d.step(Step::ForceInto), "lib.Clock.nap ?");
+    assert_eq!(d.step(Step::Over), "lib.Clock.nap ?");
+
+    let mut wishes = at_line("waits");
+    wishes.breakpoints[0].place = Place::Method {
+        types: vec!["lib.Clock".into()],
+        name: "nap".into(),
+        from: 1,
+        to: u32::MAX,
+    };
+    d.session.wish(wishes).unwrap();
+    assert!(matches!(d.go_on().unwrap().reason, StopReason::Breakpoint { .. }));
+    assert_eq!(d.step(Step::Over), "lib.Clock.nap ?");
 }
 
 #[test]

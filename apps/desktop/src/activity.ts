@@ -8,9 +8,10 @@ import type { ActivityFile } from "./bindings/ActivityFile";
 import type { ActivityKind } from "./bindings/ActivityKind";
 import type { ActivityLocation } from "./bindings/ActivityLocation";
 import type { AgentPrograms } from "./bindings/AgentPrograms";
+import type { AgentSettings } from "./bindings/AgentSettings";
 import type { SharedLocation } from "./bindings/SharedLocation";
 import { launchTerminal } from "./consoles";
-import { activeTab, compare, editor, isRewriting, open, pruneReviews, saveAll } from "./editor/documents";
+import { activeTab, compare, editor, isRewriting, open, pruneReviews, saveBeforeLaunch } from "./editor/documents";
 import { call, HostFailure } from "./host/api";
 import { t } from "./i18n";
 import { get, projectId, report, set, type Tab, toast, useStore } from "./state";
@@ -21,13 +22,49 @@ interface Tracking {
   lastSession: number;
   following: boolean;
   pending: boolean;
+  /** A launch choice for this open project. Never changes a CLI config file. */
+  projectEdits: boolean;
   seen: Record<string, number>;
 }
 
-const initial: Tracking = { current: null, lastSession: 0, following: true, pending: false, seen: {} };
+const initial: Tracking = { current: null, lastSession: 0, following: true, pending: false, projectEdits: true, seen: {} };
 export const useActivity = create<Tracking>()(() => initial);
 const tracking = useActivity.getState;
 const update = useActivity.setState;
+
+// The path lookup and the launcher both read the settings on the host.
+// Publish an immediate edit, but serialize writes and never inspect the old
+// executable while the new path is still on its way to the host.
+type AgentSave = { agents: AgentSettings; ok: boolean };
+let savingAgents: Promise<AgentSave> | undefined;
+
+export function changeAgents(edit: (current: AgentSettings) => AgentSettings) {
+  const previous = savingAgents ?? Promise.resolve({ agents: get().settings.agents, ok: true });
+  const save = previous.then(async ({ agents }) => {
+    try {
+      const saved = await call("settings.agents", { agents: edit(agents) });
+      return { agents: saved.agents, ok: true };
+    } catch (e) {
+      report(e);
+      return { agents, ok: false };
+    }
+  });
+  savingAgents = save;
+  set(({ settings }) => ({ settings: { ...settings, agents: edit(settings.agents) } }));
+  void save.then(({ agents }) => {
+    if (savingAgents !== save) return;
+    savingAgents = undefined;
+    set(({ settings }) => ({ settings: { ...settings, agents } }));
+  });
+}
+
+async function settledAgents() {
+  let ok = true;
+  while (savingAgents) {
+    if (!(await savingAgents).ok) ok = false;
+  }
+  return ok;
+}
 
 /** Only the launcher and settings need the installed CLI paths. */
 export function useAgentPrograms(visible = true) {
@@ -38,9 +75,13 @@ export function useAgentPrograms(visible = true) {
     setFound(undefined);
     if (!project || !visible) return;
     let live = true;
-    void call("activity.clients", { project }).then((result) => {
+    const check = async () => {
+      if (savingAgents) await settledAgents();
+      if (!live) return;
+      const result = await call("activity.clients", { project });
       if (live) setFound(result);
-    }, (e) => { if (live) report(e); });
+    };
+    void check().catch((e) => { if (live) report(e); });
     return () => { live = false; };
   }, [project, visible, codex, claude]);
   return found;
@@ -61,7 +102,8 @@ export function receiveActivity(project: number, session: number, state: Activit
   if (reset) navigation++;
   update({
     lastSession: session, current: state, following: reset ? !restore && !get().settings.agents.startPaused : following,
-    seen: reset ? {} : edits ? currentReviews(seen, state.files) : seen,
+    seen: reset ? Object.fromEntries((state?.files ?? []).filter((f) => f.reviewed).map((f) => [f.path, f.revision]))
+      : edits ? currentReviews(seen, state.files) : seen,
   });
   if (current && (reset || edits)) {
     pruneReviews(current.session, fresh || !state ? null : new Set(state.files.map((file) => file.path)));
@@ -81,16 +123,15 @@ export async function restoreActivity(project: number) {
 export async function startActivity(kind: ActivityKind) {
   const project = projectId();
   if (!project || !enabled("activity") || tracking().pending) return;
+  const projectEdits = kind === "codex" || kind === "claude" ? tracking().projectEdits : undefined;
   set({ right: "activity" });
   if (tracking().current?.running) return;
   update({ pending: true });
   try {
-    await saveAll();
-    if (project !== projectId()) return;
-    const unsaved = get().tabs.find((tab) => tab.dirty);
-    if (unsaved) return toast(t("editor.cannotClose", { name: unsaved.title }), true);
+    if (projectEdits !== undefined && savingAgents && !await settledAgents()) return;
+    if (!await saveBeforeLaunch(project)) return;
     const start = async () => {
-      const state = await call("activity.start", { project, kind });
+      const state = await call("activity.start", { project, kind, projectEdits });
       receiveActivity(project, state.session, state);
       return state;
     };
@@ -171,7 +212,7 @@ export function showLocation(at: { path: string; line: number; column?: number }
     { calm: !!wanted, remember: !wanted, preview: !!wanted, wanted });
 }
 
-async function review(state: Activity, file: ActivityFile, wanted?: () => boolean) {
+async function review(state: Activity, file: ActivityFile, wanted?: () => boolean, requestedLine?: number) {
   const project = projectId();
   const { session } = state;
   const { path } = file;
@@ -182,22 +223,26 @@ async function review(state: Activity, file: ActivityFile, wanted?: () => boolea
   await compare({
     repo: "", left: { kind: "snapshot", label: t(kind === "added" ? "diff.noFile" : "activity.before") },
     right: kind === "deleted" ? { kind: "nothing", label: t("diff.deleted") } : { kind: "snapshot", label: t("activity.after") },
-    snapshot: { kind: "activity", session, revision, line },
+    snapshot: { kind: "activity", session, revision, line: requestedLine ?? line },
   }, path, { texts: result, calm: !!wanted, wanted: valid });
 }
 
-export async function reviewNext(path: string, direction: -1 | 0 | 1) {
+export async function reviewNext(path: string, direction: -1 | 0 | 1, line?: number) {
   setFollowing(false);
   const state = tracking().current;
   if (!state) return;
   const file = nextFile(state.files, path, direction);
   const request = navigation;
-  if (file) await review(state, file, () => request === navigation);
+  if (file) await review(state, file, () => request === navigation, line);
 }
 
 export function markReviewed(file: ActivityFile) {
-  const { seen } = tracking();
-  update({ seen: { ...seen, [file.path]: reviewed(seen, file) ? 0 : file.revision } });
+  const { seen, current } = tracking();
+  if (!current) return;
+  const mark = !reviewed(seen, file);
+  update({ seen: { ...seen, [file.path]: mark ? file.revision : 0 } });
+  void call("activity.reviewed", { project: projectId(), session: current.session, path: file.path, revision: file.revision, reviewed: mark })
+    .catch((e) => { if (!(e instanceof HostFailure && e.code === "gone")) report(e); });
 }
 
 /** The agent receives no buffer contents. A location is shared only on request. */

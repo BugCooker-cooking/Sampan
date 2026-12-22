@@ -185,6 +185,70 @@ impl<'a> Scope<'a> {
         scope
     }
 
+    /// A diagnostic requires a closed set of names. MyBatis also accepts
+    /// arbitrary names for a lone scalar, and maps have no fixed property set.
+    pub fn checked(graph: Graph<'a>, method: &Found) -> Option<Self> {
+        let params: Vec<_> = method
+            .member()
+            .params
+            .iter()
+            .filter(|p| !FOR_MYBATIS.contains(&p.ty.name.rsplit('.').next().unwrap_or("")))
+            .collect();
+        for param in &params {
+            if let Some(annotation) = param.annotation("Param") {
+                given_name(annotation.arg("value")?)?;
+            }
+        }
+        let scope = Scope::of_found(graph, method);
+        if let [only] = &params[..]
+            && only.annotation("Param").is_none()
+        {
+            let ty = graph.member_type(method, &only.ty);
+            if !matches!(scope.shape(&ty), Shape::Bean) || !scope.is_own(&ty) {
+                return None;
+            }
+        }
+        (!scope.names.is_empty()).then_some(scope)
+    }
+
+    pub fn missing(&self, path: &str) -> bool {
+        if path.is_empty()
+            || path.len() > 256
+            || path.contains('[')
+            || !path
+                .split('.')
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '$')))
+        {
+            return false;
+        }
+        let first = path.split('.').next().unwrap_or("");
+        let alias = |prefix: &str| {
+            first
+                .strip_prefix(prefix)
+                .is_some_and(|s| s.parse::<usize>().is_ok())
+        };
+        if matches!(first, "_parameter" | "_databaseId") || alias("param") || alias("arg") || alias("") {
+            return false;
+        }
+        if self.find(path).is_some() {
+            return false;
+        }
+        let mut names = self.names.clone();
+        for (i, part) in path.split('.').enumerate() {
+            let Some(current) = names.iter().find(|n| n.name == part) else {
+                return true;
+            };
+            if i >= 8 || !self.is_own(&current.ty) || !matches!(self.shape(&current.ty), Shape::Bean) {
+                return false;
+            }
+            names = self.properties(&current.ty);
+            if names.is_empty() {
+                return false;
+            }
+        }
+        false
+    }
+
     /// What `parameterType` says. It is only needed if there is no method.
     pub fn of_type(graph: Graph<'a>, name: &str) -> Self {
         let mut scope = Scope::empty(graph);

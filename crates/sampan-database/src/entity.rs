@@ -1,5 +1,7 @@
 //! A Java class for the rows of a table.
 
+pub mod mapper;
+
 use crate::kind::Kind;
 use crate::rows::types;
 use crate::structure::{Column, Table};
@@ -55,6 +57,16 @@ pub fn field_name(column: &str) -> String {
     } else {
         name
     }
+}
+
+pub fn is_java_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    !KEYWORDS.contains(&name)
+        && name != "_"
+        && chars
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$'))
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
 }
 
 const KEYWORDS: [&str; 53] = [
@@ -161,7 +173,8 @@ fn java_type(column: &Column) -> (&'static str, Option<&'static str>) {
 
 fn comment(out: &mut String, indent: &str, text: &str) {
     // This would end the comment early.
-    let text = text.replace("*/", "* /");
+    // Java processes Unicode escapes before it recognises comments.
+    let text = text.replace("*/", "* /").replace("\\u", "&#92;u");
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.is_empty() {
         return;

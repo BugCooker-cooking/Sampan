@@ -47,4 +47,4 @@ chainHints: boolean,
 /**
  * The class and the method stay in sight while their code is scrolled.
  */
-stickyLines: boolean, };
+stickyLines: boolean, localHistory: boolean, };

@@ -1,0 +1,87 @@
+.spring-work { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; font-size: 12px; }
+.spring-work .work-toolbar { padding-inline: 10px; gap: 5px; }
+.spring-work .segments button { white-space: nowrap; padding: 3px 9px; font-size: 12px; }
+.spring-work .text { min-width: 0; height: 28px; font-size: 12px; }
+.spring-work .link { font-size: 12px; }
+.spring-work small { font-size: 11px; color: var(--muted); }
+.spring-environment { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 37px; padding: 4px 11px; border-bottom: 1px solid var(--border); background: var(--panel); color: var(--muted); }
+.spring-environment label { display: flex; gap: 7px; align-items: center; }
+.spring-environment .text { width: 136px; color: var(--text); height: 26px; }
+.spring-environment .text::placeholder { color: var(--muted); }
+.spring-environment .spring-current { max-width: 25%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--accent); }
+.spring-warning { color: var(--warn); border-bottom: 1px solid var(--border); padding: 5px 11px; }
+.spring-panels { display: grid; grid-template-columns: clamp(200px, 30%, 320px) minmax(0, 1fr); min-height: 0; flex: 1; }
+.spring-list, .spring-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.spring-list { border-right: 1px solid var(--border); background: var(--panel); }
+.spring-detail { overflow: auto; }
+.spring-filter { display: flex; align-items: center; color: var(--muted); gap: 6px; border-bottom: 1px solid var(--border); padding: 0 10px; min-height: 34px; }
+.spring-filter:focus-within { color: var(--accent); border-color: currentColor; }
+.spring-filter input { color: var(--text); flex: 1; min-width: 0; outline: none; border: 0; appearance: none; background: transparent; }
+.spring-rows { padding: 4px; }
+.spring-row { display: flex; align-items: baseline; gap: 7px; text-align: left; padding: 5px 8px; border-radius: 6px; }
+.spring-row[aria-selected="true"] { background: var(--selected); }
+.spring-row:hover:not([aria-selected="true"]), .spring-bean-link:hover { background: var(--over); }
+.spring-row > span { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.spring-row strong, .spring-row small { line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spring-row strong { font-size: 12px; font-weight: 500; }
+.spring-method { flex: none; font-size: 11px; font-weight: 600; color: var(--i-blue); }
+.spring-method.GET { color: var(--good); }
+.spring-method.DELETE { color: var(--bad); }
+.spring-method.PATCH, .spring-method.PUT { color: var(--warn); }
+.spring-info { padding: 16px; overflow: auto; overflow-wrap: anywhere; }
+.spring-info h3, .spring-info h4 { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
+.spring-info h4 { margin-top: 18px; padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.spring-info p { color: var(--muted); padding: 9px 0; line-height: 1.55; }
+.spring-info code, .spring-annotation, .spring-preview { user-select: text; }
+.spring-annotation { margin: 9px 0; color: var(--warn); font-family: var(--mono); }
+.spring-annotation span { color: var(--muted); margin-left: 6px; font-family: var(--ui); }
+.spring-jump, .spring-source { display: inline-flex; align-items: center; gap: 4px; min-width: 0; text-align: left; word-break: break-word; overflow-wrap: anywhere; }
+.spring-jump { flex: none; align-self: flex-start; padding: 10px 12px 0; }
+.spring-dependency { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.spring-dependency p { padding: 2px 0; grid-column: 1 / -1; }
+.spring-bean-link { grid-column: 1 / -1; width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 8px; border-radius: 5px; }
+.spring-bean-link > span { color: var(--accent); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 65%; }
+.spring-bean-link > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spring-effective { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--border); padding: 7px 10px; border-radius: 6px; margin: 12px 0 7px; }
+.spring-info code { font-size: 12px; white-space: pre-wrap; }
+.spring-origins { list-style: none; margin: 0; padding: 0; }
+.spring-origins li { border-bottom: 1px solid var(--border); padding: 12px 0; }
+.spring-origins li:first-child small { color: var(--good); }
+.spring-origin { display: flex; align-items: baseline; gap: 9px; margin-bottom: 6px; }
+.spring-origin small { flex: none; }
+.spring-hidden, .spring-info em { color: var(--muted); display: inline-flex; align-items: center; gap: 5px; font-style: normal; }
+.spring-http { display: flex; flex-direction: column; flex: 1; gap: 10px; min-width: 0; min-height: 0; padding: 11px 12px 0; overflow: auto; }
+.spring-request, .spring-request-tabs, .spring-response-tabs { display: flex; gap: 6px; align-items: center; }
+.spring-request select.text { width: 98px; flex: none; padding-left: 7px; }
+.spring-request .spring-url { flex: 1; font-family: var(--mono); }
+.spring-request .button { flex: none; height: 28px; padding: 3px 10px; }
+.spring-preview { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.spring-params { display: flex; flex-direction: column; flex: none; gap: 5px; overflow: auto; max-height: 168px; }
+.spring-params > label { display: grid; align-items: center; grid-template-columns: 58px minmax(65px, 25%) minmax(65px, 1fr); gap: 6px; }
+.spring-params > label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spring-http .spring-payload { min-height: 74px; flex: none; height: 116px; max-height: 320px; font-family: var(--mono); white-space: pre; }
+.spring-response { flex: 1; min-height: 124px; display: flex; flex-direction: column; border-top: 1px solid var(--border); margin-top: 3px; }
+.spring-response-tabs { padding: 7px 0; flex-wrap: wrap; }
+.spring-response p { color: var(--muted); padding: 6px 0; }
+.spring-response p.bad { color: var(--bad); }
+.spring-response p.warn { color: var(--warn); }
+.spring-response pre { flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; line-height: 1.5; padding: 0 2px 10px; }
+@container (max-width: 580px) {
+  .spring-panels { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(87px, 30%) minmax(0, 1fr); }
+  .spring-list { border-bottom: 1px solid var(--border); border-right: 0; }
+  .spring-filter { min-height: 29px; }
+  .spring-environment .text { width: 105px; }
+  .spring-environment .spring-current { display: none; }
+  .spring-request { flex-wrap: wrap; }
+  .spring-request .spring-url { min-width: 110px; }
+  .spring-request select.text { width: 87px; }
+  .spring-work .segments button { padding-inline: 6px; }
+  .spring-work .work-toolbar { padding-inline: 6px; }
+}
+@container (max-width: 380px) {
+  .spring-request .spring-url { order: 1; flex-basis: 100%; }
+  .spring-work .segments { flex-wrap: wrap; justify-content: flex-start; }
+  .spring-environment { flex: none; }
+  .spring-work { overflow-y: auto; }
+  .spring-panels { min-height: 265px; }
+}

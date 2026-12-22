@@ -182,7 +182,8 @@ export default async function insight({ app, page, check, isMac, mod, file, open
       const line = [...document.querySelectorAll(".editor .cm-line")].find((l) => l.textContent.includes("this.name = name"));
       scroller.scrollTop += line.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     });
-    await page.locator(".cm-sticky", { hasText: "public class Order" }).waitFor();
+    // The outer header may already be present before the scroll is measured.
+    await page.locator(".cm-sticky code", { hasText: "public static class Item" }).waitFor();
     const kept = (await page.locator(".cm-sticky code").allInnerTexts()).map((text) => text.trim());
     assert.deepEqual(kept.slice(0, 2), ["public class Order {", "public static class Item {"]);
     await page.locator(".cm-sticky > div").nth(1).click();

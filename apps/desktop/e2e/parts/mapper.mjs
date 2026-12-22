@@ -65,7 +65,9 @@ export default async function mapper({ app, page, check, file, lines, mod, searc
     // A list that has just come up does not listen yet.
     await page.waitForTimeout(120);
     await page.keyboard.press("Enter");
-    await list.first().waitFor({ state: "detached" }).catch(() => {});
+    // Accepting a tag can open another list immediately. Observe the selected
+    // suggestion changing instead of waiting for the new list to disappear.
+    await page.waitForFunction((label) => document.querySelector(".cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel")?.textContent !== label, label);
   };
   const has = async (text) => {
     for (let i = 0; i < 50 && !(await lines()).includes(text); i++) await page.waitForTimeout(50);

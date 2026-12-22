@@ -251,7 +251,6 @@ fn nobody_commits_under_a_name_that_git_has_made_up() {
 
 #[test]
 fn reading_runs_nothing_that_a_repository_brings_along() {
-    use std::os::unix::fs::PermissionsExt;
     let place = Place::new();
     let repo = place.repository("trap");
     write(&repo, "a.txt", "a\n");
@@ -263,12 +262,15 @@ fn reading_runs_nothing_that_a_repository_brings_along() {
         place.root.path().join("sprung"),
         place.root.path().join("trap.sh"),
     );
-    std::fs::write(
-        &trap,
-        format!("#!/bin/sh\necho \"$@\" >> '{}'\n", sprung.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Git for Windows also runs shebang scripts with sh. Keep the script
+    // path in shell form and put the marker beside it, regardless of cwd.
+    std::fs::write(&trap, "#!/bin/sh\necho \"$@\" >> \"${0%/*}/sprung\"\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let trap = trap.to_string_lossy().replace('\\', "/");
     for name in [
         "core.fsmonitor",
         "core.pager",
@@ -277,7 +279,7 @@ fn reading_runs_nothing_that_a_repository_brings_along() {
         "diff.trap.textconv",
         "gpg.program",
     ] {
-        place.plain("trap", &["config", name, &trap.to_string_lossy()]);
+        place.plain("trap", &["config", name, &trap]);
     }
     place.plain("trap", &["config", "filter.trap.required", "true"]);
     place.plain("trap", &["config", "log.showSignature", "true"]);

@@ -4,4 +4,4 @@ export type SourceFolder = { path: string,
 /**
  * Relative to the project.
  */
-name: string, packages: Array<string>, };
+name: string, packages: Array<string>, resources: Array<string>, };

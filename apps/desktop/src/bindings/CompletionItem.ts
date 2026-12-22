@@ -14,4 +14,4 @@ detail: string, kind: CompletionKind,
 /**
  * May contain the placeholders `${}` and `${name}`.
  */
-insert: string, import: ImportEdit | null, };
+insert: string, replaceBefore?: number, import: ImportEdit | null, };

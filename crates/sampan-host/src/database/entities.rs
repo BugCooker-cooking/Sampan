@@ -1,11 +1,14 @@
 //! Java classes for the rows of tables, written the way the project does it.
 
-use crate::error::{HostError, Result};
+use crate::error::{ErrorCode, HostError, Result};
+use crate::files;
 use crate::project::Project;
+use crate::refactor::changes::Done;
 use sampan_database::entity::{self, EntityMapping, EntityStyle, class_name};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use ts_rs::TS;
 
 /// What fits a table in this project.
@@ -28,6 +31,7 @@ pub struct SourceFolder {
     /// Relative to the project.
     pub name: String,
     pub packages: Vec<String>,
+    pub resources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -39,9 +43,22 @@ pub struct EntityRequest {
     pub table: String,
     pub style: EntityStyle,
     pub folder: String,
+    #[ts(optional)]
+    pub mapper: Option<MapperTarget>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MapperTarget {
+    pub package: String,
+    /// Resource root belonging to the same module.
+    pub resources: String,
+    /// Folder below the resource root, with slash separators.
+    pub directory: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct EntityDraft {
@@ -178,6 +195,13 @@ impl Project {
                     .to_string_lossy()
                     .replace('\\', "/"),
                 packages,
+                resources: modules
+                    .get(*module)
+                    .into_iter()
+                    .flat_map(|m| m.resources.iter())
+                    .map(|r| r.dir.to_string_lossy().into_owned())
+                    .filter(|p| files::resolve(&self.root, p).is_ok())
+                    .collect(),
             }
         };
         Ok(EntityDefaults {
@@ -192,32 +216,100 @@ impl Project {
         })
     }
 
-    /// The class for a table, and where it belongs.
     pub fn entity_draft(&self, request: &EntityRequest) -> Result<EntityDraft> {
-        let connection = self.databases.get(&request.source)?;
-        let table = connection.table(self, &request.schema, &request.table)?;
-        let path = self.entity_path(&request.folder, &request.style)?;
-        Ok(EntityDraft {
-            text: entity::write(connection.kind, &request.schema, &table, &request.style),
-            exists: path.exists(),
-            path: path.to_string_lossy().into_owned(),
-        })
+        self.entity_files(request)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| HostError::invalid("missing entity"))
     }
 
-    fn entity_path(&self, folder: &str, style: &EntityStyle) -> Result<PathBuf> {
-        let is_name = |name: &str| {
-            let mut letters = name.chars();
-            letters
-                .next()
-                .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
-                && letters.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-        };
-        let parts: Vec<&str> = style.package.split('.').filter(|p| !p.is_empty()).collect();
-        if !is_name(&style.name) || !parts.iter().all(|p| is_name(p)) {
-            return Err(HostError::invalid("that is no name for a class"));
+    /// Resolve every destination while preparing the preview. A mapper can only
+    /// go into source and resource roots of the same module.
+    pub fn entity_files(&self, request: &EntityRequest) -> Result<Vec<EntityDraft>> {
+        let folder = files::resolve(&self.root, &request.folder)?;
+        let snapshot = self.snapshot();
+        let module = snapshot
+            .reactor
+            .modules
+            .iter()
+            .find(|m| m.sources.contains(&folder))
+            .ok_or_else(|| HostError::invalid("not a source folder"))?;
+        let style = &request.style;
+        if !entity::is_java_name(&style.name)
+            || matches!(
+                style.name.as_str(),
+                "var" | "yield" | "record" | "sealed" | "permits"
+            )
+            || !style.package.is_empty() && !style.package.split('.').all(entity::is_java_name)
+        {
+            return Err(HostError::invalid("invalid Java class or package name"));
         }
-        let folder = crate::files::resolve(&self.root, folder)?;
-        let package: PathBuf = parts.iter().collect();
-        Ok(folder.join(package).join(format!("{}.java", style.name)))
+        let connection = self.databases.get(&request.source)?;
+        let table = connection.table(self, &request.schema, &request.table)?;
+        if !entity::mapper::accepts(&table) {
+            return Err(HostError::invalid("missing or ambiguous column names"));
+        }
+        let planned = |path: PathBuf, text: String| -> Result<EntityDraft> {
+            let path = files::resolve(&self.root, &path.to_string_lossy())?;
+            Ok(EntityDraft {
+                text,
+                exists: path.exists(),
+                path: path.to_string_lossy().into_owned(),
+            })
+        };
+        let java = |package: &str, class: &str| {
+            folder
+                .join(package.split('.').collect::<PathBuf>())
+                .join(format!("{class}.java"))
+        };
+        let draft = planned(
+            java(&style.package, &style.name),
+            entity::write(connection.kind, &request.schema, &table, style),
+        )?;
+        let mut drafts = vec![draft];
+        if let Some(target) = &request.mapper {
+            let resources = files::resolve(&self.root, &target.resources)?;
+            if !module.resources.iter().any(|r| r.dir == resources) {
+                return Err(HostError::invalid("not a resource folder of this module"));
+            }
+            let mut xml = resources;
+            for part in target.directory.split('/').filter(|p| !p.is_empty()) {
+                if !part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '-'))
+                {
+                    return Err(HostError::invalid("invalid resource directory"));
+                }
+                xml.push(part);
+            }
+            let generated =
+                entity::mapper::write(connection.kind, &request.schema, &table, style, &target.package)
+                    .ok_or_else(|| HostError::invalid("invalid mapper package or column names"))?;
+            let class = format!("{}Mapper", style.name);
+            drafts.push(planned(java(&target.package, &class), generated.java)?);
+            drafts.push(planned(xml.join(format!("{class}.xml")), generated.xml)?);
+        }
+        Ok(drafts)
+    }
+
+    /// Rebuild from the current table. Never write a stale preview or client text.
+    pub fn create_entity_files(
+        self: &Arc<Self>,
+        request: &EntityRequest,
+        expected: &[EntityDraft],
+    ) -> Result<Done> {
+        let drafts = self.entity_files(request)?;
+        if drafts != expected || drafts.iter().any(|d| d.exists) {
+            return Err(HostError::new(
+                ErrorCode::Conflict,
+                "the table or output files changed",
+            ));
+        }
+        self.create_group(
+            drafts
+                .into_iter()
+                .map(|d| (PathBuf::from(d.path), d.text))
+                .collect(),
+        )
     }
 }

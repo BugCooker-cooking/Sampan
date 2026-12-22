@@ -1,17 +1,25 @@
 import { java } from "@codemirror/lang-java";
-import { ensureSyntaxTree, indentUnit } from "@codemirror/language";
+import { ensureSyntaxTree, indentUnit, language, syntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, type StateCommand } from "@codemirror/state";
 import { expect, test } from "vitest";
 import { blockEdge, completeStatement, extendSelection, glue, joinLines, moveStatement, selectAllOccurrences, shrinkSelection, sortLines, startLineBefore, toggleCase, unfinished, unselectOccurrence, widening } from "./moves";
 
+// Without an EditorView, publish the completed parse before the next command.
+// ensureSyntaxTree can finish parsing after the state's tree was captured.
+function parsed(state: EditorState): EditorState {
+  if (!state.facet(language)) return state;
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000);
+  expect(tree).not.toBeNull();
+  return syntaxTree(state) === tree ? state : state.update({}).state;
+}
+
 /** A text with `|` at the cursor, or two of them around the selection. */
-function given(text: string, language = true): EditorState {
+function given(text: string, useJava = true): EditorState {
   const [a = "", b = "", c] = text.split("|");
   const doc = a + b + (c ?? "");
   const selection = c === undefined ? EditorSelection.single(a.length) : EditorSelection.single(a.length, a.length + b.length);
-  const state = EditorState.create({ doc, selection, extensions: [language ? java() : [], indentUnit.of("    "), widening, EditorState.allowMultipleSelections.of(true)] });
-  ensureSyntaxTree(state, doc.length, 5000);
-  return state;
+  const state = EditorState.create({ doc, selection, extensions: [useJava ? java() : [], indentUnit.of("    "), widening, EditorState.allowMultipleSelections.of(true)] });
+  return parsed(state);
 }
 
 function shown(state: EditorState): string {
@@ -23,7 +31,7 @@ function after(state: EditorState, ...commands: StateCommand[]): EditorState {
   let now = state;
   for (const command of commands) {
     command({ state: now, dispatch: (tr) => (now = tr.state) });
-    ensureSyntaxTree(now, now.doc.length, 5000);
+    now = parsed(now);
   }
   return now;
 }

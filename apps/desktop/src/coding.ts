@@ -19,7 +19,7 @@ import { extensionOf } from "./host/platform";
 import { t } from "./i18n";
 import { optionsFor } from "./components/Members";
 import { applyEdits } from "./patch";
-import { startRename } from "./refactoring";
+import { findUnused, startRename, startRevision } from "./refactoring";
 import { isSql, kindOf } from "./sqlRuns";
 import { ask, get, type Pick, projectId, set, type Tab, toast } from "./state";
 
@@ -273,12 +273,17 @@ export const refactorThis: Act = onlyCode(async (tab, view) => {
   const at = view.state.selection.main.head;
   const items: Pick[] = [
     { label: t("actions.rename"), action: "rename", run: () => startRename(tab, view, at) },
+    { label: t("actions.changeSignature"), action: "changeSignature", run: () => startRevision("signature")(tab, view) },
+    { label: t("actions.moveClass"), action: "moveClass", run: () => startRevision("move")(tab, view) },
+    { label: t("actions.safeDelete"), action: "safeDelete", run: () => startRevision("delete")(tab, view) },
     { label: t("actions.extractVariable"), action: "extractVariable", separated: true, run: () => extract("variable")(tab, view) },
     { label: t("actions.extractConstant"), action: "extractConstant", run: () => extract("constant")(tab, view) },
     { label: t("actions.extractField"), action: "extractField", run: () => extract("field")(tab, view) },
     { label: t("actions.extractMethod"), action: "extractMethod", run: () => extract("method")(tab, view) },
     { label: t("actions.inline"), action: "inline", separated: true, run: () => inline(tab, view) },
     { label: t("actions.surround"), action: "surround", run: () => surround(tab, view) },
+    { label: t("revise.unusedFile"), separated: true, run: () => findUnused(tab.path) },
+    { label: t("actions.unused"), action: "unused", run: () => findUnused(null) },
   ];
   pick(view, items.map((item) => ({ ...item, icon: "refactor" })), { title: t("actions.refactorThis") });
 });

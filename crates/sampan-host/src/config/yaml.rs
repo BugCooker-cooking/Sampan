@@ -205,7 +205,7 @@ fn split_key(rest: &str) -> Option<(Range<usize>, Option<Range<usize>>)> {
 }
 
 /// A value up to the comment after it, if there is one.
-fn without_comment(value: &str) -> &str {
+pub(super) fn without_comment(value: &str) -> &str {
     let mut quote = None;
     let mut previous = ' ';
     for (i, c) in value.char_indices() {

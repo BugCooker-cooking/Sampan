@@ -26,7 +26,7 @@ use sampan_java::classfile::canonical;
 use sampan_java::types::{Found, TypeEntry, Types};
 use sampan_maven::{ClasspathKind, Coordinates, Module};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufReader;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -77,6 +77,7 @@ pub enum Again {
 /// A run of tests.
 pub struct TestRun {
     pub request: TestRequest,
+    related: Vec<TestRequest>,
     title: String,
     jobs: Vec<Job>,
     pub results: Mutex<Results>,
@@ -122,7 +123,7 @@ impl Project {
         launch: Option<Launch>,
     ) -> Result<RunInfo> {
         let (title, jobs) = self.jobs_of(&self.snapshot(), &request)?;
-        self.start_tests(title, request, jobs, debug, launch)
+        self.start_tests(title, request, jobs, debug, launch, Vec::new())
     }
 
     /// Runs tests as IDEA does from the gutter: with their configuration,
@@ -136,7 +137,63 @@ impl Project {
             }
             None => None,
         };
-        self.start_tests(title, request, jobs, debug, launch)
+        self.start_tests(title, request, jobs, debug, launch, Vec::new())
+    }
+
+    /// Explicitly selected methods from the change review. Keep module
+    /// boundaries even when the same test class appears more than once.
+    pub(crate) fn related_tests(
+        self: &Arc<Self>,
+        selection: Vec<TestRequest>,
+        debug: bool,
+    ) -> Result<RunInfo> {
+        let snapshot = self.snapshot();
+        let mut groups = BTreeMap::<PathBuf, TestRequest>::new();
+        let invalid = || HostError::invalid("the selected tests are no longer available");
+        if selection.is_empty() || selection.len() > 100 {
+            return Err(invalid());
+        }
+        for group in &selection {
+            let path = crate::files::resolve(&self.root, &group.path)?;
+            let module = snapshot.reactor.module_of(&path).ok_or_else(invalid)?;
+            if Part::of(module, &path) != Part::Tests || group.tests.is_empty() || group.tests.len() > 100 {
+                return Err(invalid());
+            }
+            let file = crate::files::read(&path)?;
+            let marks = find::marks(&Document::new(&snapshot, &path, file.text, true));
+            let request = groups.entry(module.dir.clone()).or_insert_with(|| TestRequest {
+                path: group.path.clone(),
+                tests: vec![],
+            });
+            for test in &group.tests {
+                if test.method.is_empty()
+                    || !marks.iter().any(|m| {
+                        m.method == test.method && m.class_name == test.class_name && m.params == test.params
+                    })
+                {
+                    return Err(invalid());
+                }
+                if !request.tests.contains(test) {
+                    request.tests.push(test.clone());
+                }
+            }
+        }
+        let mut jobs = vec![];
+        let mut combined = TestRequest {
+            path: self.root.to_string_lossy().into_owned(),
+            tests: vec![],
+        };
+        for request in groups.into_values() {
+            jobs.extend(self.job_for(&snapshot, &request)?.1);
+            combined.tests.extend(request.tests);
+        }
+        let first = combined.tests.first().ok_or_else(invalid)?;
+        let name = first.class_name.rsplit(['.', '$']).next().unwrap_or_default();
+        let mut title = format!("{name}.{}", first.method);
+        if combined.tests.len() > 1 {
+            title += &format!(" +{}", combined.tests.len() - 1);
+        }
+        self.start_tests(title, combined, jobs, debug, None, selection)
     }
 
     fn jobs_of(&self, snapshot: &Snapshot, request: &TestRequest) -> Result<(String, Vec<Job>)> {
@@ -169,6 +226,9 @@ impl Project {
             ..l
         });
         let wanted = match what {
+            Again::Everything if !before.related.is_empty() => {
+                return self.related_tests(before.related.clone(), debug);
+            }
             Again::Everything => return self.run_tests_with(request, debug, before.launch.clone()),
             Again::Failed => before.results.lock().failed(),
             Again::Node { id } => {
@@ -217,7 +277,7 @@ impl Project {
         if jobs.is_empty() {
             return Err(HostError::not_found("a test that has failed"));
         }
-        self.start_tests(title, request, jobs, debug, options)
+        self.start_tests(title, request, jobs, debug, options, Vec::new())
     }
 
     /// The file with a class that was tested.
@@ -350,6 +410,7 @@ impl Project {
         jobs: Vec<Job>,
         debug: bool,
         launch: Option<Launch>,
+        related: Vec<TestRequest>,
     ) -> Result<RunInfo> {
         // A configuration gives the run its name.
         let title = match launch.as_ref().map(|l| l.name.as_str()) {
@@ -366,6 +427,7 @@ impl Project {
         let names: Vec<String> = jobs.iter().map(name).collect();
         let tests = Arc::new(TestRun {
             request,
+            related,
             title: title.clone(),
             jobs,
             results: Mutex::new(Results::new(&names)),

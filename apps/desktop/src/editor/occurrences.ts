@@ -18,6 +18,14 @@ const field = StateField.define<DecorationSet>({
   update(marks, tr) {
     // What one types can change what everything means.
     let next = tr.docChanged ? Decoration.none : marks;
+    // Drop the old highlight as the caret leaves it. Removing it later
+    // would detach the element under a pending debugger hover.
+    if (tr.selection && next.size) {
+      const { main, ranges } = tr.selection;
+      let inside = false;
+      if (main.empty && ranges.length === 1) next.between(main.head, main.head, () => { inside = true; });
+      if (!inside) next = Decoration.none;
+    }
     for (const effect of tr.effects) {
       if (effect.is(setOccurrences)) next = Decoration.set(effect.value.map((o) => (o.isWrite ? written : read).range(o.from, o.to)), true);
     }
@@ -55,11 +63,7 @@ class Follower {
   }
 
   update(update: ViewUpdate): void {
-    if (update.docChanged) return this.schedule();
-    if (!update.selectionSet) return;
-    const { main } = update.state.selection;
-    const isInside = main.empty && occurrencesOf(this.view).some(({ from, to }) => from <= main.head && main.head <= to);
-    if (!isInside) this.schedule();
+    if ((update.docChanged || update.selectionSet) && !update.state.field(field).size) this.schedule();
   }
 
   destroy(): void {

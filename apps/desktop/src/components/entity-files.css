@@ -1,0 +1,11 @@
+.entity-files { grid-template-columns: minmax(190px, 31%) minmax(0, 1fr); gap: 14px; }
+.entity-files > fieldset { min-width: 0; margin: 0; border: 0; padding: 0 8px 0 0; overflow-y: auto; }
+.entity-files .form-field { margin: 0 0 8px; }
+.entity-files .check { display: flex; align-items: center; gap: 5px; margin: 7px 0; }
+.entity-files small { display: block; margin: 5px 0; color: var(--muted); line-height: 1.5; }
+.entity-files-list { display: flex; gap: 4px; margin-bottom: 8px; }
+.entity-files-list button { display: flex; align-items: center; min-width: 0; padding: 5px 7px; gap: 4px; font-size: 12px; border-radius: 6px; }
+.entity-files-list button:hover { background: var(--over); }
+.entity-files-list button[aria-pressed=true] { background: var(--selected); }
+.entity-files-list span, .entity-files .db-path span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.entity-files .db-code[aria-busy=true] { opacity: 0.6; }

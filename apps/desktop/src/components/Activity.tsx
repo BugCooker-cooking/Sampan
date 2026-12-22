@@ -3,20 +3,25 @@ import { useState } from "react";
 import {
   markReviewed, reviewNext, setFollowing, shareable, shareLocation, showLocation, startActivity, stopActivity, useActivity, useAgentPrograms,
 } from "../activity";
+import { build } from "../running";
+import { showReviewImpact } from "../hierarchy";
+import { call } from "../host/api";
 import { reviewed } from "../activityModel";
 import type { Activity } from "../bindings/Activity";
 import type { ActivityFile } from "../bindings/ActivityFile";
 import type { ActivityKind } from "../bindings/ActivityKind";
 import { baseName, folderOf, relativePath } from "../host/platform";
-import { useT } from "../i18n";
+import { t, useT } from "../i18n";
 import {
   ArrowUpRight, Check, ChevronRight, Circle, CircleCheck, CircleDot, Console, DiffFile, EditFile, Eye, EyeOff, Filter, History,
-  type Icon, Info, Locate, Send, Sparkles, Spinner, Stop, Trash, X,
+  Copy, Hammer, HierarchyTool, type Icon, Info, Locate, Send, Sparkles, Spinner, Stop, Trash, X,
 } from "../icons";
-import { report, set, useStore } from "../state";
+import { get, projectId, report, set, toast, useStore } from "../state";
 import { Empty, FileIcon, IconButton, Rows } from "./common";
 import { Hide } from "./Hide";
+import { Segments } from "./Modal";
 import { PanelHeader } from "./PanelHeader";
+import { ReviewAll } from "./ReviewActions";
 import "./Activity.css";
 
 const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
@@ -24,19 +29,24 @@ const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles
 function Launcher() {
   const t = useT();
   const pending = useActivity((s) => s.pending);
+  const projectEdits = useActivity((s) => s.projectEdits);
   const loading = useStore((s) => s.project?.loading);
   const programs = useAgentPrograms();
-  const settings = () => set({ dialog: { kind: "settings", plugins: true } });
+  const settings = () => set({ dialog: { kind: "settings", section: "plugins" } });
   if (pending || loading) return <Empty icon={Spinner} spin>{t(pending ? "activity.starting" : "status.loading")}</Empty>;
   return (
     <div className="activity-launch">
       <p>{t("activity.intro")}</p>
+      <Segments label={t("activity.permissions")} value={projectEdits ? "edit" : "inherit"}
+        choices={[["edit", t("activity.editProject")], ["inherit", t("activity.inherit")]]}
+        onChange={(mode) => useActivity.setState({ projectEdits: mode === "edit" })} />
       {starts.map(([kind, Icon]) => {
         const path = kind === "codex" || kind === "claude" ? programs?.[kind] : undefined;
+        const hint = projectEdits && (kind === "codex" || kind === "claude") ? t(`activity.edit.${kind}`) : t(`activity.hint.${kind}`);
         return <button key={kind} type="button" data-launch={kind} title={path ?? undefined}
           onClick={() => path === null ? settings() : void startActivity(kind)}>
           <Icon className={kind === "claude" ? "tone-orange" : "tone-accent"} size={18} />
-          <span>{t(`activity.${kind}`)}<small>{t(path === null ? "activity.chooseProgram" : `activity.hint.${kind}`)}</small></span>
+          <span>{t(`activity.${kind}`)}<small>{path === null ? t("activity.chooseProgram") : hint}</small></span>
           <ChevronRight />
         </button>;
       })}
@@ -97,9 +107,35 @@ function Counts({ added, removed }: { added: number; removed: number }) {
   return <span className="activity-counts"><span>+{added}</span><span>−{removed}</span></span>;
 }
 
+function WriteHelp({ kind, root }: { kind: ActivityKind; root: string }) {
+  const t = useT();
+  return (
+    <details className="activity-write-help">
+      <summary className="link">{t("activity.writeHelp")}</summary>
+      <p>{t("activity.writeRoot")}</p>
+      <code>{root}</code>
+      <p>{t(kind === "codex" || kind === "claude" ? "activity.writePreset" : "activity.writeExternal")}</p>
+      <p>{t("activity.writeAccess")}</p>
+    </details>
+  );
+}
+
+async function previewFailures() {
+  const { failureDraft } = await import("../editor/diagnostics");
+  const project = projectId();
+  const run = get().runs.filter((r) => r.tests && r.state === "exited").at(-1);
+  const tree = run && await call("tests.tree", { project, run: run.id });
+  if (project !== projectId()) return;
+  const draft = failureDraft(get().project?.root ?? "", get().problems, tree?.nodes ?? []);
+  if (draft) set({ dialog: { kind: "failures", text: draft } });
+  else toast(t("review.noDiagnostics"));
+}
+
 function Files({ state }: { state: Activity }) {
   const t = useT();
   const [unseen, filter] = useState(false);
+  const building = useStore((s) => s.building);
+  const hasReport = useStore((s) => s.problems.some((p) => p.severity === "error") || s.runs.some((r) => r.tests && r.state === "exited"));
   const active = useStore((s) => s.tabs.find((x) => x.id === s.active)?.path);
   const root = useStore((s) => s.project?.root ?? "");
   const seen = useActivity((s) => s.seen);
@@ -112,11 +148,17 @@ function Files({ state }: { state: Activity }) {
       <div className="activity-summary" title={t("activity.scope")}>
         <strong>{t("activity.files", { count: files.length })}</strong>
         {files.length > 0 && <Counts added={sum("added")} removed={sum("removed")} />}
-        <div className="tools"><IconButton icon={Filter} active={unseen} label={t("activity.onlyUnseen", { count: todo.length })} onClick={() => filter(!unseen)} /></div>
+        <div className="tools">
+          {files.length > 0 && <IconButton icon={Hammer} label={t("actions.build")} disabled={building} onClick={() => void build().catch(report)} />}
+          {files.some((f) => f.path.endsWith(".java") && f.kind !== "deleted") && <IconButton icon={HierarchyTool} label={t("review.analyze")} onClick={() => void showReviewImpact().catch(report)} />}
+          {hasReport && <IconButton icon={Copy} label={t("review.diagnostics")} onClick={() => void previewFailures().catch(report)} />}
+          <IconButton icon={Filter} active={unseen} label={t("activity.onlyUnseen", { count: todo.length })} onClick={() => filter(!unseen)} />
+        </div>
       </div>
+      {files.length > 0 && <ReviewAll state={state} />}
       <Rows<ActivityFile> items={list} className="activity-files" height={48}
         selected={list.findIndex((file) => file.path === active)}
-        empty={<Empty icon={files.length > 0 ? CircleCheck : DiffFile}>{t(files.length ? "activity.allSeen" : state.running ? "activity.waiting" : "activity.empty")}</Empty>}
+        empty={<Empty icon={files.length ? CircleCheck : DiffFile}>{t(files.length ? "activity.allSeen" : state.running ? "activity.waiting" : "activity.empty")}</Empty>}
         render={(file, _, style) => {
           const { path, kind } = file;
           const checked = reviewed(seen, file);
@@ -138,6 +180,7 @@ function Files({ state }: { state: Activity }) {
           );
         }}
       />
+      <WriteHelp kind={state.kind} root={root} />
       {state.skipped > 0 && <p className="activity-skipped" title={t("activity.limits")}>{t("activity.skipped", { count: state.skipped })}</p>}
     </>
   );

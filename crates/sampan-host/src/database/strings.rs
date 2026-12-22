@@ -98,10 +98,17 @@ fn constant<'t>(name: &str, from: Node<'t>, text: &str) -> Option<Node<'t>> {
 }
 
 /// Adds what an expression says. Parts that are only known at run time are left out.
-fn add(node: Node, text: &str, is_here: bool, depth: u32, bits: &mut Vec<Bit>) {
-    if depth > 40 {
-        return;
+fn add(node: Node, text: &str, is_here: bool, depth: u32, bits: &mut Vec<Bit>, budget: &mut usize) -> bool {
+    let cost = if node.kind() == "string_literal" {
+        node.byte_range().len()
+    } else {
+        1
+    };
+    if depth > 40 || *budget < cost || bits.len() > 8192 {
+        return false;
     }
+    *budget -= cost;
+    let mut complete = !node.has_error();
     match node.kind() {
         "string_literal" => {
             let from = bits.len();
@@ -116,29 +123,36 @@ fn add(node: Node, text: &str, is_here: bool, depth: u32, bits: &mut Vec<Bit>) {
             }
         }
         "binary_expression" => {
+            complete &= node
+                .child_by_field_name("operator")
+                .is_some_and(|op| text_of(op, text) == "+");
             for side in ["left", "right"] {
                 if let Some(side) = node.child_by_field_name(side) {
-                    add(side, text, is_here, depth + 1, bits);
+                    complete &= add(side, text, is_here, depth + 1, bits, budget);
                 }
             }
         }
         "parenthesized_expression" => {
-            children(node).for_each(|c| add(c, text, is_here, depth + 1, bits));
+            for child in children(node).filter(|c| !c.is_extra()) {
+                complete &= add(child, text, is_here, depth + 1, bits, budget);
+            }
         }
         // MyBatis puts a space between them.
         "element_value_array_initializer" | "array_initializer" => {
-            for part in children(node) {
-                add(part, text, is_here, depth + 1, bits);
+            for part in children(node).filter(|c| !c.is_extra()) {
+                complete &= add(part, text, is_here, depth + 1, bits, budget);
                 bits.push(Bit::Other(" ".to_owned()));
             }
         }
         "identifier" => {
-            if let Some(value) = constant(text_of(node, text), node, text) {
-                add(value, text, false, depth + 1, bits);
-            }
+            let Some(value) = constant(text_of(node, text), node, text) else {
+                return false;
+            };
+            complete &= add(value, text, false, depth + 1, bits, budget);
         }
-        _ => {}
+        _ => return false,
     }
+    complete
 }
 
 /// The value of an annotation, with or without its name.
@@ -194,7 +208,8 @@ pub(super) fn statement_at(document: &Document, graph: Graph, offset: usize) -> 
         return None;
     }
     let mut bits = Vec::new();
-    add(value_of(node, text)?, text, true, 0, &mut bits);
+    let mut budget = 128 * 1024;
+    add(value_of(node, text)?, text, true, 0, &mut bits, &mut budget);
     let piece = Piece::of_bits(text, &bits, offset)?;
     let mut owner = node;
     while owner.kind() != "method_declaration" {
@@ -216,6 +231,85 @@ pub(super) fn statement_at(document: &Document, graph: Graph, offset: usize) -> 
             .map(|n| text_of(n, text).to_uppercase())
             .unwrap_or_default(),
     })
+}
+
+pub(super) struct Annotated {
+    pub at: Range<usize>,
+    pub piece: Piece,
+    pub complete: bool,
+    pub mapper: String,
+    pub method: Option<Found>,
+    pub name: String,
+    pub verb: String,
+}
+
+/// Find only mapper annotations, without reparsing the document per method.
+/// An unknown constant means the SQL is incomplete, even if the rest is valid.
+pub(super) fn annotations(document: &Document, graph: Graph) -> Vec<Annotated> {
+    let mut result = Vec::new();
+    let mut stack = vec![document.tree.root_node()];
+    let text = &document.text;
+    let mut budget = 512 * 1024;
+    while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "block" | "constructor_body") {
+            continue;
+        }
+        if node.kind() != "annotation" {
+            stack.extend(children(node));
+            continue;
+        }
+        if !is_statement(node, document) {
+            continue;
+        }
+        let mut parent = node.parent();
+        while let Some(outer) = parent {
+            if outer.kind() == "method_declaration" {
+                break;
+            }
+            parent = outer.parent();
+        }
+        let Some(method_node) = parent else {
+            continue;
+        };
+        let Some(name) = method_node.child_by_field_name("name") else {
+            continue;
+        };
+        let Some(value) = value_of(node, text) else {
+            continue;
+        };
+        let mapper = document.analysis().enclosing_type(method_node);
+        let found = graph
+            .methods(&TypeRef::new(mapper.clone()), text_of(name, text))
+            .into_iter()
+            .find(|m| m.member().span.offset as usize == name.start_byte());
+        let at = node.start_byte();
+        let mut bits = vec![Bit::Here(at..at)];
+        let complete = add(value, text, true, 0, &mut bits, &mut budget);
+        let Some(piece) = Piece::of_bits(text, &bits, at) else {
+            continue;
+        };
+        let Some(verb) = node.child_by_field_name("name") else {
+            continue;
+        };
+        result.push(Annotated {
+            at: node.start_byte()..method_node.end_byte(),
+            piece,
+            complete,
+            mapper,
+            method: found,
+            name: text_of(name, text).to_owned(),
+            verb: text_of(verb, text)
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_uppercase(),
+        });
+        if result.len() == 256 || budget == 0 {
+            break;
+        }
+    }
+    result.sort_by_key(|s| s.at.start);
+    result
 }
 
 #[cfg(test)]

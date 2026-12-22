@@ -121,6 +121,8 @@ pub enum Goal {
     /// tests of the module, if they have been compiled before, and everything
     /// that is broken already and may be fine now.
     Check(PartId),
+    /// Compile one entry point in a folder without a build descriptor.
+    Source { root: PathBuf, path: PathBuf },
 }
 
 /// What is known about the last build of a part. Saved next to the classes.
@@ -277,6 +279,84 @@ impl Builder {
         out
     }
 
+    /// A plain folder uses the same local jars as the Java index. Give each
+    /// entry file its own output so different examples can reuse class names.
+    pub(crate) fn source_classpath(&self, snapshot: &Snapshot, path: &Path) -> Vec<PathBuf> {
+        let output = self
+            .output
+            .join("sources")
+            .join(folder_name(path))
+            .join("classes");
+        std::iter::once(output)
+            .chain(
+                snapshot
+                    .index
+                    .files()
+                    .filter(|p| p.extension().is_some_and(|e| e == "jar"))
+                    .map(|p| p.to_path_buf()),
+            )
+            .collect()
+    }
+
+    fn build_source(
+        &self,
+        snapshot: &Snapshot,
+        jdk: &Jdk,
+        root: &Path,
+        path: &Path,
+        language: &str,
+    ) -> Result<BuildReport> {
+        let start = Instant::now();
+        let unit = snapshot
+            .index
+            .unit(path)
+            .ok_or_else(|| HostError::not_found(path.display()))?;
+        let classpath = self.source_classpath(snapshot, path);
+        let (classes, jars) = classpath.split_first().expect("the output is always first");
+        let dir = classes.parent().expect("the output belongs to the cache");
+        std::fs::create_dir_all(dir)?;
+        // Let javac find only sources referenced by this file. The declared
+        // package must agree with the directories before we use a source root.
+        let mut source_root = path.parent();
+        for name in unit.package.split('.').rev().filter(|name| !name.is_empty()) {
+            source_root = source_root
+                .filter(|p| p.file_name().is_some_and(|n| n == name))
+                .and_then(Path::parent);
+        }
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty)?;
+        let source_root = source_root.filter(|p| p.starts_with(root)).unwrap_or(&empty);
+        let cp = if jars.is_empty() {
+            empty.clone().into_os_string()
+        } else {
+            std::env::join_paths(jars).map_err(|e| HostError::invalid(e.to_string()))?
+        };
+        let args = vec![
+            "-g".into(),
+            "-parameters".into(),
+            "-proc:none".into(),
+            "-encoding".into(),
+            crate::files::read(path)?.encoding,
+            "-sourcepath".into(),
+            source_root.to_string_lossy().into_owned(),
+            "-cp".into(),
+            cp.to_string_lossy().into_owned(),
+        ];
+        let output = invoke_javac(jdk, language, dir, root, path, args, &[path.to_path_buf()])?;
+        if output.ok {
+            if classes.exists() {
+                std::fs::remove_dir_all(classes)?;
+            }
+            std::fs::rename(output.temp.path(), classes)?;
+        }
+        Ok(BuildReport {
+            ok: output.ok,
+            problems: output.problems,
+            compiled: 1,
+            millis: start.elapsed().as_millis() as u32,
+        })
+    }
+
     /// All problems that are known.
     pub fn problems(&self, reactor: &Reactor) -> Vec<Problem> {
         let parts = reactor
@@ -296,6 +376,9 @@ impl Builder {
             .jdk
             .as_ref()
             .ok_or_else(|| HostError::new(ErrorCode::NoJdk, "no JDK is installed"))?;
+        if let Goal::Source { root, path } = &goal {
+            return self.build_source(snapshot, jdk, root, path, language);
+        }
         let reactor = &snapshot.reactor;
         let needed = with_dependencies(reactor, self.parts_for(reactor, goal));
         let missing: BTreeSet<String> = needed
@@ -349,6 +432,7 @@ impl Builder {
             Goal::Project => all(Part::Main).chain(all(Part::Tests)).collect(),
             Goal::Main => all(Part::Main).collect(),
             Goal::Parts(parts) => parts,
+            Goal::Source { .. } => unreachable!("a standalone source has no module parts"),
             Goal::Check((id, part)) => {
                 let mut parts = vec![(id, part)];
                 if !self
@@ -785,13 +869,13 @@ fn filter(text: &str, properties: &HashMap<String, String>, at_only: bool) -> St
     if at_only { text } else { replace(&text, "${", "}") }
 }
 
-struct Patterns {
+pub(crate) struct Patterns {
     includes: Vec<regex::Regex>,
     excludes: Vec<regex::Regex>,
 }
 
 impl Patterns {
-    fn new(includes: &[String], excludes: &[String]) -> Self {
+    pub(crate) fn new(includes: &[String], excludes: &[String]) -> Self {
         let compile = |list: &[String]| {
             list.iter()
                 .filter_map(|p| regex::Regex::new(&ant_pattern(p)).ok())
@@ -803,7 +887,7 @@ impl Patterns {
         }
     }
 
-    fn accept(&self, path: &str) -> bool {
+    pub(crate) fn accept(&self, path: &str) -> bool {
         (self.includes.is_empty() || self.includes.iter().any(|p| p.is_match(path)))
             && !self.excludes.iter().any(|p| p.is_match(path))
     }
@@ -880,7 +964,6 @@ struct JavacOutput {
 
 fn run_javac(setup: &Setup, sources: &[PathBuf]) -> Result<JavacOutput> {
     let (m, dir) = (setup.module, &setup.dir);
-    let temp = tempfile::Builder::new().prefix("javac-").tempdir_in(dir)?;
     let generated = dir.join("generated");
     let no_sources = dir.join("no-sources");
     std::fs::create_dir_all(&generated)?;
@@ -891,8 +974,6 @@ fn run_javac(setup: &Setup, sources: &[PathBuf]) -> Result<JavacOutput> {
     let mut args: Vec<String> = setup.options.clone();
     let path = |p: &Path| p.to_string_lossy().into_owned();
     args.extend([
-        "-d".into(),
-        path(temp.path()),
         "-s".into(),
         path(&generated),
         "-sourcepath".into(),
@@ -905,16 +986,30 @@ fn run_javac(setup: &Setup, sources: &[PathBuf]) -> Result<JavacOutput> {
             join(&m.compiler.processor_path).map_err(bad_path)?,
         ]);
     }
-    args.extend(sources.iter().map(|s| path(s)));
+    invoke_javac(setup.jdk, setup.language, dir, &m.dir, &m.pom, args, sources)
+}
+
+fn invoke_javac(
+    jdk: &Jdk,
+    language: &str,
+    dir: &Path,
+    cwd: &Path,
+    fallback: &Path,
+    mut args: Vec<String>,
+    sources: &[PathBuf],
+) -> Result<JavacOutput> {
+    let temp = tempfile::Builder::new().prefix("javac-").tempdir_in(dir)?;
+    args.extend(["-d".into(), temp.path().to_string_lossy().into_owned()]);
+    args.extend(sources.iter().map(|s| s.to_string_lossy().into_owned()));
     let list = dir.join("javac.args");
     std::fs::write(
         &list,
         args.iter().map(|a| quote(a)).collect::<Vec<_>>().join("\n"),
     )?;
 
-    let mut command = Command::new(setup.jdk.javac());
+    let mut command = Command::new(jdk.javac());
     command.args([
-        &format!("-J-Duser.language={}", setup.language),
+        &format!("-J-Duser.language={language}"),
         "-J-Dfile.encoding=UTF-8",
         "-J-Dstderr.encoding=UTF-8",
         "-J-Dsun.stderr.encoding=UTF-8",
@@ -925,7 +1020,7 @@ fn run_javac(setup: &Setup, sources: &[PathBuf]) -> Result<JavacOutput> {
         // The optimising compiler costs more time than it saves here.
         command.arg("-J-XX:TieredStopAtLevel=1");
     }
-    command.arg(format!("@{}", list.display())).current_dir(&m.dir);
+    command.arg(format!("@{}", list.display())).current_dir(cwd);
     crate::run::no_window(&mut command);
     let output = command.output()?;
     let text = String::from_utf8_lossy(&output.stderr);
@@ -942,7 +1037,7 @@ fn run_javac(setup: &Setup, sources: &[PathBuf]) -> Result<JavacOutput> {
         });
     }
     for p in problems.iter_mut().filter(|p| p.path.is_empty()) {
-        p.path = path(&m.pom);
+        p.path = fallback.to_string_lossy().into_owned();
     }
     Ok(JavacOutput { ok, problems, temp })
 }

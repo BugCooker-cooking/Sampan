@@ -15,6 +15,7 @@ import { undoRefactoring } from "../refactoring";
 import { isSql } from "../sqlRuns";
 import { get, set, type Tab } from "../state";
 import { blameSupport } from "./blame";
+import { reviewGutter } from "./reviewGutter";
 import { changeBars } from "./changes";
 import { conflictSupport } from "./conflicts";
 import { debugSupport } from "./debug";
@@ -104,7 +105,7 @@ export function extensionsFor(tab: Tab, text: string, language: Extension): Exte
     isJava(tab.path, tab.libraryType) ? debugSupport(tab) : lineNumbers(),
     // The other side would not fold with it, and shows what has changed.
     tab.comparison ? [] : folding,
-    tab.comparison || tab.libraryType ? [] : changeBars(tab),
+    tab.comparison || tab.libraryType || tab.table || tab.bundle ? [] : [changeBars(tab), reviewGutter(tab)],
     highlightSpecialChars(),
     whitespace,
     indentGuides,

@@ -5,6 +5,8 @@
 .activity-launch p, .activity-skipped { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .activity-launch p { padding: 12px 8px; }
 .activity-launch p:last-child { margin-top: 8px; border-top: 1px solid var(--border); }
+.activity-launch .segments { display: flex; width: calc(100% - 16px); margin: 0 8px 6px; }
+.activity-launch .segments button { flex: 1; padding: 4px; font-size: 12px; }
 .activity-launch > button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 7px; font-weight: 550; text-align: left; }
 .activity-launch > button:hover, .activity-location:hover, .activity-resume:hover { background: var(--hover); }
 .activity-launch button > :last-child { margin-left: auto; color: var(--faint); }
@@ -31,11 +33,17 @@
 .activity-shared .icon-button { margin-left: auto; }
 .activity-resume { flex: none; padding: 7px 12px; color: var(--muted); background: var(--well); }
 .activity-resume span { margin-left: auto; color: var(--accent); }
-.activity-summary { flex: none; min-height: 34px; gap: 10px; padding: 0 7px 0 14px; }
+.activity-summary { flex: none; min-height: 34px; gap: 6px; padding: 0 7px 0 12px; white-space: nowrap; flex-wrap: wrap; }
+.activity-summary .tools { margin-left: auto; gap: 0; }
+.activity-summary .icon-button { width: 24px; }
 .activity-counts { display: inline-flex; flex: none; gap: 6px; font: 11.5px var(--mono); }
 .activity-counts > :first-child { color: var(--good); }
 .activity-counts > :last-child { color: var(--bad); }
 .activity-files { min-height: 0; }
+.activity-write-help { flex: none; padding: 7px 13px; max-height: 42%; overflow: auto; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.5; color: var(--muted); }
+.activity-write-help summary { cursor: pointer; }
+.activity-write-help p { margin-top: 8px; text-align: left; }
+.activity-write-help code { display: block; margin-top: 4px; text-align: left; overflow-wrap: anywhere; user-select: text; font: 11.5px/1.5 var(--mono); color: var(--text); }
 .activity-file { gap: 0; padding: 0 3px 0 9px; }
 .activity-review { display: flex; flex: 1; height: 100%; align-items: center; gap: 8px; min-width: 0; padding-right: 5px; text-align: left; }
 .activity-filename { flex: 1; min-width: 0; }
@@ -56,6 +64,9 @@
   .activity-restart .button { height: auto; padding: 4px; white-space: normal; }
 }
 @media (max-height: 650px) {
+  .activity-write-help { padding: 4px 9px; max-height: 32%; }
+  .activity-launch > button { padding-block: 6px; }
+  .activity-launch p { padding-block: 8px; }
   .activity-agent { padding: 4px 9px; }
   .activity-progress { margin: 2px 0 3px; }
   .activity-location { padding: 2px 0; }

@@ -146,3 +146,35 @@ fn limits_depth_and_reports_partial_results() {
     assert_eq!(result["paths"].as_array().unwrap().len(), 1);
     assert_eq!(result["paths"][0]["target"]["url"], "/near");
 }
+
+#[test]
+fn review_joins_multiple_changed_methods_once_and_rejects_stale_text() {
+    let w = world();
+    w.call("activity.start", json!({"kind":"watch"})).unwrap();
+    let changed = BILLING
+        .replace("return cost;", "return cost + 2;")
+        .replace("n > 1", "n > 2")
+        .replace('\n', "\r\n");
+    std::fs::write(w.path(PATH), &changed).unwrap();
+    let state = w.call("activity.stop", json!({"session":1})).unwrap();
+    // Refresh the index in the same order as an editor save or watcher.
+    let mut w = w;
+    let filename = w.path(PATH);
+    w.wait(|e| matches!(e,sampan_host::Event::FilesChanged {paths,..} if paths.contains(&filename)));
+    let args = json!({"session":1,"revision":state["revision"]});
+    let result = w.call("activity.impact", args.clone()).unwrap();
+    assert_eq!(result["outdated"], false);
+    let paths = result["paths"].as_array().unwrap();
+    assert_eq!(
+        paths.iter().filter(|p| p["target"]["kind"] == "test").count(),
+        1,
+        "{result}"
+    );
+    assert_eq!(
+        paths.iter().filter(|p| p["target"]["url"] == "/api/cart").count(),
+        1
+    );
+    assert!(!paths.iter().any(|p| p["target"]["url"] == "/api/card"));
+    std::fs::write(w.path(PATH), changed.replace("cost + 2", "cost + 3")).unwrap();
+    assert_eq!(w.call("activity.impact", args).unwrap()["outdated"], true);
+}

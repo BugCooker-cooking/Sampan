@@ -314,9 +314,19 @@ export async function swapCode(runs = [debug().active]): Promise<void> {
   }
 }
 
-/** The programs that could use the code that was just compiled. */
-export const swapEverywhere = () =>
-  swapCode(Object.values(debug().sessions).filter((s) => !s.state.status.ended && s.state.outdated > 0).map((s) => s.state.run));
+/** The build reply can arrive before the event that updates the toolbar.
+ * Read the post-build count from the host before deciding which VMs to update. */
+export async function swapEverywhere(): Promise<void> {
+  const project = projectId();
+  for (const { state } of Object.values(debug().sessions)) {
+    if (state.project !== project || state.status.ended) continue;
+    const current = await call("debug.state", { run: state.run }).catch(reportUnlessGone);
+    if (project !== projectId()) return;
+    if (current && current.project === project && !current.status.ended && current.outdated > 0) {
+      await swapCode([current.run]).catch(reportUnlessGone);
+    }
+  }
+}
 
 // ---- breakpoints -----------------------------------------------------------------------
 
@@ -374,9 +384,12 @@ export async function attach(address: string): Promise<void> {
 /** After the window was opened again: programs that are still being debugged. */
 export async function findSessions(): Promise<void> {
   const project = projectId();
-  settingsChanged(await call("debug.settings", { project }));
+  const settings = await call("debug.settings", { project });
+  if (project !== projectId()) return;
+  settingsChanged(settings);
   for (const run of get().runs.filter((r) => r.debug && r.state !== "exited")) {
     const state = await call("debug.state", { run: run.id }).catch(() => null);
+    if (project !== projectId()) return;
     if (state) stateChanged(state);
   }
 }

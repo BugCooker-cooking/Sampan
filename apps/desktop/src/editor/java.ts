@@ -1,9 +1,10 @@
 // What the editor can do with Java: completion, documentation and links.
 
-import { type Completion, type CompletionContext, type CompletionResult, type CompletionSource, insertCompletionText, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { acceptCompletion, closeCompletion, hasNextSnippetField, type Completion, type CompletionContext, type CompletionResult, type CompletionSource, insertCompletionText, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { indentMore } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { type Extension, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, hoverTooltip } from "@codemirror/view";
+import { Decoration, type DecorationSet, EditorView, hoverTooltip, keymap } from "@codemirror/view";
 import type { CompletionItem } from "../bindings/CompletionItem";
 import type { Completions } from "../bindings/Completions";
 import { valueTooltip } from "../components/valueTooltip";
@@ -12,7 +13,7 @@ import { isMac } from "../host/platform";
 import { t } from "../i18n";
 import { hasStatements, rowsAt } from "../mappers";
 import { showTable } from "../sheets";
-import { cursorIn as cursor, report, set, type Tab, toast } from "../state";
+import { cursorIn as cursor, get, report, set, type Tab, toast } from "../state";
 import { bulb } from "./bulb";
 import { openLocation } from "./documents";
 import { emphasis } from "./emphasis";
@@ -23,6 +24,7 @@ import { fits } from "./match";
 import { occurrences } from "./occurrences";
 import { parameterInfo } from "./parameters";
 import { runButtons } from "./runButtons";
+import { tabStops } from "./snippets";
 import { sticky } from "./sticky";
 import { type Suggested, suggestions } from "./suggest";
 
@@ -30,6 +32,8 @@ import { type Suggested, suggestions } from "./suggest";
 
 function accept(item: CompletionItem) {
   return (view: EditorView, completion: Completion, from: number, to: number) => {
+    if (item.replaceBefore) from = Math.max(0, from - item.replaceBefore);
+    if (item.kind === "snippet" && /[;}]\s*$/.test(item.insert) && view.state.sliceDoc(to, to + 1) === ";") to++;
     let shift = 0;
     if (item.import) {
       const { doc } = view.state;
@@ -37,8 +41,8 @@ function accept(item: CompletionItem) {
       view.dispatch({ changes: { from: at, insert: item.import.text }, userEvent: "input.complete" });
       if (at <= from) shift = item.import.text.length;
     }
-    if (item.insert.includes("${")) {
-      snippet(item.insert)(view, completion, from + shift, to + shift);
+    if (item.kind === "snippet" || item.insert.includes("${")) {
+      snippet(tabStops(item.insert))(view, completion, from + shift, to + shift);
     } else {
       view.dispatch({
         ...insertCompletionText(view.state, item.insert, from + shift, to + shift),
@@ -61,7 +65,7 @@ function resultOf(from: number, options: readonly Completion[], typed: string, c
       const now = context.state.sliceDoc(start, end);
       if (!complete || !now.startsWith(typed) || !/^[\w$]*$/.test(now)) return null;
       const left = options.filter((option) => fits(now, option.label));
-      const exact = (option: Completion) => (option.label.toLowerCase().startsWith(now.toLowerCase()) ? 0 : 1);
+      const exact = (option: Completion) => option.label === now ? -1 : option.label.toLowerCase().startsWith(now.toLowerCase()) ? 0 : 1;
       return left.length === 0 ? null : resultOf(start, left.sort((x, y) => exact(x) - exact(y)), now, true);
     },
   };
@@ -233,10 +237,37 @@ export const links = (tab: Tab, go = goToDefinition): Extension => {
 /** Whether a place is in a string, where there can be a statement for MyBatis. */
 const isInString = ({ state, pos }: CompletionContext) => /^(StringLiteral|TextBlock)$/.test(syntaxTree(state).resolveInner(pos, -1).name) && hasStatements(".java", state.doc.toString());
 
+// Tab may arrive before the completion menu has loaded. Handle only exact
+// abbreviations, never interfere with indentation or active snippet fields.
+const abbreviations = new Set(["sout", "serr", "souf", "soutv", "fori", "itar", "iter", "ifn", "inn", "thr", "tryc", "psvm", "main", "psf", "psfi", "psfs"]);
+function expand(tab: Tab, view: EditorView) {
+  const { doc, selection } = view.state;
+  if (hasNextSnippetField(view.state) || view.composing || !selection.main.empty || selection.ranges.length > 1) return false;
+  const at = selection.main.head;
+  if (acceptCompletion(view)) return true;
+  const line = doc.lineAt(at);
+  const match = /(?:^|[^\w$])([a-zA-Z][\w]{0,31})$/.exec(doc.sliceString(line.from, at));
+  const key = match?.[1];
+  if (!key || !(abbreviations.has(key) || get().settings.templates.some((t) => t.key === key)
+    || match[0].startsWith(".") && /^(?:if|else|not|for|nn|null|notnull)$/.test(key))) return false;
+  const current = () => view.dom.isConnected && doc === view.state.doc && view.state.selection.eq(selection) && view.hasFocus;
+  void call("java.complete", cursor(tab, doc.toString(), at)).then((found) => {
+    if (!current()) return;
+    const item = found.items.find((i) => i.kind === "snippet" && i.label === key);
+    if (!item) { indentMore(view); return; }
+    closeCompletion(view);
+    accept(item)(view, {label:key}, found.from, at);
+  }, () => { if (current()) indentMore(view); });
+  return true;
+}
+
 const completion = (tab: Tab): Extension => {
   if (tab.readOnly) return [];
   const statements = statementSource(tab);
-  return completeFrom((text, offset) => call("java.complete", cursor(tab, text, offset)), (context) => (isInString(context) ? statements(context) : null));
+  return [
+    keymap.of([{ key: "Tab", run: (view) => expand(tab, view) }]),
+    completeFrom((text, offset) => call("java.complete", cursor(tab, text, offset)), (context) => (isInString(context) ? statements(context) : null)),
+  ];
 };
 
 export const javaSupport = (tab: Tab): Extension => [

@@ -59,8 +59,8 @@ const toned = (tone: Tone, ...shapes: Shape[]) => draw(16, shapes, tone);
 const tool = (...shapes: Shape[]) => draw(20, shapes);
 
 export const ActivityTool = tool(
-  line("M2 10h4l2.5-6.5 3.2 13L14 10h4"),
-  soft(ring(15.8, 4.2, 1.75)),
+  line("M2 11h3.4l2.3-6.6 3.1 11.2 2.1-5.9h4.9"),
+  solid("M14.7 2.3l.7 1.8 1.7.6-1.7.6-.7 1.8-.6-1.8-1.8-.6 1.8-.6Z"),
 );
 
 // ---- arrows and signs --------------------------------------------------------
@@ -261,13 +261,13 @@ export const Shapes = icon(soft("M8 2 10.600 6.500H5.400z"), soft(box(2.500, 9, 
 const folder = "M2 4.500A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h3.500A1.500 1.500 0 0 1 14 6.400v5.100a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 2 11.500z";
 /** The folder with a place left free for a mark at its foot. */
 const marked = "M8.300 13H3.500A1.500 1.500 0 0 1 2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h3.500A1.500 1.500 0 0 1 14 6.400v1.900";
-export const Folder = toned("grey", soft(folder));
+export const Folder = toned("grey", soft(folder), line("M2.2 6.7h11.6"));
 export const FolderOpened = toned("grey", soft("M2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h2.700a1.500 1.500 0 0 1 1.500 1.500v.900"), soft("M3.700 8.100a1.200 1.200 0 0 1 1.100-.8h8.600a.9.900 0 0 1 .850 1.200l-1.350 3.700a1.200 1.200 0 0 1-1.100.8H3.100A1.100 1.100 0 0 1 2 11.900z"));
 export const FolderSources = toned("blue", soft(folder));
 export const FolderTests = toned("green", soft(folder));
 export const FolderResources = draw(16, [soft(marked, "grey"), line("M10.200 10.300h4M10.200 12h4M10.200 13.700h4", "purple")]);
 export const FolderTestResources = draw(16, [soft(marked, "grey"), line("M10.200 10.300h4M10.200 12h4M10.200 13.700h4", "green")]);
-export const FolderModule = draw(16, [soft(marked, "grey"), solid(box(10.500, 10.300, 3.400, 3.400, 0.500), "blue")]);
+export const FolderModule = draw(16, [soft(marked, "blue"), solid(box(10.3, 10.1, 3.7, 3.7, .6), "blue")]);
 export const FolderExcluded = toned("orange", soft(folder));
 export const FolderPackage = draw(16, [soft(folder, "grey"), dot(8, 9, 1, "grey")]);
 export const OpenFolder = icon(soft("M2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h2.700a1.500 1.500 0 0 1 1.500 1.500v.900"), soft("M3.700 8.100a1.200 1.200 0 0 1 1.100-.8h8.600a.9.900 0 0 1 .850 1.200l-1.350 3.700a1.200 1.200 0 0 1-1.100.8H3.100A1.100 1.100 0 0 1 2 11.900z"));
@@ -362,25 +362,25 @@ export const ImplementedMark = icon(soft(ring(8, 8, 5.500), "green"), line("M8 5
 
 // ---- tool windows ------------------------------------------------------------------
 
-export const ProjectTool = tool(line("M2.500 5.700A1.700 1.700 0 0 1 4.200 4h3.200c.5 0 .9.200 1.200.6l1 1.100c.3.300.700.500 1.200.500h5a1.700 1.700 0 0 1 1.700 1.700v6.400a1.700 1.700 0 0 1-1.700 1.700H4.200a1.700 1.700 0 0 1-1.700-1.700z"));
-export const CommitTool = tool(line(`${ring(10, 10, 3.700)}M1.800 10h4.500M13.700 10h4.500`));
-export const StructureTool = tool(line(`${box(2.500, 2.800, 6, 4.400, 1.300)}${box(11.500, 7.800, 6, 4.400, 1.300)}${box(11.500, 13.300, 6, 4, 1.300)}M5.500 7.200v7.100a1 1 0 0 0 1 1h5M5.500 10h6`));
+export const ProjectTool = tool(soft("M2.3 6.1A2.1 2.1 0 0 1 4.4 4h2.8q.8 0 1.4.6L10 6h5.6a2.1 2.1 0 0 1 2.1 2.1v6.1c0 1.1-.9 2-2 2H4.3c-1.1 0-2-.9-2-2z"), line("M2.5 8.6h15"));
+export const CommitTool = tool(line("M2 10h3.5m9 0H18"), soft(ring(10, 10, 4.3)), dot(10, 10, .55));
+export const StructureTool = tool(soft(box(2.7, 3, 6, 4.3, 1.1)), soft(box(10, 8, 7.3, 3.6, 1)), soft(box(10, 13.9, 7.3, 3.6, 1)), line("M5.5 7.5v6.9c0 .7.5 1.3 1.3 1.3h3M5.5 9.8H10"));
 export const BookmarkTool = tool(line("M6 2.800h8a1.300 1.300 0 0 1 1.300 1.300v12.800L10 13.300l-5.300 3.600V4.100A1.300 1.300 0 0 1 6 2.800z"));
 export const FindTool = tool(line(`${ring(8.900, 8.900, 5.400)}M12.900 12.900l4 4`));
-export const RunTool = tool(line("M6 4.300v11.400a.8.800 0 0 0 1.230.680l8.900-5.700a.8.800 0 0 0 0-1.360l-8.900-5.700A.8.800 0 0 0 6 4.300z"));
-export const DebugTool = tool(line("M10 7c2.500 0 4 1.800 4 4.400v1c0 2.800-1.600 4.600-4 4.600s-4-1.800-4-4.600v-1C6 8.800 7.500 7 10 7zM7.400 7.600V6.500a2.600 2.600 0 0 1 5.200 0v1.100M6 11.700H2.800M17.200 11.700H14M6.400 14.500l-2.500 2M13.600 14.500l2.500 2M6.600 9.100 4.100 6.900M13.400 9.100l2.500-2.200M10 10.500v6.300"));
-export const ProblemsTool = tool(line(`${ring(10, 10, 7.200)}M10 6.300v4.600`), dot(10, 13.600, 0.450));
-export const TerminalTool = tool(line(`${box(2.500, 3.500, 15, 13, 2.200)}M5.800 7.300l2.700 2.600-2.700 2.600M10.300 13h4`));
-export const GitTool = tool(line(`${ring(6, 4.700, 2)}${ring(6, 15.300, 2)}${ring(14.300, 7, 2)}M6 6.700v6.600M14.300 9c0 2.800-2.700 3.100-4.900 3.300-2.100.200-3.400.600-3.400 1.100`));
-export const MavenTool = tool(line("M3 15V6M3 9.300C3.500 7.100 4.800 6 6.600 6c1.900 0 3 1.200 3 3.200V15M9.600 9.300C10.100 7.100 11.500 6 13.300 6c2 0 3.200 1.200 3.200 3.200V15"));
+export const RunTool = tool(soft("M5.5 4.5a1.1 1.1 0 0 1 1.7-.9l9 5.5q1.1.9 0 1.8l-9 5.5a1.1 1.1 0 0 1-1.7-.9z"));
+export const DebugTool = tool(soft("M5.5 10.2C5.5 8 7 6.8 9 6.8h2c2 0 3.5 1.2 3.5 3.4V13a4.5 4.5 0 0 1-9 0Z"), line("M7 6.8V6a3 3 0 0 1 6 0v.8M5.5 11.6H2.3m15.4 0h-3.2M5.8 14.3l-2.6 2.1m11-2.1 2.6 2.1M6 8.5 3.7 6.3M14 8.5l2.3-2.2M10 10v7.1"));
+export const ProblemsTool = tool(soft("M8.6 3.9a1.6 1.6 0 0 1 2.8 0l6.3 10.3c.8 1.3.1 2.5-1.5 2.5H3.8c-1.6 0-2.3-1.2-1.5-2.5z"), line("M10 7.8v3.3"), dot(10, 13.7, .32));
+export const TerminalTool = tool(soft(box(2.3, 3.5, 15.4, 13, 2.6)), line("M5.7 7.2 8.6 10l-2.9 2.8M10.6 12.8h3.8"));
+export const GitTool = tool(line("M5.7 6.4v7.2M14.2 8.2c0 5-6.6 1.5-8.5 5.3"), soft(ring(5.7, 4.6, 1.9)), soft(ring(5.7, 15.4, 1.9)), soft(ring(14.2, 6.2, 1.9)));
+export const MavenTool = tool(line("M2.5 14.7 5 5.6M4.1 9.1c1.8-4.9 7.4-5 6.1 0l-1.5 5.6m1.5-5.6c1.5-4.9 7.4-5 6.1 0l-1.4 5.6"));
 export const GradleTool = tool(line("M16.200 6.500A7.200 7.200 0 1 0 17.200 11H11.500v2.300"));
-export const DatabaseTool = tool(line("M3.500 5.200c0-1.500 2.900-2.700 6.500-2.700s6.500 1.200 6.500 2.700v9.600c0 1.500-2.900 2.700-6.500 2.700s-6.500-1.200-6.500-2.700zM3.500 5.200c0 1.500 2.900 2.700 6.500 2.700s6.500-1.200 6.500-2.700M3.500 10c0 1.500 2.900 2.700 6.500 2.700s6.500-1.200 6.500-2.700"));
-export const GraphTool = tool(line(`${box(7, 2.500, 6, 4.500, 1.300)}${box(2.500, 13, 6, 4.500, 1.300)}${box(11.500, 13, 6, 4.500, 1.300)}M10 7v3M5.500 13v-1.700A1.300 1.300 0 0 1 6.800 10h6.400a1.300 1.300 0 0 1 1.300 1.300V13`));
-export const EndpointsTool = tool(line(`${ring(10, 10, 7.200)}M2.800 10h14.400M10 2.800c2.100 2 3.200 4.500 3.200 7.200s-1.100 5.200-3.200 7.200c-2.100-2-3.200-4.500-3.200-7.200S7.900 4.800 10 2.800z`));
+export const DatabaseTool = tool(soft("M3.5 5.4c0-3.8 13-3.8 13 0v9.2c0 3.8-13 3.8-13 0Z"), line("M3.5 5.4c0 3.8 13 3.8 13 0M3.5 10c0 3.8 13 3.8 13 0"));
+export const GraphTool = tool(soft(box(6.9, 2.7, 6.2, 4.5, 1.2)), soft(box(2, 13, 6.2, 4.5, 1.2)), soft(box(11.8, 13, 6.2, 4.5, 1.2)), line("M10 7.3v2.9m-5 2.6v-1.3c0-.8.4-1.3 1.2-1.3h7.6c.8 0 1.2.5 1.2 1.3v1.3"));
+export const EndpointsTool = tool(soft(ring(10, 10, 7.4)), line("M2.7 10h14.6M10 2.6c-4.2 3.4-4.2 11.4 0 14.8m0-14.8c4.2 3.4 4.2 11.4 0 14.8"));
 export const HttpTool = tool(line("m3 9.200 13.600-6-6 13.600-2.200-5.400zM8.400 11.400l7.800-7.800"));
 export const BellTool = tool(line("M5.300 8.600a4.700 4.700 0 0 1 9.400 0c0 3.400 1 4.400 1.800 5.400h-13c.8-1 1.800-2 1.800-5.400zM8.400 16.700a1.800 1.800 0 0 0 3.200 0"));
 export const TodoTool = tool(line("m2.800 5.200 1.500 1.500 2.700-3M2.800 13.200l1.500 1.500 2.700-3M10.500 5.500h7M10.500 13.500h7"));
-export const ServicesTool = tool(line("M10 2.300 16.700 6v8L10 17.700 3.300 14V6z"), solid("M8.300 7.700v4.600l3.800-2.300z"));
-export const PluginsTool = tool(line("M7.700 5.200v-.700a1.900 1.900 0 1 1 3.800 0v.700h2.900a1.300 1.300 0 0 1 1.300 1.300v2.900h-.700a1.900 1.900 0 1 0 0 3.800h.700v2.500a1.300 1.300 0 0 1-1.300 1.300H4.200a1.300 1.300 0 0 1-1.300-1.300V6.500a1.300 1.300 0 0 1 1.300-1.300z"));
+export const ServicesTool = tool(soft("M9.2 2.6q.8-.5 1.6 0l5.3 3q.9.5.9 1.5v5.8q0 1-.9 1.5l-5.3 3q-.8.5-1.6 0l-5.3-3q-.9-.5-.9-1.5V7.1q0-1 .9-1.5Z"), solid("M8.7 7.8v4.4l3.6-2.2z"));
+export const PluginsTool = tool(soft("M4 5h3v-.8a2.1 2.1 0 0 1 4.2 0V5h3.2q1.3 0 1.3 1.3v2.9H15a2 2 0 0 0 0 4h.7v2.4q0 1.3-1.3 1.3H4q-1.3 0-1.3-1.3V6.3Q2.7 5 4 5Z"));
 export const HierarchyTool = tool(line(`${ring(10, 4.500, 2)}${ring(4.500, 15.500, 2)}${ring(15.500, 15.500, 2)}M10 6.500v3.500M4.500 13.500V12a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.500`));
 export const GearTool = tool(line(`M8.700 2.800h2.600l.45 2 1.300.75 1.950-.620 1.300 2.260-1.500 1.380v1.500l1.500 1.380-1.300 2.260-1.950-.620-1.300.75-.45 2H8.700l-.45-2-1.300-.75-1.950.620-1.300-2.260 1.500-1.380v-1.500L3.700 7.190 5 4.930l1.950.620 1.300-.75z${ring(10, 9.300, 2.200)}`));

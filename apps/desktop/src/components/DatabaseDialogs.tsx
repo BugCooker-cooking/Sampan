@@ -2,23 +2,18 @@
 // schemas are shown, and a class for a table.
 
 import { Box, ChevronDown, ChevronRight, CircleAlert, CircleCheck, Download, Key, PageSearch, Plus, Spinner, TriangleAlert, X } from "../icons";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { DatabaseAddress } from "../bindings/DatabaseAddress";
 import type { DatabaseKind } from "../bindings/DatabaseKind";
 import type { DatabaseSource } from "../bindings/DatabaseSource";
 import type { DriverStatus } from "../bindings/DriverStatus";
-import type { EntityDefaults } from "../bindings/EntityDefaults";
-import type { EntityDraft } from "../bindings/EntityDraft";
-import type { EntityMapping } from "../bindings/EntityMapping";
-import type { EntityStyle } from "../bindings/EntityStyle";
 import type { SourceDraft } from "../bindings/SourceDraft";
 import { chooseSchemas, colours, downloadDriver, draftOf, isFile, kinds, openSource, productOf, saveSource, useDatabase } from "../database";
-import { closeDialog, open } from "../editor/documents";
+import { closeDialog } from "../editor/documents";
 import { call, inDesktopApp } from "../host/api";
-import { baseName, isMac, pickFile, relativePath } from "../host/platform";
+import { baseName, isMac, pickFile } from "../host/platform";
 import { explain, useT } from "../i18n";
-import { projectId, report, type TablePlace, useStore } from "../state";
-import { CodeView } from "./CodeView";
+import { projectId, report, useStore } from "../state";
 import { IconButton } from "./common";
 import { Modal, Segments } from "./Modal";
 
@@ -342,79 +337,6 @@ export function SchemasDialog({ source }: { source: DatabaseSource }) {
           <label key={s.name} className={s.isSystem ? "faint" : ""}><input type="checkbox" checked={chosen.has(s.name)} onChange={() => toggle(s.name)} /> <span>{s.name}</span>{s.isHome && <span className="tag good">{t("database.home")}</span>}</label>
         ))}
       </div>
-    </Modal>
-  );
-}
-
-const mappings: readonly EntityMapping[] = ["mybatisPlus", "jakarta", "javax", "none"];
-
-/** Writes a class for the rows of a table into the project. */
-export function EntityDialog({ place }: { place: TablePlace }) {
-  const t = useT();
-  const root = useStore((s) => s.project?.root ?? "");
-  const [defaults, setDefaults] = useState<EntityDefaults | null>(null);
-  const [style, setStyle] = useState<EntityStyle | null>(null);
-  const [folder, setFolder] = useState("");
-  const [draft, setDraft] = useState<EntityDraft | null>(null);
-  const [trouble, setTrouble] = useState("");
-  const { source, schema, name } = place;
-  useEffect(() => {
-    void call("database.entityDefaults", { project: projectId(), source, table: name }).then((found) => {
-      setDefaults(found);
-      setStyle(found.style);
-      setFolder(found.folder);
-    }, (e) => setTrouble(explain(e)));
-  }, [source, name]);
-  useEffect(() => {
-    if (!style || !folder) return;
-    let isNow = true;
-    void call("database.entity", { project: projectId(), source, schema, table: name, style, folder }).then((next) => {
-      if (!isNow) return;
-      setDraft(next);
-      setTrouble("");
-    }, (e) => isNow && setTrouble(explain(e)));
-    return () => void (isNow = false);
-  }, [source, schema, name, style, folder]);
-  const packages = useMemo(() => defaults?.folders.find((f) => f.path === folder)?.packages ?? [], [defaults, folder]);
-  const change = (patch: Partial<EntityStyle>) => setStyle((s) => s && { ...s, ...patch });
-  const accept = async () => {
-    if (!draft) return;
-    await call("fs.create", { project: projectId(), path: draft.path, what: "file", text: draft.text });
-    closeDialog();
-    await open({ path: draft.path, libraryType: null });
-  };
-  const names: Record<EntityMapping, string> = { mybatisPlus: "MyBatis-Plus", jakarta: "JPA (jakarta)", javax: "JPA (javax)", none: t("database.noMapping") };
-  const isGood = draft !== null && !draft.exists && !trouble && style !== null && style.name !== "";
-  return (
-    <Modal
-      title={t("database.entityTitle", { name })} wide="extra"
-      footer={<><button type="button" className="button" onClick={closeDialog}>{t("prompt.cancel")}</button><button type="button" className="button primary" disabled={!isGood} onClick={() => void accept().catch(report)}>{t("database.create")}</button></>}
-    >
-      {style && (
-        <div className="db-entity">
-          <div>
-            <label className="form-field"><span>{t("database.className")}</span><input className="text mono" autoFocus value={style.name} spellCheck={false} onChange={(e) => change({ name: e.target.value.trim() })} /></label>
-            <label className="form-field"><span>{t("database.package")}</span>
-              <input className="text mono" list="packages" value={style.package} spellCheck={false} onChange={(e) => change({ package: e.target.value.trim() })} />
-              <datalist id="packages">{packages.filter(Boolean).map((p) => <option key={p} value={p} />)}</datalist>
-            </label>
-            {(defaults?.folders.length ?? 0) > 1 && (
-              <label className="form-field"><span>{t("database.folder")}</span>
-                <select className="text" value={folder} onChange={(e) => setFolder(e.target.value)}>{defaults?.folders.map((f) => <option key={f.path} value={f.path}>{f.name}</option>)}</select>
-              </label>
-            )}
-            <label className="form-field"><span>{t("database.mapping")}</span>
-              <select className="text" value={style.mapping} onChange={(e) => change({ mapping: e.target.value as EntityMapping })}>{mappings.map((m) => <option key={m} value={m}>{names[m]}</option>)}</select>
-            </label>
-            <label className="check"><input type="checkbox" checked={style.lombok} onChange={(e) => change({ lombok: e.target.checked })} /> {t("database.lombok")}</label>
-          </div>
-          <div className="db-code">
-            {draft && <div className="db-path" title={draft.path}>{relativePath(root, draft.path)}{draft.exists && <span className="bad">{t("database.fileExists")}</span>}</div>}
-            <CodeView text={draft?.text ?? ""} name="Entity.java" />
-          </div>
-        </div>
-      )}
-      {trouble && <p className="reason bad"><CircleAlert /><span>{trouble}</span></p>}
     </Modal>
   );
 }

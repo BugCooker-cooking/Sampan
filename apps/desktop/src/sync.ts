@@ -6,6 +6,7 @@ import { dropAll, terminalEnded, printRun, printTerminal } from "./consoles";
 import { databaseChanged, databasesMayHaveChanged, resetDatabases } from "./database";
 import { findSessions, resetDebug, settingsChanged, stateChanged } from "./debugging";
 import { changedOnDisk, closeAll, mayCloseAll, onSaved, saveAll } from "./editor/documents";
+import { rememberWorkspace, restoreWorkspace, watchWorkspace } from "./editor/workspace";
 import { changeGit, gitHasSaid, refreshGit, resetGit } from "./git";
 import { resetHierarchy } from "./hierarchy";
 import { call, onEvent } from "./host/api";
@@ -32,14 +33,25 @@ export async function openProject(path: string): Promise<void> {
   resetGit();
   resetRefactoring();
   forgetDatabases();
-  set({ settings: await call("settings.get", { system: languageOf("") }), runs: await call("run.list", { project: project.id }) });
-  await findSessions();
-  await restoreActivity(project.id);
-  await findTests();
-  await setWindowTitle(`${project.name} – Sampan`);
-  void refreshGit().catch(report);
-  // It may have been loaded already, when the window was opened again.
-  applyStatus(await call("project.status", { project: project.id }), true);
+  // The project can already be indexed when an existing window reopens.
+  // Read these independently and never replay state into a newer project.
+  const [settings, runs, status] = await Promise.all([
+    call("settings.get", { system: languageOf("") }),
+    call("run.list", { project: project.id }),
+    call("project.status", { project: project.id }),
+  ]);
+  if (projectId() !== project.id) return;
+  set({ settings, runs });
+  applyStatus(status, true);
+  // The empty workbench doesn't require test trees, Git status or the
+  // optional review archive. Do not block the first paint on any of them.
+  const onError = (e: unknown) => { if (projectId() === project.id) report(e); };
+  void findSessions().catch(onError);
+  void findTests().catch(onError);
+  void setWindowTitle(`${project.name} – Sampan`).catch(onError);
+  restoreWorkspace();
+  void refreshGit().catch(onError);
+  void restoreActivity(project.id).catch(onError);
 }
 
 function forgetDatabases(): void {
@@ -54,6 +66,7 @@ export async function closeProject(): Promise<boolean> {
   await saveAll();
   if (!(await mayCloseAll())) return false;
   const id = projectId();
+  rememberWorkspace();
   dropAll();
   resetActivity();
   resetHierarchy();
@@ -75,18 +88,10 @@ function applyStatus(status: ProjectStatus, first = false): void {
   // An answer and an event can overtake each other.
   const now = status.revision < before.revision ? before : status;
   set({ project: now });
-  if (!now.loading && (before.loading || first)) void refreshTargets().catch(report);
+  if (!now.loading && (before.loading || first)) void refreshConfigurations().catch(report);
   if (!now.loading && before.revision !== now.revision) databasesMayHaveChanged();
 }
 
-async function refreshTargets(): Promise<void> {
-  const targets = await call("run.targets", { project: projectId() });
-  // The same list must stay the same object, or everything renders again.
-  if (JSON.stringify(targets) !== JSON.stringify(get().targets)) set({ targets });
-  await refreshConfigurations();
-}
-
-let targetTimer: ReturnType<typeof setTimeout> | undefined;
 let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Compiles the module of a file that was saved, to show its mistakes. */
@@ -104,6 +109,7 @@ function check(path: string): void {
 
 export function startSync(): void {
   onSaved(check);
+  watchWorkspace();
   startSheets();
   startSql();
   onEvent((event) => {
@@ -116,8 +122,6 @@ export function startSync(): void {
         if (event.project !== projectId()) return;
         set((s) => ({ filesVersion: s.filesVersion + 1 }));
         void changedOnDisk(event.paths).catch(report);
-        clearTimeout(targetTimer);
-        targetTimer = setTimeout(() => void refreshTargets().catch(() => {}), 300);
         // That is where the addresses of databases come from.
         if (event.paths.some((path) => /\.(ya?ml|properties)$/i.test(path))) databasesMayHaveChanged();
         return;

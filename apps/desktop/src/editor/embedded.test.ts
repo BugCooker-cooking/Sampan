@@ -1,3 +1,4 @@
+import { ensureSyntaxTree } from "@codemirror/language";
 import { java } from "@codemirror/lang-java";
 import { xml } from "@codemirror/lang-xml";
 import { EditorState } from "@codemirror/state";
@@ -14,7 +15,10 @@ const parser = await sqlParser("mysql");
 /** What has a colour: `word:select`. */
 function coloured(text: string, isJava = false, seen = [{ from: 0, to: text.length }]): string[] {
   const state = EditorState.create({ doc: text, extensions: isJava ? java() : xml() });
-  const marks = coloursIn(state, isJava, seen, parser, look);
+  // The live editor recolours on a later parse. A unit test has no
+  // EditorView to schedule that pass during a busy build.
+  expect(ensureSyntaxTree(state, state.doc.length, 1500)).not.toBeNull();
+  const marks = coloursIn(state.update({}).state, isJava, seen, parser, look);
   marks.forEach((mark, i) => expect(mark.from).toBeGreaterThanOrEqual(marks[i - 1]?.to ?? 0));
   return marks.map(({ from, to, look }) => `${look}:${text.slice(from, to)}`);
 }

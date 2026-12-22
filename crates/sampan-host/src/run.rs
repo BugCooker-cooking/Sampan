@@ -1,18 +1,23 @@
 //! Programs the IDE starts: the user's application and Maven.
 
+mod service;
 use crate::Shared;
-use crate::compile::{Goal, Part, quote};
+use crate::compile::{Goal, Part, PartId, quote};
 use crate::debug;
 use crate::error::{ErrorCode, HostError, Result};
 use crate::event::Event;
-use crate::index::binary_name;
-use crate::project::Project;
+use crate::index::{binary_name, has_main, main_method, source_path};
+use crate::nav::Document;
+use crate::project::{Project, Snapshot};
 use crate::settings::{GradleSettings, MavenSettings};
+use crate::testing::find::{self, TestMark};
 use crate::testing::{TestRequest, TestRun};
 use parking_lot::Mutex;
+use sampan_java::decl::TypeDecl;
 use sampan_maven::ClasspathKind;
 use sampan_toolchain::{Jdk, JdkOrigin, Machine, Os, gradle, jdk};
 use serde::{Deserialize, Serialize};
+pub use service::RunIssue;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -49,6 +54,12 @@ pub struct RunInfo {
     pub pid: Option<u32>,
     /// Milliseconds since 1970.
     pub started: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub issue: Option<RunIssue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -71,6 +82,42 @@ pub struct RunTarget {
     pub spring_boot: bool,
     pub path: String,
     pub line: u32,
+    // Another source file declares the same runnable class.
+    pub ambiguous: bool,
+}
+
+/// Runnable declarations in a single version of an editor buffer.
+#[derive(Debug, Default, Serialize, TS)]
+#[ts(export)]
+pub struct RunMarkers {
+    pub targets: Vec<RunTarget>,
+    pub tests: Vec<TestMark>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub routes: Option<Vec<crate::spring::SpringMark>>,
+}
+
+impl RunTarget {
+    fn from_decl(snapshot: &Snapshot, path: &Path, package: &str, decl: &TypeDecl) -> Option<Self> {
+        let main = main_method(decl)?;
+        Some(Self {
+            main_class: binary_name(package, &decl.name),
+            name: decl.simple_name().to_owned(),
+            module: snapshot
+                .reactor
+                .module_of(path)
+                .map(|m| m.coordinates.artifact_id.clone())
+                .unwrap_or_default(),
+            spring_boot: decl.annotation("SpringBootApplication").is_some(),
+            path: path.to_string_lossy().into_owned(),
+            line: main.span.line,
+            ambiguous: snapshot
+                .index
+                .named(&decl.name)
+                .iter()
+                .any(|t| source_path(t) != Some(path) && has_main(&t.decl)),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -93,10 +140,21 @@ pub struct GradleRequest {
     pub module: Option<usize>,
 }
 
+// A console title is display text. Keep the original, quoted arguments
+// and the module directory, which survives a reimport that renumbers modules.
+#[derive(Clone)]
+struct BuildRequest {
+    gradle: bool,
+    command: String,
+    module: Option<PathBuf>,
+}
+
 pub(crate) struct Run {
     pub info: RunInfo,
+    build: Option<BuildRequest>,
     stdin: Option<ChildStdin>,
     output: Output,
+    service: service::Log,
     pub tests: Option<Arc<TestRun>>,
 }
 
@@ -108,9 +166,49 @@ struct Output {
     length: usize,
     /// How many pieces there were, with those that are not kept any more.
     count: u32,
+    /// A logpoint supplied the line ending of an unfinished program line.
+    interrupted: Option<u32>,
 }
 
 impl Output {
+    /// Logpoints and the process pipes arrive independently. Finish a partial
+    /// line before a logpoint without holding back prompts or progress output.
+    /// If the program's own newline arrives next, it has already been shown.
+    fn append(
+        &mut self,
+        node: u32,
+        mut text: String,
+        limit: usize,
+        logpoint: bool,
+        mut send: impl FnMut(u32, u32, String),
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        if logpoint {
+            if let Some(&(last, _)) = self.pieces.back().filter(|(_, s)| !s.ends_with('\n')) {
+                // Attribute the break to the interrupted test. Its own view
+                // filters out the debugger's messages (node zero).
+                self.interrupted = Some(last);
+                send(self.push(last, "\n".into(), limit), last, "\n".into());
+            }
+        } else if self.interrupted.take() == Some(node) {
+            if text == "\r" {
+                // A Windows CRLF may itself span two reads.
+                self.interrupted = Some(node);
+                return;
+            }
+            if text.starts_with("\r\n") {
+                text.drain(..2);
+            } else if text.starts_with('\n') {
+                text.remove(0);
+            }
+        }
+        if !text.is_empty() {
+            send(self.push(node, text.clone(), limit), node, text);
+        }
+    }
+
     /// Returns the number of the piece.
     fn push(&mut self, node: u32, text: String, limit: usize) -> u32 {
         self.length += text.len();
@@ -277,13 +375,17 @@ impl Runs {
             exit_code: None,
             pid: None,
             started,
+            endpoint: None,
+            issue: None,
         };
         self.runs.lock().insert(
             id,
             Run {
                 info: info.clone(),
+                build: None,
                 stdin: None,
                 output: Output::default(),
+                service: service::Log::default(),
                 tests,
             },
         );
@@ -294,6 +396,10 @@ impl Runs {
         let mut runs = self.runs.lock();
         if let Some(run) = runs.get_mut(&id) {
             change(run);
+            if run.info.state == RunState::Exited && run.tests.is_none() {
+                run.service
+                    .push("\n", &mut run.info.endpoint, &mut run.info.issue);
+            }
             shared.sink.send(Event::RunChanged {
                 run: run.info.clone(),
             });
@@ -306,66 +412,164 @@ impl Runs {
 
     /// Prints something that belongs to a test.
     pub(crate) fn print_for(&self, id: u32, node: u32, shared: &Shared, text: String) {
+        self.write(id, node, shared, text, false);
+    }
+
+    pub(crate) fn logpoint(&self, id: u32, shared: &Shared, text: String) {
+        self.write(id, 0, shared, text, true);
+    }
+
+    fn write(&self, id: u32, node: u32, shared: &Shared, text: String, logpoint: bool) {
         let mut runs = self.runs.lock();
         let Some(run) = runs.get_mut(&id) else { return };
         let limit = match run.tests {
             Some(_) => KEPT_OUTPUT_OF_TESTS,
             None => KEPT_OUTPUT,
         };
-        let piece = run.output.push(node, text.clone(), limit);
+        if !logpoint
+            && run.tests.is_none()
+            && run
+                .service
+                .push(&text, &mut run.info.endpoint, &mut run.info.issue)
+        {
+            shared.sink.send(Event::RunChanged {
+                run: run.info.clone(),
+            });
+        }
         // Sent before anybody else can print, so the pieces stay in order.
-        shared.sink.send(Event::RunOutput {
-            run: id,
-            piece,
-            node,
-            text,
+        run.output
+            .append(node, text, limit, logpoint, |piece, node, text| {
+                shared.sink.send(Event::RunOutput {
+                    run: id,
+                    piece,
+                    node,
+                    text,
+                });
+            });
+    }
+}
+
+impl Snapshot {
+    /// Resolve a launch against this exact version of the project. Two modules
+    /// can have the same main class, so a name alone is not always enough.
+    pub(crate) fn run_target(&self, main_class: &str, path: Option<&Path>) -> Result<RunTarget> {
+        let missing = || HostError::not_found(main_class);
+        if let Some(path) = path {
+            let unit = self.index.unit(path).ok_or_else(missing)?;
+            return unit
+                .types
+                .iter()
+                .find(|decl| binary_name(&unit.package, &decl.name) == main_class)
+                .and_then(|decl| RunTarget::from_decl(self, path, &unit.package, decl))
+                .ok_or_else(missing);
+        }
+        // A '$' can be part of an identifier as well as a nesting separator.
+        let entries: Box<dyn Iterator<Item = _> + '_> = if main_class.contains('$') {
+            Box::new(self.index.types())
+        } else {
+            Box::new(self.index.named(main_class).iter())
+        };
+        let mut matches = entries.filter_map(|t| {
+            let unit = t.unit()?;
+            if !has_main(&t.decl) || binary_name(&unit.package, &t.decl.name) != main_class {
+                return None;
+            }
+            RunTarget::from_decl(self, source_path(t)?, &unit.package, &t.decl)
         });
+        let target = matches.next().ok_or_else(missing)?;
+        if matches.next().is_some() {
+            return Err(HostError::invalid(format!(
+                "choose a source file for {main_class}"
+            )));
+        }
+        Ok(target)
     }
 }
 
 impl Project {
+    /// Only the configuration editor needs the list for the whole project.
     pub fn run_targets(&self) -> Vec<RunTarget> {
         let snapshot = self.snapshot();
-        let target = |(t, spring_boot): (&sampan_java::types::TypeEntry, bool)| {
-            let path = crate::index::source_path(t)?;
-            let module = snapshot.reactor.module_of(path);
-            let main = t.decl.members.iter().find(|m| m.name == "main")?;
-            Some(RunTarget {
-                main_class: binary_name(t.unit().map_or("", |u| &u.package), &t.decl.name),
-                name: t.decl.simple_name().to_owned(),
-                module: module
-                    .map(|m| m.coordinates.artifact_id.clone())
-                    .unwrap_or_default(),
-                spring_boot,
-                path: path.to_string_lossy().into_owned(),
-                line: main.span.line,
-            })
-        };
         snapshot
             .index
             .main_types()
             .into_iter()
-            .filter_map(target)
+            .filter_map(|(t, _)| {
+                RunTarget::from_decl(&snapshot, source_path(t)?, &t.unit()?.package, &t.decl)
+            })
             .collect()
+    }
+
+    /// The gutter and the toolbar both follow the text, including unsaved changes.
+    pub fn run_markers(&self, path: &Path, text: String) -> RunMarkers {
+        let snapshot = self.snapshot();
+        if snapshot.index.unit(path).is_none() {
+            return RunMarkers::default();
+        }
+        let tests = snapshot
+            .reactor
+            .module_of(path)
+            .is_some_and(|m| Part::of(m, path) == Part::Tests);
+        let controller = !tests
+            && text.contains("Controller")
+            && text.contains("Mapping")
+            && self.spring_enabled().is_ok();
+        if !tests && !text.contains("main") {
+            let routes = if controller {
+                crate::spring::markers(&sampan_java::syntax::read(&text))
+            } else {
+                None
+            };
+            return RunMarkers {
+                routes,
+                ..RunMarkers::default()
+            };
+        }
+        let document = Document::new(&snapshot, path, text, true);
+        let unit = &document.unit;
+        RunMarkers {
+            targets: unit
+                .types
+                .iter()
+                .filter_map(|decl| RunTarget::from_decl(&snapshot, path, &unit.package, decl))
+                .collect(),
+            tests: if tests { find::marks(&document) } else { vec![] },
+            routes: if controller {
+                crate::spring::markers(unit)
+            } else {
+                None
+            },
+        }
     }
 
     /// Builds and starts a class. Returns at once; progress arrives as events.
     pub(crate) fn run_class(
         self: &Arc<Self>,
         main_class: &str,
+        source: Option<&Path>,
         title: String,
         launch: Launch,
         debug: bool,
     ) -> Result<RunInfo> {
-        let targets = self.run_targets();
-        let target = targets
-            .iter()
-            .find(|t| t.main_class == main_class)
-            .ok_or_else(|| HostError::not_found(main_class))?;
         let snapshot = self.snapshot();
-        let module = snapshot.reactor.module_of(Path::new(&target.path)).map(|m| m.id);
-        let module =
-            module.ok_or_else(|| HostError::invalid("the class does not belong to a Maven module"))?;
+        let target = snapshot.run_target(main_class, source)?;
+        let path = crate::files::resolve(&self.root, &target.path)?;
+        let part = snapshot
+            .reactor
+            .module_of(&path)
+            .map(|module| (module.id, Part::of(module, &path)));
+        let goal = match part {
+            Some(part) => Goal::Parts(vec![part]),
+            None if snapshot.reactor.modules.is_empty() => Goal::Source {
+                root: self.root.clone(),
+                path,
+            },
+            None => {
+                return Err(HostError::invalid(
+                    "the class does not belong to a project module",
+                ));
+            }
+        };
         self.jdk()?;
         let info = self.shared.runs.start(
             self.id,
@@ -378,22 +582,21 @@ impl Project {
         );
         self.shared.sink.send(Event::RunChanged { run: info.clone() });
 
-        let (project, id, target) = (self.clone(), info.id, target.clone());
+        let (project, id) = (self.clone(), info.id);
         std::thread::spawn(move || {
             let shared = &project.shared;
-            let part = (module, Part::Main);
             let started = (|| {
-                if launch.build_first && !project.build(Goal::Parts(vec![part]))?.ok {
+                if launch.build_first && !project.build(goal)?.ok {
                     return Err(HostError::new(ErrorCode::BuildFailed, "the build failed"));
                 }
                 if !debug {
-                    return project.java_command(module, &target, &launch, None);
+                    return project.java_command(part, &target, &launch, None);
                 }
                 project.place_breakpoints_exactly();
                 let listener = TcpListener::bind(("127.0.0.1", 0))?;
                 let agent = debug::agent(&listener)?;
-                let command = project.java_command(module, &target, &launch, Some(agent))?;
-                project.await_program(id, Some(part), listener);
+                let command = project.java_command(part, &target, &launch, Some(agent))?;
+                project.await_program(id, part, listener);
                 Ok(command)
             })();
             match started {
@@ -433,7 +636,7 @@ impl Project {
 
     fn java_command(
         &self,
-        module: usize,
+        part: Option<PartId>,
         target: &RunTarget,
         launch: &Launch,
         agent: Option<String>,
@@ -443,19 +646,32 @@ impl Project {
             Some(jdk) => jdk.clone(),
             None => self.jdk()?,
         };
-        let m = &snapshot.reactor.modules[module];
         let builder = self.builder.lock();
-        let mut classpath = builder.classpath(&snapshot.reactor, module, ClasspathKind::Runtime);
-        if m.packaging == "war" {
-            // The container that normally provides these is not there.
-            let provided = builder.classpath(&snapshot.reactor, module, ClasspathKind::Compile);
-            classpath.extend(
-                provided
-                    .into_iter()
-                    .filter(|p| !classpath.contains(p))
-                    .collect::<Vec<_>>(),
-            );
-        }
+        let classpath = if let Some((module, part)) = part {
+            let m = snapshot
+                .reactor
+                .module_of(Path::new(&target.path))
+                .filter(|m| m.id == module)
+                .ok_or_else(|| HostError::not_found(&target.path))?;
+            let kind = match part {
+                Part::Main => ClasspathKind::Runtime,
+                Part::Tests => ClasspathKind::Test,
+            };
+            let mut classpath = builder.classpath(&snapshot.reactor, module, kind);
+            if m.packaging == "war" {
+                // The container that normally provides these is not there.
+                let provided = builder.classpath(&snapshot.reactor, module, ClasspathKind::Compile);
+                classpath.extend(
+                    provided
+                        .into_iter()
+                        .filter(|p| !classpath.contains(p))
+                        .collect::<Vec<_>>(),
+                );
+            }
+            classpath
+        } else {
+            builder.source_classpath(&snapshot, Path::new(&target.path))
+        };
         drop(builder);
 
         let mut args = java_args(&launch.vm_args, &launch.profiles, target.spring_boot);
@@ -514,6 +730,53 @@ impl Project {
         }
     }
 
+    pub(crate) fn repeat_build(self: &Arc<Self>, run: u32) -> Result<RunInfo> {
+        let request = self
+            .shared
+            .runs
+            .runs
+            .lock()
+            .get(&run)
+            .filter(|r| {
+                r.info.project == self.id && r.info.config.is_none() && r.info.state == RunState::Exited
+            })
+            .and_then(|r| r.build.clone())
+            .ok_or_else(|| HostError::not_found("the build"))?;
+        let snapshot = self.snapshot();
+        let module = request
+            .module
+            .as_deref()
+            .map(|dir| {
+                snapshot
+                    .reactor
+                    .modules
+                    .iter()
+                    .find(|m| m.dir == dir && m.gradle.is_some() == request.gradle)
+                    .map(|m| m.id)
+                    .ok_or_else(|| HostError::not_found(dir.display()))
+            })
+            .transpose()?;
+        if request.gradle {
+            self.gradle_in(
+                &GradleRequest {
+                    tasks: request.command,
+                    module,
+                },
+                None,
+                &snapshot,
+            )
+        } else {
+            self.maven_in(
+                &MavenRequest {
+                    goals: request.command,
+                    module,
+                },
+                None,
+                &snapshot,
+            )
+        }
+    }
+
     pub fn run_maven(self: &Arc<Self>, request: &MavenRequest) -> Result<RunInfo> {
         self.run_maven_with(request, None)
     }
@@ -524,17 +787,35 @@ impl Project {
         request: &MavenRequest,
         from: Option<(&str, &Launch)>,
     ) -> Result<RunInfo> {
+        self.maven_in(request, from, &self.snapshot())
+    }
+
+    fn maven_in(
+        self: &Arc<Self>,
+        request: &MavenRequest,
+        from: Option<(&str, &Launch)>,
+        snapshot: &Snapshot,
+    ) -> Result<RunInfo> {
         let goals = split_args(&request.goals);
         if goals.is_empty() {
             return Err(HostError::invalid("no goal was given"));
         }
-        let snapshot = self.snapshot();
         let tool = self
             .maven_tools()
             .into_iter()
             .next()
             .ok_or_else(|| HostError::new(ErrorCode::NoMaven, "Maven is not installed"))?;
-        let module = request.module.and_then(|id| snapshot.reactor.modules.get(id));
+        let module = request
+            .module
+            .map(|id| {
+                snapshot
+                    .reactor
+                    .modules
+                    .get(id)
+                    .filter(|m| m.gradle.is_none())
+                    .ok_or_else(|| HostError::not_found("the Maven module"))
+            })
+            .transpose()?;
         // A single module is built from the top, so that Maven finds its siblings.
         let mut top = module.or_else(|| snapshot.reactor.modules.iter().find(|m| m.aggregator.is_none()));
         while let Some(above) = top.and_then(|m| m.aggregator) {
@@ -592,6 +873,13 @@ impl Project {
             None,
             config,
         );
+        if let Some(run) = self.shared.runs.runs.lock().get_mut(&info.id) {
+            run.build = Some(BuildRequest {
+                gradle: false,
+                command: request.goals.clone(),
+                module: module.map(|m| m.dir.clone()),
+            });
+        }
         let (project, id) = (self.clone(), info.id);
         std::thread::spawn(move || {
             let after = project.clone();
@@ -613,16 +901,31 @@ impl Project {
         request: &GradleRequest,
         from: Option<(&str, &Launch)>,
     ) -> Result<RunInfo> {
+        self.gradle_in(request, from, &self.snapshot())
+    }
+
+    fn gradle_in(
+        self: &Arc<Self>,
+        request: &GradleRequest,
+        from: Option<(&str, &Launch)>,
+        snapshot: &Snapshot,
+    ) -> Result<RunInfo> {
         let mut tasks = split_args(&request.tasks);
         if tasks.is_empty() {
             return Err(HostError::invalid("no task was given"));
         }
-        let snapshot = self.snapshot();
-        // Without a Gradle project of its own, the request is for the first build.
-        let own = request
+        let module = request
             .module
-            .and_then(|id| snapshot.reactor.modules.get(id))
-            .and_then(|m| m.gradle.as_ref());
+            .map(|id| {
+                snapshot
+                    .reactor
+                    .modules
+                    .get(id)
+                    .filter(|m| m.gradle.is_some())
+                    .ok_or_else(|| HostError::not_found("the Gradle module"))
+            })
+            .transpose()?;
+        let own = module.and_then(|m| m.gradle.as_ref());
         let gradle = own
             .or_else(|| snapshot.reactor.modules.iter().find_map(|m| m.gradle.as_ref()))
             .ok_or_else(|| HostError::invalid("this is not a Gradle project"))?;
@@ -702,6 +1005,13 @@ impl Project {
             None,
             config,
         );
+        if let Some(run) = self.shared.runs.runs.lock().get_mut(&info.id) {
+            run.build = Some(BuildRequest {
+                gradle: true,
+                command: request.tasks.clone(),
+                module: module.map(|m| m.dir.clone()),
+            });
+        }
         let (project, id) = (self.clone(), info.id);
         std::thread::spawn(move || {
             let after = project.clone();
@@ -1057,5 +1367,67 @@ mod tests {
         assert_eq!(s.push(&bytes[..4]), "订");
         assert_eq!(s.push(&bytes[4..]), "单");
         assert_eq!(s.push(&[0xff, b'a']), "\u{fffd}a");
+    }
+
+    #[test]
+    fn logpoints_between_pipe_reads_own_a_line_in_live_and_replayed_output() {
+        let render = |chunks: &[&str]| {
+            let mut output = Output::default();
+            let mut live = Vec::new();
+            for &chunk in chunks {
+                output.append(
+                    0,
+                    chunk.into(),
+                    KEPT_OUTPUT,
+                    chunk.starts_with("Cart:"),
+                    |piece, node, text| {
+                        assert_eq!(piece as usize, live.len());
+                        live.push((node, text));
+                    },
+                );
+            }
+            assert_eq!(live, output.pieces.into_iter().collect::<Vec<_>>());
+            live.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+        };
+        let raw = ["pri", "ce 30", "\r", "\n\n", "price 12", "…"];
+        assert_eq!(render(&raw), raw);
+        let first = "Cart:16 adding 30\n";
+        let second = "Cart:16 adding 12\n";
+        for ending in ["\n", "\r\n"] {
+            for split in 0..=ending.len() {
+                let (before, after) = ending.split_at(split);
+                let next = format!("{after}\nprice 12\n");
+                let chunks = ["price 30", before, first, second, &next];
+                assert_eq!(
+                    render(&chunks).concat().replace("\r\n", "\n"),
+                    format!("price 30\n{first}{second}\nprice 12\n")
+                );
+            }
+        }
+        assert_eq!(
+            render(&["price 30", first, "\r", "\n", "price 12"]),
+            ["price 30", "\n", first, "price 12"]
+        );
+        assert_eq!(
+            render(&[first, "prompt", second, "answer\n"]).concat(),
+            format!("{first}prompt\n{second}answer\n")
+        );
+        let mut output = Output::default();
+        let mut filtered = String::new();
+        for (node, text) in [
+            (7, "price 30"),
+            (0, first),
+            (7, "\nprice 12"),
+            (0, second),
+            (8, "\n"),
+        ] {
+            output.append(node, text.into(), KEPT_OUTPUT, node == 0, |_, id, text| {
+                if id == 7 {
+                    filtered.push_str(&text);
+                }
+            });
+        }
+        assert_eq!(filtered, "price 30\nprice 12\n");
+        assert_eq!(output.pieces.back().unwrap().0, 8);
     }
 }

@@ -115,7 +115,7 @@ export function Crumbs({ tab }: { tab: Tab }) {
     if (found.length > 0) setMenu({ x: left - 6, y: top - 6, items: found, key: crumb.key });
   };
   return (
-    <nav className="crumbs" ref={box}>
+    <nav className="crumbs" ref={box} onScroll={(e) => e.currentTarget.toggleAttribute("data-scrolled", e.currentTarget.scrollLeft > 1)}>
       {crumbs.map((crumb, i) => (
         <Fragment key={crumb.key}>
           {i > 0 && <ChevronRight size={12} className="crumb-arrow" />}

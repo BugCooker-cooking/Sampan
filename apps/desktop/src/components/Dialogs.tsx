@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Folder, FolderUp } from "../icons";
+import { Copy, Folder, FolderUp, Spinner } from "../icons";
 import type { DatabaseKind } from "../bindings/DatabaseKind";
 import type { DirEntry } from "../bindings/DirEntry";
 import { shortcut } from "../shortcuts";
@@ -8,26 +8,60 @@ import { call } from "../host/api";
 import { baseName, folderOf, homeFolder, isMac } from "../host/platform";
 import { useT } from "../i18n";
 import { type Answers, type Choice, type Field, get, type MenuItem, report, useStore } from "../state";
-import { AttachDialog, BreakpointPopover, BreakpointsDialog } from "./Breakpoints";
 import { CodeView } from "./CodeView";
 import { IconButton, Menu } from "./common";
-import { ConfigurationsDialog } from "./Configurations";
-import { EntityDialog, PasswordDialog, SchemasDialog, SourceDialog } from "./DatabaseDialogs";
 import { CloneDialog, PushDialog } from "./GitDialogs";
-import { ExportDialog, ValueDialog } from "./GridDialogs";
-import { Modal } from "./Modal";
 import { Members } from "./Members";
-import { Packages } from "./Packages";
-import { SettingsDialog } from "./Settings";
-import { NewTest } from "./NewTest";
+import { Modal } from "./Modal";
 import { Peek } from "./Peek";
 import { PickPopup } from "./Pick";
 import { Rename } from "./Rename";
 import { Locations, RecentFiles, SearchEverywhere, StructurePicker } from "./Search";
+import { type LoadView, onDemand } from "./onDemand";
+
+// Focus immediately, even if a slow local disk delays the dialog. An
+// early keystroke must never edit the file underneath the pending window.
+function OpeningDialog() {
+  const t = useT();
+  return <div className="overlay centered view-opening" role="status" aria-label={t("view.loading")}
+    tabIndex={-1} ref={(node) => node?.focus({ preventScroll: true })}
+    onMouseDown={(e) => { e.preventDefault(); closeDialog(); }}
+    onKeyDown={(e) => {
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") closeDialog();
+    }}>
+    <Spinner className="spin" />
+  </div>;
+}
+
+function dialogView<P extends object>(load: LoadView<P>) {
+  return onDemand(load, { fallback: () => <OpeningDialog />, onFailure: closeDialog });
+}
+
+const AttachDialog = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.AttachDialog })));
+const BreakpointPopover = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.BreakpointPopover })));
+const BreakpointsDialog = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.BreakpointsDialog })));
+const PasswordDialog = dialogView(() => import("./DatabaseDialogs").then((m) => ({ default: m.PasswordDialog })));
+const SchemasDialog = dialogView(() => import("./DatabaseDialogs").then((m) => ({ default: m.SchemasDialog })));
+const SourceDialog = dialogView(() => import("./DatabaseDialogs").then((m) => ({ default: m.SourceDialog })));
+const ExportDialog = dialogView(() => import("./GridDialogs").then((m) => ({ default: m.ExportDialog })));
+const ValueDialog = dialogView(() => import("./GridDialogs").then((m) => ({ default: m.ValueDialog })));
+const Packages = dialogView(() => import("./Packages").then((m) => ({ default: m.Packages })));
+const NewTest = dialogView(() => import("./NewTest").then((m) => ({ default: m.NewTest })));
+const MapperPreviewDialog = dialogView(() => import("./MapperPreview"));
+const EntityDialog = dialogView(() => import("./EntityDialog"));
+const ConfigurationsDialog = dialogView(() => import("./Configurations").then(({ ConfigurationsDialog }) => ({ default: ConfigurationsDialog })));
+const SettingsDialog = dialogView(() => import("./Settings").then(({ SettingsDialog }) => ({ default: SettingsDialog })));
+const FailurePreview = dialogView(() => import("./FailurePreview"));
+const Revise = dialogView(() => import("./Revise"));
+const LocalHistory = dialogView(() => import("./LocalHistory"));
 
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog);
   switch (dialog?.kind) {
+    case "history": return <LocalHistory path={dialog.path} />;
     case "search":
       return <SearchEverywhere scope={dialog.scope} />;
     case "recentFiles":
@@ -40,8 +74,10 @@ export function Dialogs() {
       return <NewTest key={dialog.path} path={dialog.path} proposal={dialog.proposal} />;
     case "packages":
       return <Packages initial={dialog.module} />;
+    case "failures":
+      return <FailurePreview text={dialog.text} />;
     case "settings":
-      return <SettingsDialog plugins={dialog.plugins} />;
+      return <SettingsDialog section={dialog.section} />;
     case "configurations":
       return <ConfigurationsDialog focus={dialog.focus} add={dialog.add} />;
     case "folder":
@@ -54,6 +90,7 @@ export function Dialogs() {
       return <ChoiceDialog {...dialog} />;
     case "form":
       return <FormDialog key={dialog.title} {...dialog} />;
+    case "revise": return <Revise {...dialog} />;
     case "rename":
       return <Rename key={dialog.start.id} {...dialog} />;
     case "push":
@@ -82,6 +119,8 @@ export function Dialogs() {
       return <PasswordDialog key={keyOf(dialog)} {...dialog} />;
     case "schemas":
       return <SchemasDialog source={dialog.source} />;
+    case "mapperPreview":
+      return <MapperPreviewDialog {...dialog} />;
     case "entity":
       return <EntityDialog place={dialog.place} />;
     case "value":

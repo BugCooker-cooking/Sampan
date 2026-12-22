@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
-export default async function edit({ app, page, check, file, isMac, mod, placeAfter, search, lines, tab, acceptFirst }) {
+export default async function edit({ app, page, check, file, isMac, mod, openFile, placeAfter, search, lines, tab, acceptFirst }) {
   await check("opens a project and shows its files", async () => {
     await app.open();
     await page.locator(".tree .row", { hasText: "core" }).waitFor();
     await page.locator(".status-bar", { hasText: "6 个类" }).waitFor();
-    await page.locator(".run-box", { hasText: "ShopApplication" }).waitFor();
+    assert.ok(await page.locator(".run-button").first().isDisabled());
   });
 
   await check("finds a class by its initials", async () => {
@@ -106,6 +106,8 @@ export default async function edit({ app, page, check, file, isMac, mod, placeAf
   });
 
   await check("runs the application", async () => {
+    assert.ok(await page.locator(".run-button").first().isDisabled());
+    await openFile("ShopApplication.java");
     await page.locator(".run-button").first().click();
     await page.locator(".run-status", { hasText: "退出码 0" }).waitFor();
     await page.locator(".console", { hasText: "Order 1 costs 33.00" }).waitFor();

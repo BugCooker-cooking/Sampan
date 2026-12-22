@@ -1,11 +1,12 @@
 // The settings, in sections as in IDEA. What is changed takes effect at once.
 
+import "./settings.css";
 import { java } from "@codemirror/lang-java";
 import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { Coffee, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, TextSize, Trash } from "../icons";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, ClassNode, CodePage, Coffee, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, TextSize, Trash } from "../icons";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EditorSettings } from "../bindings/EditorSettings";
 import type { GradleSettings } from "../bindings/GradleSettings";
 import type { GradleTools } from "../bindings/GradleTools";
@@ -23,7 +24,7 @@ import { closeDialog } from "../editor/documents";
 import { indentGuides } from "../editor/guides";
 import { installedFonts, standardLook, whitespace } from "../editor/look";
 import { readingLook } from "../editor/setup";
-import { useAgentPrograms } from "../activity";
+import { changeAgents, useAgentPrograms } from "../activity";
 import { call, inDesktopApp } from "../host/api";
 import { folderOf, isMac, pickFile, pickFolder } from "../host/platform";
 import { type Key, languageOf, useT } from "../i18n";
@@ -31,9 +32,12 @@ import { report, set, useStore } from "../state";
 import { enablePlugin, pluginIds } from "../tools";
 import { shortPath } from "./Dialogs";
 import { IconButton } from "./common";
+import { Binding, ResetKeymap } from "./Keymap";
 import { Modal, Segments } from "./Modal";
+import Templates, { type TemplateDraft } from "./Templates";
+import "./templates.css";
 
-type SectionId = "appearance" | "editor" | "keymap" | "jdk" | "maven" | "gradle" | "plugins";
+type SectionId = "appearance" | "editor" | "keymap" | "templates" | "jdk" | "maven" | "gradle" | "plugins";
 
 interface Row {
   key: string;
@@ -62,8 +66,19 @@ public record Order(long id, String customer, List<Item> items, Instant placedAt
     }
 }`;
 
+const THEME_SAMPLE = `public record Order(int id, String customer) {
+    // #42 · Sampan
+    public String label() {
+        return "#" + id + " · " + customer;
+    }
+
+    public boolean isNew() {
+        return id == 0;
+    }
+}`;
+
 /** The look of code, as it will be in the editor. */
-function Preview() {
+function Preview({ sample = SAMPLE }: { sample?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const look = useStore((s) => s.settings.editor);
@@ -71,10 +86,10 @@ function Preview() {
     if (!box.current) return;
     view.current = new EditorView({
       parent: box.current,
-      state: EditorState.create({ doc: SAMPLE, extensions: [readingLook, java(), whitespace, indentGuides, indentUnit.of("    "), EditorView.editable.of(false)] }),
+      state: EditorState.create({ doc: sample, extensions: [readingLook, java(), whitespace, indentGuides, indentUnit.of("    "), EditorView.editable.of(false)] }),
     });
     return () => view.current?.destroy();
-  }, []);
+  }, [sample]);
   useEffect(() => {
     view.current?.requestMeasure();
     view.current?.dispatch({});
@@ -101,9 +116,18 @@ function ThemeChoice({ value, onChange }: { value: string; onChange: (theme: str
   const choices = [["system", t("settings.system")], ["light", t("settings.light")], ["dark", t("settings.dark")]] as const;
   const mini = (theme: "light" | "dark") => <span className={`mini ${theme}`}><i /><i /><i /><i /><i /></span>;
   return (
-    <div className="themes" role="radiogroup" aria-label={t("settings.theme")}>
+    <div className="themes" role="radiogroup" aria-label={t("settings.theme")} onKeyDown={(e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      const buttons = [...e.currentTarget.querySelectorAll("button")];
+      const next = buttons[(buttons.indexOf(e.target as HTMLButtonElement) + step + buttons.length) % buttons.length];
+      if (!next) return;
+      next.focus();
+      next.click();
+    }}>
       {choices.map(([key, label]) => (
-        <button key={key} type="button" role="radio" aria-checked={value === key} className={`theme-choice ${value === key ? "active" : ""}`} onClick={() => onChange(key)}>
+        <button key={key} type="button" role="radio" tabIndex={value === key ? 0 : -1} aria-checked={value === key} className={`theme-choice ${value === key ? "active" : ""}`} onClick={() => onChange(key)}>
           <span className={`theme-picture ${key}`}>{key === "dark" ? mini("dark") : mini("light")}{key === "system" && mini("dark")}</span>
           <span>{label}</span>
         </button>
@@ -159,12 +183,22 @@ const originNames: Record<JdkOrigin, string> = {
 const sizes = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 const heights = [1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 2];
 
-export function SettingsDialog({ plugins }: { plugins?: boolean }) {
+export function SettingsDialog({ section }: { section?: SectionId }) {
   const t = useT();
   const { settings, project } = useStore();
   const look = settings.editor;
   const [query, setQuery] = useState("");
-  const [chosenSection, choose] = useState<SectionId>(plugins ? "plugins" : "appearance");
+  const [chosenSection, choose] = useState<SectionId>(section ?? "appearance");
+  // The draft outlives a section switch or a settings search, but never
+  // leaves this dialog until the user explicitly saves it.
+  const [draft, changeDraft] = useState<TemplateDraft>();
+  const [discard, askDiscard] = useState(false);
+  const close = () => {
+    if (!draft) return closeDialog();
+    setQuery("");
+    choose("templates");
+    askDiscard(!discard);
+  };
   const programs = useAgentPrograms(chosenSection === "plugins" && !settings.disabledPlugins.includes("activity"));
   const [jdks, setJdks] = useState<Jdk[] | null>(null);
   const [tools, setTools] = useState<MavenTool[]>([]);
@@ -212,11 +246,6 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
     set({ settings: { ...settings, gradle } });
     void call("settings.gradle", { gradle }).then((s) => set({ settings: s }), report);
   };
-  const changeAgents = (change: Partial<typeof settings.agents>) => {
-    const agents = { ...settings.agents, ...change };
-    set({ settings: { ...settings, agents } });
-    void call("settings.agents", { agents }).then((s) => set({ settings: s }), report);
-  };
   const removeJdk = async (home: string) => {
     setJdks(await call("jdk.remove", { home }));
     if (chosen?.jdk === home) await configure({ jdk: null });
@@ -239,7 +268,7 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
     key, words: `${label} ${words}`,
     node: <div className="form-row" key={key}><span>{label}</span>{control}</div>,
   });
-  const check = (key: "ligatures" | "wrap" | "whitespace" | "guides" | "parameterHints" | "typeHints" | "chainHints" | "stickyLines", label: string, hint: string): Row => ({
+  const check = (key: "ligatures" | "wrap" | "whitespace" | "guides" | "parameterHints" | "typeHints" | "chainHints" | "stickyLines" | "localHistory", label: string, hint: string): Row => ({
     key, words: `${label} ${hint}`,
     node: <Check key={key} checked={look[key]} label={label} hint={hint} onChange={(on) => changeLook({ [key]: on })} />,
   });
@@ -262,7 +291,7 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
       </select>
     ), `JDK Java ${jdks?.map(jdkLabel).join(" ") ?? ""}`);
   const release = project?.javaRelease;
-  const isStandard = (Object.keys(standardLook) as (keyof EditorSettings)[]).every((k) => look[k] === standardLook[k]);
+  const isStandard = (Object.keys(standardLook) as (keyof EditorSettings)[]).every((k) => k === "localHistory" || look[k] === standardLook[k]);
 
   const sections: Section[] = [
     {
@@ -282,6 +311,7 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
         check("wrap", t("settings.wrap"), t("settings.wrapHint")),
         check("whitespace", t("settings.whitespace"), t("settings.whitespaceHint")),
         check("guides", t("settings.guides"), t("settings.guidesHint")),
+        check("localHistory", t("history.name"), t("history.hint")),
         check("stickyLines", t("settings.stickyLines"), t("settings.stickyLinesHint")),
         heading("hints", t("settings.hints")),
         check("parameterHints", t("settings.parameterHints"), t("settings.parameterHintsHint")),
@@ -293,7 +323,7 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
             <div className="settings-preview-box" key="preview">
               <div className="settings-preview-head">
                 <span>{t("settings.preview")}</span>
-                <button type="button" className="settings-restore" disabled={isStandard} onClick={() => changeLook(standardLook)}><RotateCcw size={14} /> {t("settings.restore")}</button>
+                <button type="button" className="settings-restore" disabled={isStandard} onClick={() => changeLook({ ...standardLook, localHistory: look.localHistory })}><RotateCcw size={14} /> {t("settings.restore")}</button>
               </div>
               <Preview />
             </div>
@@ -302,13 +332,17 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
       ],
     },
     {
+      id: "templates", title: t("templates.title"), icon: CodePage,
+      intro: <p className="settings-note">{t("templates.intro")}</p>,
+      rows: [{ key: "templates", words: ["Java", t("templates.intro"), ...settings.templates.map((t) => t.key)].join(" "), node: <Templates key="templates" draft={draft} onChange={(next) => { changeDraft(next); askDiscard(false); }} /> }],
+    },
+    {
       id: "keymap", title: t("settings.keymap"), icon: Keyboard,
-      intro: <p className="settings-note">{t("settings.keymapNote", { system: isMac ? "macOS" : "Windows" })}</p>,
+      intro: <><p className="settings-note">{t("settings.keymapNote", { system: isMac ? "macOS" : "Windows" })}</p><ResetKeymap /></>,
       rows: actions.flatMap((action) => {
         const keys = shortcut(action.id);
-        if (!keys) return [];
         const title = t(action.title);
-        return [{ key: action.id, words: `${title} ${keys}`, node: <div className="keymap-row" key={action.id}><span>{title}</span><kbd>{keys}</kbd></div> }];
+        return [{ key: action.id, words: `${title} ${keys}`, node: <Binding key={action.id} action={action} /> }];
       }),
     },
   ];
@@ -464,15 +498,16 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
         heading("agents", t("activity.programs")),
         ...(["codex", "claude"] as const).map((kind) => {
           const label = t(`activity.${kind}`);
-          const configured = settings.agents.programs;
           const executable = programs?.[kind];
           return explained(`program-${kind}`, label, <PathField label={label}
-            value={configured[kind]} placeholder={executable ?? t("activity.autoDetect")} file={isMac ? [] : ["exe", "cmd", "ps1"]}
-            onDone={(path) => changeAgents({ programs: { ...configured, [kind]: path } })} />,
+            value={settings.agents.programs[kind]} placeholder={executable ?? t("activity.autoDetect")} file={isMac ? [] : ["exe", "cmd", "ps1"]}
+            onDone={(path) => changeAgents((a) => ({ ...a, programs: { ...a.programs, [kind]: path } }))} />,
             executable === null ? t("activity.notInstalled") : t("activity.programHint"), "MCP CLI Agent");
         }),
+        option("keepReview", t("activity.keepReview"), t("activity.keepReviewHint"), settings.agents.keepReview,
+          (keepReview) => changeAgents((a) => ({ ...a, keepReview }))),
         option("autoFollow", t("activity.autoFollow"), t("activity.autoFollowHint"), !settings.agents.startPaused,
-          (on) => changeAgents({ startPaused: !on })),
+          (on) => changeAgents((a) => ({ ...a, startPaused: !on }))),
       ] : []),
     ],
   });
@@ -481,28 +516,46 @@ export function SettingsDialog({ plugins }: { plugins?: boolean }) {
   const fits = (r: Row) => words.every((w) => r.words.toLowerCase().includes(w));
   const shown = sections.map((s) => ({ ...s, rows: s.title.toLowerCase().includes(words.join(" ")) ? s.rows : s.rows.filter(fits) })).filter((s) => s.rows.length > 0);
   const current = shown.find((s) => s.id === chosenSection) ?? shown[0];
+  const page = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [current?.id]);
 
   return (
-    <Modal title={t("settings.title")} wide="extra" footer={<button type="button" className="button primary" onClick={closeDialog}>{t("settings.close")}</button>}>
+    <Modal title={t("settings.title")} wide="extra" onClose={close} footer={discard && draft ? <>
+      <span className="template-warning" role="alert">{t("templates.unsaved")}</span>
+      <button type="button" className="button" onClick={closeDialog}>{t("templates.discardClose")}</button>
+      <button type="button" className="button primary" onClick={() => askDiscard(false)}>{t("templates.continue")}</button>
+    </> : <button type="button" className="button primary" onClick={close}>{t("settings.close")}</button>}>
       <div className="settings">
         <nav>
           <label className="settings-search">
             <Search />
-            <input value={query} placeholder={t("settings.search")} aria-label={t("settings.search")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+            <input value={query} placeholder={t("settings.search")} aria-label={t("settings.search")} spellCheck={false} onChange={(e) => { askDiscard(false); setQuery(e.target.value); }} />
           </label>
           {shown.map((s) => (
-            <button key={s.id} type="button" className={s.id === current?.id ? "active" : ""} onClick={() => choose(s.id)}>
+            <button key={s.id} type="button" className={s.id === current?.id ? "active" : ""} onClick={() => { askDiscard(false); choose(s.id); }}>
               <s.icon size={14} /> <span>{s.title}</span>
+              {s.id === "templates" && draft && <i className="template-mark" aria-label={t("templates.unsaved")} />}
               {words.length > 0 && <small>{s.rows.length}</small>}
             </button>
           ))}
         </nav>
-        <section className="settings-page">
+        <section className="settings-page" ref={page}>
           {current ? (
             <>
               <h2>{current.title}</h2>
               {current.intro}
               <div className={current.id === "keymap" ? "keymap" : "settings-rows"}>{current.rows.map((r) => r.node)}</div>
+              {current.id === "appearance" && !words.length && (
+                <div className="settings-preview-box">
+                  <div className="settings-preview-head">
+                    <span className="sample-title"><ClassNode />Order.java <span>{t("settings.preview")}</span></span>
+                    <button type="button" className="settings-restore" onClick={() => choose("editor")}>{t("settings.editor")} <ArrowRight size={14} /></button>
+                  </div>
+                  <Preview sample={THEME_SAMPLE} />
+                </div>
+              )}
             </>
           ) : <p className="empty">{t("settings.nothingFound")}</p>}
         </section>

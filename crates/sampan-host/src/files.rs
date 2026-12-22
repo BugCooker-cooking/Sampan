@@ -77,6 +77,9 @@ pub struct TextFile {
     /// In the text all of them are `\n`.
     pub line_ends: LineEnds,
     pub read_only: bool,
+    /// The content check survives touches but includes the original encoding and EOLs.
+    #[serde(skip)]
+    pub(crate) byte_hash: u64,
 }
 
 /// How the lines of a file end: usually with `\r\n` on Windows, and with `\r`
@@ -173,6 +176,34 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// A previously observed path must not be redirected, even within the project.
+/// Check after resolve(), including missing children of existing directories.
+pub(crate) fn check_unlinked(root: &Path, path: &Path) -> Result<()> {
+    if path == root || !path.starts_with(root) {
+        return Err(conflict());
+    }
+    for part in path.ancestors().take_while(|p| *p != root) {
+        match part.symlink_metadata() {
+            Ok(meta) => {
+                if meta.is_symlink() {
+                    return Err(conflict());
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    // Directory junctions can redirect a restore just like symlinks.
+                    if meta.is_dir() && meta.file_attributes() & 0x400 != 0 {
+                        return Err(conflict());
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 fn visible(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let hidden = |p: &Path| {
         matches!(
@@ -235,7 +266,17 @@ pub fn list(dir: &Path, facts: impl Fn(&Path) -> Facts) -> Result<Vec<DirEntry>>
     Ok(entries)
 }
 
+pub(crate) fn byte_hash(bytes: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    hash.write(bytes);
+    hash.finish()
+}
+
 fn version(meta: &std::fs::Metadata, bytes: &[u8]) -> String {
+    version_of(meta, bytes.len(), byte_hash(bytes))
+}
+
+fn version_of(meta: &std::fs::Metadata, len: usize, hash: u64) -> String {
     let modified = meta
         .modified()
         .ok()
@@ -243,9 +284,7 @@ fn version(meta: &std::fs::Metadata, bytes: &[u8]) -> String {
         .unwrap_or_default();
     // Atomic replacements and quick successive edits can have both the
     // same length and modification time. Compare the actual bytes too.
-    let mut hash = DefaultHasher::new();
-    hash.write(bytes);
-    format!("{}-{}-{:x}", modified.as_nanos(), bytes.len(), hash.finish())
+    format!("{}-{len}-{hash:x}", modified.as_nanos())
 }
 
 pub fn decode(bytes: Vec<u8>) -> Option<(String, &'static str)> {
@@ -264,6 +303,11 @@ pub fn decode(bytes: Vec<u8>) -> Option<(String, &'static str)> {
 /// Bounded reads for scans of project text. Keep byte offsets intact for
 /// the Java index, which counts CRLF as two bytes.
 pub(crate) fn small_text(root: &Path, path: &Path, limit: usize) -> Option<String> {
+    let (text, _) = decode(small_bytes(root, path, limit)?)?;
+    (text.len() <= limit).then_some(text)
+}
+
+pub(crate) fn small_bytes(root: &Path, path: &Path, limit: usize) -> Option<Vec<u8>> {
     let path = resolve(root, path.to_str()?).ok()?;
     let meta = path.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > limit as u64 {
@@ -278,8 +322,7 @@ pub(crate) fn small_text(root: &Path, path: &Path, limit: usize) -> Option<Strin
     if bytes.len() > limit || bytes.contains(&0) {
         return None;
     }
-    let (text, _) = decode(bytes)?;
-    (text.len() <= limit).then_some(text)
+    Some(bytes)
 }
 
 pub fn encode<'a>(text: &'a str, encoding: &str) -> Result<Cow<'a, [u8]>> {
@@ -305,7 +348,8 @@ pub fn read(path: &Path) -> Result<TextFile> {
     if bytes.len() as u64 > MAX_TEXT {
         return Err(HostError::invalid("the file is too large to edit"));
     }
-    let version = version(&meta, &bytes);
+    let byte_hash = byte_hash(&bytes);
+    let version = version_of(&meta, bytes.len(), byte_hash);
     let Some((text, encoding)) = decode(bytes) else {
         return Err(HostError::invalid("this is not a text file"));
     };
@@ -317,6 +361,7 @@ pub fn read(path: &Path) -> Result<TextFile> {
         encoding: encoding.to_owned(),
         line_ends,
         read_only: meta.permissions().readonly(),
+        byte_hash,
     })
 }
 
@@ -391,12 +436,26 @@ pub fn create(path: &Path, what: NewEntry, text: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn rename(from: &Path, to: &Path) -> Result<()> {
-    // On a case-insensitive disk `order.java` and `Order.java` are one file.
-    let only_case = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
-    if to.exists() && !only_case {
-        return Err(HostError::invalid(format!("{} already exists", to.display())));
+pub(crate) fn check_rename(from: &Path, to: &Path) -> Result<()> {
+    // On a case-insensitive disk `order.java` and `Order.java` are one
+    // file. A different file with the same spelling must never be replaced.
+    match to.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+        Ok(m)
+            if !m.is_symlink()
+                && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
+                && std::fs::canonicalize(from)? == std::fs::canonicalize(to)? =>
+        {
+            return Ok(());
+        }
+        _ => {}
     }
+    Err(HostError::invalid(format!("{} already exists", to.display())))
+}
+
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    check_rename(from, to)?;
     Ok(std::fs::rename(from, to)?)
 }
 

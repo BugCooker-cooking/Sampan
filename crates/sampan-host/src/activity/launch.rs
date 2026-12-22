@@ -126,15 +126,29 @@ fn shim_argument(config: &str) -> String {
     config.replace(' ', r"\u0020").replace('"', r#"\""#)
 }
 
+// Only fixed words go into the PowerShell command. The PTY already starts
+// in the project root, including when its path contains spaces or metacharacters.
+fn edit_args(kind: ActivityKind, project_edits: bool) -> &'static [&'static str] {
+    match (kind, project_edits) {
+        // A folder without version control may otherwise start read-only.
+        (ActivityKind::Codex, true) => &["--sandbox", "workspace-write"],
+        // Ask for edits interactively, even if the user's default is Plan.
+        (ActivityKind::Claude, true) => &["--permission-mode", "default"],
+        _ => &[],
+    }
+}
+
 pub(super) fn command(
     project: &Project,
     kind: ActivityKind,
     program: Option<PathBuf>,
     bridge: &Bridge,
+    project_edits: bool,
 ) -> CommandBuilder {
     let machine = project.shared.machine();
     let mut command = if let Some(path) = program {
         let (flag, value) = config(kind, &bridge.url);
+        let edits = edit_args(kind, project_edits);
         let mut command = if cfg!(windows)
             && path
                 .extension()
@@ -146,15 +160,17 @@ pub(super) fn command(
             command.env("SAMPAN_AGENT_EXE", path);
             command.env("SAMPAN_AGENT_CONFIG", shim_argument(&value));
             command.args(["-NoLogo", "-NoProfile", "-Command"]);
+            let options = edits.join(" ");
             command.arg(format!(
                 "$ErrorActionPreference='Stop'; $PSNativeCommandArgumentPassing='Legacy'; \
-                 & $env:SAMPAN_AGENT_EXE {flag} $env:SAMPAN_AGENT_CONFIG; exit $LASTEXITCODE"
+                 & $env:SAMPAN_AGENT_EXE {flag} $env:SAMPAN_AGENT_CONFIG {options}; exit $LASTEXITCODE"
             ));
             command
         } else {
             let mut command = CommandBuilder::new(path);
             command.arg(flag);
             command.arg(value);
+            command.args(edits);
             command
         };
         // A Node shebang also needs the login shell's PATH when launched
@@ -175,6 +191,28 @@ pub(super) fn command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_edits_keep_the_sandbox_and_interactive_prompts() {
+        assert_eq!(
+            edit_args(ActivityKind::Codex, true),
+            ["--sandbox", "workspace-write"]
+        );
+        assert_eq!(
+            edit_args(ActivityKind::Claude, true),
+            ["--permission-mode", "default"]
+        );
+        for kind in [
+            ActivityKind::Codex,
+            ActivityKind::Claude,
+            ActivityKind::Shell,
+            ActivityKind::Watch,
+        ] {
+            assert!(edit_args(kind, false).is_empty());
+        }
+        assert!(edit_args(ActivityKind::Shell, true).is_empty());
+        assert!(edit_args(ActivityKind::Watch, true).is_empty());
+    }
 
     #[test]
     fn shim_arguments_preserve_the_embedded_quotes_and_header() {

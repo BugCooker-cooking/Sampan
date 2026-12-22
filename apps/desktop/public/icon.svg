@@ -1,24 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Sampan">
   <defs>
-    <linearGradient id="river" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#25a3a8"/>
-      <stop offset=".58" stop-color="#0c6f7b"/>
-      <stop offset="1" stop-color="#07404c"/>
+    <path id="tile" d="M79 0H177C205 0 217 3 229 11Q245 22 251 40C255 52 256 60 256 79V177C256 205 253 217 245 229Q234 245 216 251C204 255 196 256 177 256H79C51 256 39 253 27 245Q11 234 5 216C1 204 0 196 0 177V79C0 51 3 39 11 27Q22 11 40 5C52 1 60 0 79 0Z"/>
+    <clipPath id="frame"><use href="#tile"/></clipPath>
+    <linearGradient id="sky" x1=".02" y1=".8" x2=".9" y2="0">
+      <stop stop-color="#0299ce"/><stop offset=".45" stop-color="#0756ab"/><stop offset="1" stop-color="#071943"/>
     </linearGradient>
-    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffc98f"/>
-      <stop offset="1" stop-color="#e27f3d"/>
+    <radialGradient id="haze" cx=".225" cy=".31" r=".63">
+      <stop stop-color="#59ecff" stop-opacity=".55"/><stop offset=".68" stop-color="#2598fb" stop-opacity=".12"/><stop offset="1" stop-color="#1637ab" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2=".32" y2="1">
+      <stop stop-color="#ffde83"/><stop offset=".56" stop-color="#ffaf47"/><stop offset="1" stop-color="#ff7a2e"/>
     </linearGradient>
-    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#cbe4e7"/>
+    <linearGradient id="paper" x1=".2" y1=".2" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset=".55" stop-color="#f3fcff"/><stop offset="1" stop-color="#a6e8ff"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".24" y1="0" x2=".68" y2="1">
+      <stop stop-color="#96fcff"/><stop offset=".52" stop-color="#16cced"/><stop offset="1" stop-color="#0281d6"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="1" y2=".5">
+      <stop stop-color="#0b60c5"/><stop offset=".5" stop-color="#083480"/><stop offset="1" stop-color="#101e4c"/>
+    </linearGradient>
+    <linearGradient id="crest" x1="0" y1=".7" x2="1" y2=".4">
+      <stop stop-color="#094aa4"/><stop offset=".56" stop-color="#009de3"/><stop offset="1" stop-color="#31e8e3"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".15" y2="1">
+      <stop stop-color="#fff" stop-opacity=".46"/><stop offset="1" stop-color="#6ae8ff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="14.4" fill="url(#river)"/>
-  <circle cx="47" cy="16.500" r="4.800" fill="#ffe7c8"/>
-  <path fill="url(#roof)" d="M16 34.200C16.500 25.600 22 21.200 32 21.200S47.500 25.600 48 34.200C43 35.100 37.700 35.400 32 35.400S21 35.100 16 34.200Z"/>
-  <path fill="none" stroke="#a9521d" stroke-opacity=".5" stroke-width="1.500" d="M23.600 22.700C22.600 26.600 22.200 30.700 22.200 34.700M32 21.200V35.400M40.400 22.700C41.400 26.600 41.800 30.700 41.800 34.700"/>
-  <path fill="url(#hull)" d="M6.500 31.200C10.500 35 18.500 36.600 32 36.600S53.500 35 57.500 31.200C56 41.400 47.500 47 32 47S8 41.400 6.500 31.200Z"/>
-  <path fill="none" stroke="#bfe9ec" stroke-linecap="round" stroke-width="2.200" d="M12 52.800c3.300-1.800 6.700-1.800 10 0s6.700 1.800 10 0 6.700-1.800 10 0 6.700 1.800 10 0"/>
-  <path fill="none" stroke="#bfe9ec" stroke-linecap="round" stroke-opacity=".42" stroke-width="2" d="M22 58.200c3.300-1.700 6.700-1.700 10 0s6.700 1.700 10 0"/>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0h256v256H0z"/>
+    <path fill="url(#haze)" d="M0 0h256v256H0z"/>
+    <circle cx="65" cy="66" r="27" fill="url(#sun)"/>
+    <path fill="url(#sea)" d="M0 158C58 182 128 182 256 107V256H0Z"/>
+    <path fill="url(#crest)" d="M-5 190C85 242 192 156 263 146V256H-5Z"/>
+    <path fill="url(#sea)" d="M0 213C99 250 181 172 256 180V256H0Z"/>
+    <path fill="#042971" fill-opacity=".56" d="M37 143L114 170 218 138 172 182Q168 186 160 187L83 199Z"/>
+    <path fill="url(#fold)" d="M155 33L189 116Q190 118 187 119L134 134Z"/>
+    <path fill="url(#paper)" d="M151 32Q156 27 156 35L136 134 68 125Q65 124 68 121Z"/>
+    <path fill="#fff" d="M154 32L72 125 68 125Q65 124 68 121L151 32Q154 29 154 32Z"/>
+    <path fill="url(#fold)" d="M24 124L135 151 92 190Q86 191 81 185L21 128Q17 123 24 124Z"/>
+    <path fill="#cfffff" d="M21 128Q17 123 24 124L134 151 132 153 21 126Z"/>
+    <path fill="url(#paper)" d="M231 107Q238 105 233 111L180 174Q176 179 168 180L89 190 126 148Z"/>
+    <path fill="#fff" d="M126 148L232 107 129 152 89 190Z"/>
+    <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  </g>
 </svg>

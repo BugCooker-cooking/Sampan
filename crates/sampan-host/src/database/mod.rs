@@ -10,6 +10,7 @@ mod mapped;
 pub mod mappers;
 pub mod memory;
 mod parameters;
+pub mod preview;
 pub(crate) mod rpc;
 pub mod scripts;
 mod secrets;

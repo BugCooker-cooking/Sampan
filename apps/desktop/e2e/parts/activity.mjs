@@ -1,6 +1,6 @@
 // A real shell and local MCP client. No installed assistant or account is needed.
 import assert from "node:assert/strict";
-import { copyFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const order = "core/src/main/java/shop/core/Order.java";
@@ -22,6 +22,19 @@ async function client() {
   const context = async () => JSON.parse((await tool("get_context", {})).content[0].text).location;
   const path = "core/src/main/java/shop/core/Order.java";
   switch (process.argv[2]) {
+    case "keys": {
+      process.stdin.setRawMode(true);
+      let keys = "";
+      console.log("waiting-for-control-keys");
+      for await (const data of process.stdin) {
+        keys += data;
+        if (keys.length >= 2) break;
+      }
+      process.stdin.setRawMode(false);
+      assert.equal(keys, "\x12\x04");
+      console.log("received-control-keys");
+      break;
+    }
     case "connect": {
       assert.equal((await post(base + "/open", { path }, { Authorization: "Bearer invalid" })).status, 403);
       assert.equal((await post(base + "/open", { path }, { Origin: "https://example.org" })).status, 403);
@@ -31,10 +44,14 @@ async function client() {
       assert.equal((await post(base + "/api/call", { method: "project.status" })).status, 404);
       const info = await mcp("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
       assert.equal(info.serverInfo.name, "sampan");
+      assert.match(info.instructions, /your own editing tools/);
       assert.equal((await post(url, { jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
       assert.deepEqual((await mcp("tools/list")).tools.map((t) => t.name), ["open_file", "report_progress", "get_context"]);
       assert.equal(await context(), null);
       assert.equal((await tool("open_file", { path: "../agent.mjs" })).isError, true);
+      const missing = await tool("open_file", { path: "new-file.java" });
+      assert.equal(missing.isError, true);
+      assert.match(missing.content[0].text, /existing project text file/);
       assert.equal((await tool("open_file", { path, line: 20, column: 8 })).isError, false);
       assert.equal((await tool("report_progress", { message: "检查订单状态", step: 1, total: 3 })).isError, false);
       break;
@@ -96,10 +113,19 @@ export default async function activity({ app, page, check, file, tab }) {
   await check("the connected tool opens the requested file and column without taking focus", async () => {
     await panel.locator("[data-launch=shell]").click();
     await term.waitFor({ state: "attached" });
+    assert.equal(await term.evaluate((el) => getComputedStyle(el).opacity), "0");
     await run("connect");
     await panel.getByText("检查订单状态").waitFor();
     await page.locator(".status-bar .place", { hasText: "20:8" }).waitFor();
     assert.equal(await tab(), "Order.java");
+    await focusStays();
+  });
+  await check("sends Ctrl+R and Ctrl+D to the focused CLI even when they are IDE shortcuts", async () => {
+    await run("keys");
+    await page.locator(".console", { hasText: "waiting-for-control-keys" }).waitFor();
+    await page.keyboard.press("Control+KeyR");
+    await page.keyboard.press("Control+KeyD");
+    await page.locator(".console", { hasText: "received-control-keys" }).waitFor();
     await focusStays();
   });
   await check("supports ordinary CLI hooks through the standalone helper", async () => {
@@ -124,6 +150,13 @@ export default async function activity({ app, page, check, file, tab }) {
     await page.keyboard.press("Escape");
     await term.focus();
   });
+  await check("shows the workspace and permission guidance for a manually launched CLI", async () => {
+    await panel.getByText("CLI 无法写入文件？").click();
+    const help = panel.locator(".activity-write-help");
+    await help.getByText(/跟踪不会更改 CLI 权限/).waitFor();
+    assert.equal(realpathSync(await help.locator("code").innerText()), realpathSync(app.folder));
+    assert.doesNotMatch(await help.innerText(), /127\.0\.0\.1|TOKEN|[a-f0-9]{64}/);
+  });
   await check("follows external edits with a read-only session diff and keeps the terminal active", async () => {
     await run("edit");
     await page.locator(".diff.snapshot .cm-changedLine", { hasText: "IllegalStateException" }).waitFor();
@@ -133,6 +166,8 @@ export default async function activity({ app, page, check, file, tab }) {
     await row("Order.java").getByText("+3").waitFor();
     assert.equal(await page.locator(".diff .take-over").count(), 0);
     await focusStays();
+    await panel.getByText("CLI 无法写入文件？").click();
+    await panel.locator(".activity-write-help:not([open])").waitFor();
     await page.getByRole("button", { name: "定位当前文件" }).click();
     await page.locator(".tree .current", { hasText: "Order.java" }).waitFor();
     await term.focus();

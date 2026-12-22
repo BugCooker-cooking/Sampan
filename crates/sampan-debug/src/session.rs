@@ -275,6 +275,17 @@ impl Step {
             Step::Out => OUT,
         }
     }
+
+    /// With no source position, keep looking for a line. On a return
+    /// into library code F8 must still check for another user callback.
+    /// Some runtimes ship the stream implementation without line tables.
+    fn past_unmapped(self, library: bool) -> Option<i32> {
+        match self {
+            Step::Into | Step::ForceInto => Some(INTO),
+            Step::Over if library => None,
+            Step::Over | Step::Out => Some(OUT),
+        }
+    }
 }
 
 const INTO: i32 = 0;
@@ -320,7 +331,7 @@ struct Stepping {
     origin: (i32, CodeLocation, Option<u32>),
     /// Classes to pass by, more of them as they are met.
     skipped: Vec<String>,
-    /// Started in a library, so libraries are what the user wants to see.
+    /// Allow library lines, e.g. after Force Into or a library breakpoint.
     anywhere: bool,
     tries: u32,
 }
@@ -1012,6 +1023,22 @@ impl Session {
         let at = frame.first().ok_or(Error::Refused(13))?.at;
         let class = self.vm.type_of(at.class)?;
         let line = self.vm.code(at.class, at.method)?.line_at(at.index);
+        // A manual pause can interrupt a native wait under several library
+        // wrappers. F8 should finish that call and return to the project.
+        let library = self.client.outside(&class.name).is_some();
+        let paused_in_library = kind == Step::Over
+            && library
+            && self
+                .state
+                .lock()
+                .stops
+                .front()
+                .is_some_and(|s| s.reason == StopReason::Pause);
+        let (kind, anywhere) = if paused_in_library && self.next_own_frame(thread, 1)?.is_some() {
+            (Step::Out, false)
+        } else {
+            (kind, kind == Step::ForceInto || library)
+        };
         // A step over inside of a native method never ends in newer JVMs.
         let method = self.vm.method(&class, at.method)?;
         let depth = match kind {
@@ -1024,7 +1051,7 @@ impl Session {
             kind,
             origin: (self.vm.frame_count(thread)?, at, line),
             skipped: self.client.skipped(),
-            anywhere: kind == Step::ForceInto || self.client.outside(&class.name).is_some(),
+            anywhere,
             tries: 0,
         };
         let mut state = self.state.lock();
@@ -1122,16 +1149,20 @@ impl Session {
         let is_synthetic = method
             .as_ref()
             .is_some_and(|m| m.is_synthetic() && !m.is_lambda());
-        if is_synthetic || line.is_none() {
-            return Ok(Some(match stepping.kind {
-                Step::Into | Step::ForceInto => INTO,
-                Step::Over | Step::Out => OUT,
-            }));
+        let outside = if stepping.anywhere {
+            None
+        } else {
+            self.client.outside(&class.name)
+        };
+        if (is_synthetic || line.is_none())
+            && let Some(depth) = stepping.kind.past_unmapped(outside.is_some())
+        {
+            return Ok(Some(depth));
         }
         if stepping.anywhere {
             return Ok(None);
         }
-        if let Some(pattern) = self.client.outside(&class.name) {
+        if let Some(pattern) = outside {
             if stepping.kind == Step::Into {
                 stepping.skipped.push(pattern);
                 return Ok(Some(INTO));
@@ -1580,6 +1611,15 @@ fn read_type(rest: &mut &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stepping_over_a_callback_checks_library_frames_even_without_line_numbers() {
+        assert_eq!(Step::Over.past_unmapped(true), None);
+        assert_eq!(Step::Over.past_unmapped(false), Some(OUT));
+        assert_eq!(Step::Out.past_unmapped(true), Some(OUT));
+        assert_eq!(Step::Into.past_unmapped(true), Some(INTO));
+        assert_eq!(Step::ForceInto.past_unmapped(false), Some(INTO));
+    }
 
     #[test]
     fn types_as_they_are_written() {

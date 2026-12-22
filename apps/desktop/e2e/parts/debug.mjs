@@ -26,12 +26,29 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
     page.locator(".debug-values .row").filter({ has: page.getByText(name, { exact: true }) }).filter({ hasText: text }).first();
   const inline = (text) => page.locator(".editor .cm-values > span", { hasText: text }).first().waitFor();
 
+  // A build can finish before its debugger notification reaches the toolbar.
+  // Exercise this order without depending on the speed of the event stream.
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", (message) => {
+          if (!message.data.includes('"outdated"')) return;
+          const event = JSON.parse(message.data);
+          if (event.type === "debug" && event.state.outdated > 0) message.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+
   await check("stops at a breakpoint", async () => {
     await app.open();
     await page.locator(".status-bar", { hasText: "6 个类" }).waitFor();
     await openFile("Order.java");
     await gutter(33).click();
     await marks().first().waitFor();
+    assert.ok(await page.locator(".debug-button").isDisabled());
+    await openFile("ShopApplication.java");
     await page.locator(".debug-button").click();
     await stopped("items.add(new Item");
     await value("name", '"Tea"').waitFor();
@@ -88,12 +105,29 @@ export default async function debug({ app, page, check, file, isMac, mod, openFi
   });
 
   await check("shows the value the pointer is on", async () => {
-    const box = await page.locator(".editor .cm-line", { hasText: "items.add(new Item" }).boundingBox();
-    await page.mouse.move(box.x + 90, box.y + 10);
+    const line = page.locator(".editor .cm-line", { hasText: "items.add(new Item" });
+    // Highlighting and inline debugger values can redraw this line. Point
+    // at the identifier in the source text, regardless of its decorations.
+    const position = await line.evaluate((element) => {
+      const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      while (text.nextNode()) {
+        const node = text.currentNode;
+        const at = node.textContent.indexOf("items");
+        if (at < 0) continue;
+        const range = new Range();
+        range.setStart(node, at);
+        range.setEnd(node, at + 5);
+        const box = range.getBoundingClientRect();
+        const row = element.getBoundingClientRect();
+        return { x: box.left + box.width / 2 - row.left, y: box.top + box.height / 2 - row.top };
+      }
+      throw new Error("items is missing from the line");
+    });
+    await line.hover({ position });
     await page.locator(".cm-tooltip .row", { hasText: "size = 1" }).waitFor();
     await page.locator(".cm-tooltip .row .chevron").first().click();
     await page.locator(".cm-tooltip .row", { hasText: "Item" }).first().waitFor();
-    await page.mouse.move(box.x + 300, 4);
+    await page.mouse.move(300, 4);
     await page.locator(".cm-tooltip .row").first().waitFor({ state: "detached" });
   });
 

@@ -20,6 +20,40 @@ fn diff(w: &World, path: &str) -> Value {
 }
 
 #[test]
+fn frozen_review_is_optional_and_remembers_only_the_marked_revision() {
+    let mut w = World::with(&[("draft.txt", "before")]);
+    let reopen = |w: &mut World| {
+        w.host.close_project(w.id);
+        w.id = w.host.open_project(w.root.to_str().unwrap()).unwrap().id;
+        w.wait(|e| matches!(e,Event::ProjectStatus{status} if status.id > 1 && !status.loading));
+    };
+    start(&w);
+    fs::write(w.path("draft.txt"), "midway").unwrap();
+    reopen(&mut w);
+    assert!(status(&w).is_null());
+    let keep = |w: &World, on| {
+        w.call("settings.agents", json!({"agents":{"keepReview":on}}))
+            .unwrap()
+    };
+    keep(&w, true);
+    start(&w);
+    fs::write(w.path("draft.txt"), "after").unwrap();
+    let end = w.call("activity.stop", json!({"session":1})).unwrap();
+    w.call("activity.reviewed",json!({"session":1,"path":w.path("draft.txt"),"revision":end["files"][0]["revision"],"reviewed":true})).unwrap();
+    reopen(&mut w);
+    let review = status(&w);
+    assert_eq!(review["running"], false);
+    assert_eq!(review["terminal"], Value::Null);
+    assert_eq!(review["files"][0]["reviewed"], true);
+    assert_eq!(diff(&w, "draft.txt")["before"], "midway");
+    assert_eq!(diff(&w, "draft.txt")["after"], "after");
+    keep(&w, false);
+    reopen(&mut w);
+    keep(&w, true);
+    assert!(status(&w).is_null());
+}
+
+#[test]
 fn captures_disk_including_uncommitted_text_without_git_and_freezes_on_stop() {
     let w = World::with(&[("draft.txt", "first\r\nlocal change\r\nlast\r\n")]);
     assert_eq!(status(&w), Value::Null);
@@ -266,5 +300,204 @@ fn closing_the_project_also_closes_its_terminals() {
     );
     w.wait(
         |e| matches!(e, Event::TerminalClosed { terminal, .. } if *terminal == id.as_u64().unwrap() as u32),
+    );
+}
+
+#[test]
+fn review_decisions_keep_and_restore_separate_hunks_even_after_reopening() {
+    let mut w = World::with(&[("config.txt", "first\r\nmiddle\r\nlast\r\n")]);
+    w.call("settings.agents", json!({"agents":{"keepReview":true}}))
+        .unwrap();
+    let path = w.path("config.txt");
+    start(&w);
+    fs::write(&path, "A\r\nmiddle\r\nB\r\n").unwrap();
+    w.call("activity.stop", json!({"session":1})).unwrap();
+    let before = diff(&w, "config.txt");
+    assert_eq!(
+        before["hunks"],
+        json!([
+            {"before":1,"after":1,"removed":1,"added":1},
+            {"before":3,"after":3,"removed":1,"added":1}
+        ])
+    );
+    let first = json!({"session":1,"revision":before["file"]["revision"],"path":path,"hunk":0,"keep":true});
+    let partial = w.call("activity.decide", first.clone()).unwrap();
+    assert_eq!(partial["files"][0]["added"], 1);
+    assert_eq!(
+        w.call("activity.decide", first).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(diff(&w, "config.txt")["before"], "A\nmiddle\nlast\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "A\r\nmiddle\r\nB\r\n");
+    w.host.close_project(w.id);
+    w.id = w.host.open_project(w.root.to_str().unwrap()).unwrap().id;
+    w.wait(|e| matches!(e,Event::ProjectStatus{status} if status.id > 1 && !status.loading));
+    let remaining = status(&w);
+    let result = w.call("activity.decide",json!({"session":1,"path":path, "revision":remaining["files"][0]["revision"],"hunk":0,"keep":false})).unwrap();
+    assert_eq!(result["files"], json!([]));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "A\r\nmiddle\r\nlast\r\n");
+    assert!(
+        w.call("history.list", json!({}))
+            .unwrap()
+            .as_array()
+            .is_some_and(|list| !list.is_empty())
+    );
+}
+
+#[test]
+fn review_preflights_all_files_and_restores_the_original_format() {
+    let w = World::with(&[
+        ("one.txt", "unchanged\r\n"),
+        ("two.txt", "deleted\r\n"),
+        ("three.txt", "base"),
+    ]);
+    start(&w);
+    fs::write(w.path("one.txt"), "replaced\n").unwrap();
+    fs::remove_file(w.path("two.txt")).unwrap();
+    fs::write(w.path("three.txt"), "changes").unwrap();
+    let end = w.call("activity.stop", json!({"session":1})).unwrap();
+    let all = json!({"revision":end["revision"],"session":1,"keep":false});
+    fs::write(w.path("three.txt"), "later user edit").unwrap();
+    assert_eq!(
+        w.call("activity.decide", all.clone()).unwrap_err().code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(fs::read_to_string(w.path("one.txt")).unwrap(), "replaced\n");
+    assert!(!std::path::Path::new(&w.path("two.txt")).exists());
+    fs::write(w.path("three.txt"), "changes").unwrap();
+    assert_eq!(w.call("activity.decide", all).unwrap()["files"], json!([]));
+    assert_eq!(fs::read_to_string(w.path("one.txt")).unwrap(), "unchanged\r\n");
+    assert_eq!(fs::read_to_string(w.path("two.txt")).unwrap(), "deleted\r\n");
+    assert_eq!(fs::read_to_string(w.path("three.txt")).unwrap(), "base");
+}
+
+#[test]
+fn review_never_bulk_reverts_ide_edits_and_rebases_kept_files() {
+    let mut w = World::with(&[("work.txt", "one\nmiddle\nthree\n")]);
+    let path = w.path("work.txt");
+    start(&w);
+    fs::write(&path, "changed\nmiddle\nthree\n").unwrap();
+    w.wait(|e| matches!(e, Event::FilesChanged{paths,..} if paths.contains(&path)));
+    let mut file = w.call("fs.read", json!({"path":path})).unwrap();
+    file["expected"] = file["version"].clone();
+    file["text"] = json!("changed\nmiddle\nmine\n");
+    w.call("fs.write", file).unwrap();
+    let now = status(&w);
+    assert_eq!(now["files"][0]["mixed"], true);
+    assert_eq!(
+        w.call(
+            "activity.decide",
+            json!({"session":1,"revision":now["revision"],"keep":false})
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::Conflict
+    );
+    let result = w
+        .call(
+            "activity.decide",
+            json!({"session":1,"revision":now["files"][0]["revision"],"path":path,"hunk":0,"keep":false}),
+        )
+        .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "one\nmiddle\nmine\n");
+    let accepted = w
+        .call(
+            "activity.decide",
+            json!({"session":1,"revision":result["revision"],"keep":true}),
+        )
+        .unwrap();
+    assert_eq!(accepted["files"], json!([]));
+    fs::write(&path, "second change").unwrap();
+    w.call("activity.stop", json!({"session":1})).unwrap();
+    assert_eq!(diff(&w, "work.txt")["before"], "one\nmiddle\nmine\n");
+}
+
+#[test]
+fn deleting_right_after_an_ide_save_restores_its_current_encoding_and_line_ends() {
+    let w = World::project(&[("label.txt", "initial\n")]);
+    let path = w.path("label.txt");
+    start(&w);
+    let mut file = w.call("fs.read", json!({"path":path})).unwrap();
+    file["expected"] = file["version"].clone();
+    file["text"] = json!("中文标签\n下一行\n");
+    file["encoding"] = json!("GB18030");
+    file["lineEnds"] = json!("crlf");
+    w.call("fs.write", file).unwrap();
+    let before = fs::read(&path).unwrap();
+    assert!(before.ends_with(b"\r\n"));
+    assert!(std::str::from_utf8(&before).is_err());
+    fs::remove_file(&path).unwrap();
+    let end = w.call("activity.stop", json!({"session":1})).unwrap();
+    assert_eq!(end["files"][0]["kind"], "deleted");
+    let erased = end["files"][0]["revision"].clone();
+    w.call(
+        "activity.decide",
+        json!({"session":1, "revision":end["revision"], "keep":false}),
+    )
+    .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), before);
+    // Late gutter queries must not report a conflict to the editor.
+    let late = w
+        .call(
+            "activity.lines",
+            json!({"session":1,"path":path,"revision":erased,"version":"old"}),
+        )
+        .unwrap();
+    assert_eq!(late, json!([]));
+}
+
+#[test]
+fn frozen_decisions_compare_original_bytes_after_reopening_and_preserve_later_edits() {
+    let mut w = World::with(&[("old.txt", "old\n")]);
+    w.call("settings.agents", json!({"agents":{"keepReview":true}}))
+        .unwrap();
+    start(&w);
+    let path = w.path("new.java");
+    let old = w.path("old.txt");
+    fs::write(&path, "class 新 {}\n").unwrap();
+    fs::write(&old, "改动\n").unwrap();
+    let end = w.call("activity.stop", json!({"session":1})).unwrap();
+    assert_eq!(end["files"].as_array().unwrap().len(), 2);
+    // Neither of these changes affects the normalized editor text.
+    fs::write(&path, "class 新 {}\r\n").unwrap();
+    let gb = encoding_rs::GB18030.encode("改动\n").0;
+    fs::write(&old, &gb).unwrap();
+    w.host.close_project(w.id);
+    w.id = w.host.open_project(w.root.to_str().unwrap()).unwrap().id;
+    w.wait(|e| matches!(e,Event::ProjectStatus{status} if status.id > 1 && !status.loading));
+    let frozen = status(&w);
+    assert_eq!(frozen["files"].as_array().unwrap().len(), 2);
+    for file in frozen["files"].as_array().unwrap() {
+        let disk = w.call("fs.read", json!({"path":file["path"]})).unwrap();
+        let request = json!({"session":1, "revision":file["revision"], "path":file["path"],
+                             "version":disk["version"],"keep":false});
+        assert_eq!(w.call("activity.lines", request.clone()).unwrap(), json!([]));
+        assert_eq!(
+            w.call("activity.decide", request).unwrap_err().code,
+            ErrorCode::Conflict
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "class 新 {}\r\n");
+    assert_eq!(fs::read(&old).unwrap(), gb.as_ref());
+}
+
+#[test]
+fn successive_hunk_undo_uses_the_bytes_written_by_the_first_decision() {
+    let w = World::with(&[("sample.txt", "a\r\nb\r\nc\r\n")]);
+    start(&w);
+    fs::write(w.path("sample.txt"), "first\r\nb\r\nlast\r\n").unwrap();
+    w.call("activity.stop", json!({"session":1})).unwrap();
+    for _ in 0..2 {
+        let file = diff(&w, "sample.txt");
+        w.call(
+            "activity.decide",
+            json!({"session":1,"revision":file["file"]["revision"],
+             "path":w.path("sample.txt"),"hunk":0,"keep":false}),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        fs::read_to_string(w.path("sample.txt")).unwrap(),
+        "a\r\nb\r\nc\r\n"
     );
 }

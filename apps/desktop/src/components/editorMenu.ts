@@ -6,8 +6,9 @@ import { isConfig } from "../editor/config";
 import { markOf, repositoryOf, useGit } from "../git";
 import { extensionOf, isMac } from "../host/platform";
 import { type Key, t } from "../i18n";
-import { tablesOf } from "../mappers";
+import { previewable, tablesOf } from "../mappers";
 import { isSql } from "../sqlRuns";
+import { springPage } from "../spring";
 import type { MenuItem, Tab } from "../state";
 
 /** A right click outside of the selection puts the cursor there, as in IDEA. */
@@ -69,6 +70,8 @@ export function editorMenu(tab: Tab, view: EditorView): MenuItem[] {
   } else if (isOwn && tablesOf(tab.path)) {
     action("definition");
   }
+  if (isOwn && previewable(tab)) action("mapperPreview");
+  if (springPage(tab, view)) action("springHere");
   next();
   const keys = (letter: string) => (isMac ? `⌘${letter}` : `Ctrl+${letter}`);
   const hasSelection = view.state.selection.ranges.some((range) => !range.empty);

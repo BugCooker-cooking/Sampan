@@ -1,0 +1,9 @@
+.review-actions, .review-all { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; scrollbar-width: thin; font-size: 12px; white-space: nowrap; }
+.review-actions { border-top: 1px solid var(--border); background: var(--panel); }
+.review-all { padding: 0 8px 6px; border-bottom: 1px solid var(--border); }
+.review-all button, .review-actions button { display: flex; flex: none; align-items: center; justify-content: center; gap: 4px; padding: 4px 7px; font-weight: 500; color: var(--accent); border-radius: 5px; }
+.review-all button { flex: 1; background: var(--line); }
+.review-all .undo, .review-actions .undo { color: var(--muted); }
+.review-actions select { font-size: 12px; padding: 2px 4px; border-radius: 4px; color: var(--text); border: 1px solid var(--border-strong); background: var(--editor); }
+.review-all button:enabled:hover, .review-actions button:enabled:hover { background: var(--over); }
+.review-all .undo:enabled:hover, .review-actions .undo:enabled:hover { color: var(--bad); }

@@ -109,8 +109,11 @@ export function Tests({ run }: { run: RunInfo }) {
     ] } });
   };
 
-  const { total } = tree.summary;
-  const share = (count: number) => ({ width: `${total === 0 ? 0 : (count / total) * 100}%` });
+  const { total, failed } = tree.summary;
+  const finished = failed + tree.summary.passed;
+  const done = finished + tree.summary.skipped;
+  // Overlay the cumulative lengths, so retargeting never reflows the bar.
+  const share = (count: number) => ({ transform: `scaleX(${total ? Math.min(count / total, 1) : 0})` });
   const current = tree.nodes.get(selected);
   return (
     <div className="tests">
@@ -126,8 +129,10 @@ export function Tests({ run }: { run: RunInfo }) {
         <IconButton icon={ArrowDown} label={t("tests.nextFailure")} disabled={tree.summary.failed === 0} onClick={() => toFailure(1)} />
         <Summary tree={tree} />
       </div>
-      <div className={`tests-progress ${run.state === "exited" ? "" : "busy"}`} role="progressbar" aria-valuemax={total} aria-valuenow={tree.summary.passed + tree.summary.failed + tree.summary.skipped}>
-        <i className="bad" style={share(tree.summary.failed)} /><i className="good" style={share(tree.summary.passed)} /><i className="calm" style={share(tree.summary.skipped)} />
+      <div className={`tests-progress ${run.state === "exited" ? "" : "busy"}`} role="progressbar" aria-valuemax={total} aria-valuenow={done}>
+        <i className="calm" style={share(done)} />
+        <i className="good" style={share(finished)} />
+        <i className="bad" style={share(failed)} />
       </div>
       <div className="tests-body">
         <div className="tests-tree" style={{ width: size }}>

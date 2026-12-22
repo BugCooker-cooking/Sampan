@@ -1,0 +1,27 @@
+.mapper-preview { display: flex; flex-direction: column; min-height: 0; height: min(485px, 60vh); gap: 12px; }
+.mapper-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(140px, 39%) auto; gap: 8px; align-items: center; }
+.mapper-columns { display: grid; grid-template-columns: minmax(192px, 34%) minmax(0, 1fr); flex: 1; gap: 12px; min-height: 0; }
+.mapper-columns fieldset { border: 0; min-width: 0; margin: 0; padding: 0 12px 0 0; overflow-y: auto; }
+.mapper-columns fieldset > h3 { font-size: 13px; font-weight: 600; margin: 0 0 5px; }
+.mapper-columns fieldset > h3:not(:first-child) { margin-top: 18px; }
+.mapper-preview p { font-size: 12px; line-height: 1.5; margin: 0; color: var(--muted); }
+.mapper-preview p.warn { color: var(--warn); }
+.mapper-preview p.bad { color: var(--bad); }
+.mapper-preview .text { min-width: 0; font-size: 12px; }
+.mapper-columns .check, .mapper-count, .mapper-param > div { display: flex; align-items: center; gap: 6px; }
+.mapper-count { justify-content: space-between; overflow-wrap: anywhere; }
+.mapper-count .text { flex: none; width: 68px; }
+.mapper-columns .check, .mapper-columns fieldset > .text, .mapper-count, .mapper-param { margin-top: 10px; }
+.mapper-param > label { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 4px; gap: 6px; }
+.mapper-param > label small { color: var(--muted); font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.mapper-param > div select.text { width: 76px; flex: none; }
+.mapper-columns code { font-size: 12px; overflow-wrap: anywhere; }
+.mapper-result { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.mapper-linked { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--accent); overflow-wrap: anywhere; }
+.mapper-linked:hover { text-decoration: underline; }
+.mapper-result .code-view { flex: 1; min-height: 0; }
+.mapper-result[aria-busy=true] .code-view { opacity: 0.6; }
+.mapper-warnings { max-height: 39%; overflow: auto; }
+.mapper-warnings button { display: flex; gap: 6px; align-items: baseline; width: 100%; text-align: left; padding: 5px; font-size: 12px; color: var(--muted); border-radius: 5px; }
+.mapper-warnings button:hover { background: var(--over); }
+.mapper-warnings svg { align-self: center; color: var(--warn); }

@@ -14,19 +14,21 @@ import { runHere } from "./editor/runButtons";
 import { goToTable, sourceIn } from "./editor/sql";
 import { nextProblem, showDocumentation } from "./editor/tips";
 import { showCalls, showTypes } from "./hierarchy";
-import { startRename } from "./refactoring";
+import { findUnused, startRename, startRevision, undoLastChange } from "./refactoring";
 import { pause, popFrame, resume, runToCursor, step, swapCode, toggleBreakpoint } from "./debugging";
 import { askAbout } from "./editor/ask";
 import { currentRepository, newBranch, rollbackSelected, run as runGit, showCommit, showHistory, showPush, startRepository, stash, update, useGit } from "./git";
 import { isMac } from "./host/platform";
 import { type Key, t } from "./i18n";
 import { combination } from "./keys";
+import { previewable, previewMapper } from "./mappers";
 import { build, runSelected, stopCurrent } from "./running";
 import { submit } from "./sheets";
 import { type Keys, keysOf, setStandardKeys, shortcut } from "./shortcuts";
 import { isSql, runSql, runsOf, stopSql, type Wanted } from "./sqlRuns";
 import { type BottomPanel, get, type LeftPanel, report, type RightPanel, set, type Tab } from "./state";
 import { closeTool, enabled, openTool } from "./tools";
+import { openSpring, showSpringHere } from "./spring";
 import { goToTest } from "./testing";
 import { cursorMatchingBracket, insertBlankLine, toggleBlockComment } from "@codemirror/commands";
 import { foldAll, foldCode, unfoldAll, unfoldCode } from "@codemirror/language";
@@ -124,6 +126,7 @@ function stop(): unknown {
 const rollBack = () => (document.activeElement?.closest(".commit") ? rollbackSelected() : rollbackHere());
 
 export const actions: Action[] = [
+  { id: "localHistory", title: "history.name", run: () => set({ dialog: { kind: "history" } }) },
   { id: "search", title: "actions.searchEverywhere", run: () => set({ dialog: { kind: "search", scope: "all" } }) },
   { id: "class", title: "actions.goClass", mac: "Mod+O", other: "Mod+N", run: () => set({ dialog: { kind: "search", scope: "types" } }) },
   { id: "file", title: "actions.goFile", mac: "Mod+Shift+O", other: "Mod+Shift+N", run: () => set({ dialog: { kind: "search", scope: "files" } }) },
@@ -147,6 +150,11 @@ export const actions: Action[] = [
   typing("previousUsage", "actions.previousUsage", "Ctrl+Alt+ArrowUp", "Mod+Alt+ArrowUp", nextMarked(-1)),
   { id: "usages", title: "actions.usages", mac: "Alt+F7", other: "Alt+F7", run: inCode(findUsages) },
   { id: "rename", title: "actions.rename", mac: "Shift+F6", other: "Shift+F6", when: () => !document.activeElement?.closest(".tree"), run: inCode(startRename) },
+  writing("changeSignature", "actions.changeSignature", "Mod+F6", "Mod+F6", startRevision("signature")),
+  writing("moveClass", "actions.moveClass", "F6", "F6", startRevision("move")),
+  writing("safeDelete", "actions.safeDelete", "Mod+Delete", "Alt+Delete", startRevision("delete")),
+  { id: "unused", title: "actions.unused", run: () => findUnused(null) },
+  { id: "undoChange", title: "actions.undoChange", run: undoLastChange },
   writing("showActions", "actions.showActions", "Alt+Enter", "Alt+Enter", showActions),
   writing("generate", "actions.generate", "Mod+N", "Alt+Insert", generate()),
   writing("override", "actions.override", "Ctrl+O", "Mod+O", generate("override")),
@@ -202,6 +210,7 @@ export const actions: Action[] = [
   { id: "debugHere", title: "actions.debugHere", mac: "Ctrl+Shift+D", run: inCode((tab, view, offset) => runHere(tab, view, offset, true)) },
   { id: "test", title: "actions.test", mac: "Mod+Shift+T", other: "Mod+Shift+T", run: inFile(goToTest) },
   { id: "stop", title: "actions.stop", mac: "Mod+F2", other: "Mod+F2", run: stop },
+  { id: "mapperPreview", title: "mapper.preview", mac: "Mod+Enter", other: "Mod+Enter", when: () => inEditor() && previewable(), run: previewMapper },
   { id: "runSql", title: "sql.run", mac: "Mod+Enter", other: "Mod+Enter", when: () => inEditor() && isSql(activeTab()), run: sql("here") },
   { id: "runAllSql", title: "sql.runAll", run: sql("all") },
   { id: "explainSql", title: "sql.explain", run: sql("explain") },
@@ -239,8 +248,12 @@ export const actions: Action[] = [
   { id: "debugPanel", title: "actions.toggleDebug", mac: "Mod+5", other: "Alt+5", run: toggleBottom("debug") },
   { id: "problems", title: "actions.toggleProblems", mac: "Mod+6", other: "Alt+6", run: toggleBottom("problems") },
   { id: "terminal", title: "actions.terminal", mac: "Alt+F12", other: "Alt+F12", run: showTerminal },
+  { id: "services", title: "panel.services", run: toggleBottom("services") },
   { id: "hierarchy", title: "actions.toggleHierarchy", mac: "Mod+8", other: "Alt+8", run: toggleBottom("hierarchy") },
   { id: "gitPanel", title: "actions.toggleGit", mac: "Mod+9", other: "Alt+9", run: toggleBottom("git") },
+  { id: "spring", title: "tools.spring", when: () => enabled("spring"), run: () => openTool("spring") },
+  { id: "httpClient", title: "spring.http", when: () => enabled("spring"), run: () => openSpring({ page: "http" }) },
+  { id: "springHere", title: "spring.here", when: () => enabled("spring") && inEditor(), run: inCode(showSpringHere) },
   { id: "graph", title: "tools.graph", mac: "Mod+Alt+Shift+U", other: "Mod+Alt+Shift+U", when: () => enabled("graph"), run: () => openTool("graph") },
   { id: "database", title: "tools.database", when: () => enabled("database"), run: toggleRight("database") },
   { id: "deployment", title: "tools.deployment", when: () => enabled("deployment"), run: () => openTool("deployment") },
@@ -251,7 +264,7 @@ export const actions: Action[] = [
     const state = useActivity.getState().current;
     return !!(state?.running && state.terminal && currentLocation());
   }, run: () => shareLocation() },
-  { id: "plugins", title: "plugins.title", run: () => set({ dialog: { kind: "settings", plugins: true } }) },
+  { id: "plugins", title: "plugins.title", run: () => set({ dialog: { kind: "settings", section: "plugins" } }) },
   { id: "packages", title: "packages.title", mac: "Mod+Semicolon", other: "Mod+Alt+Shift+S", run: () => set({ dialog: { kind: "packages" } }) },
   { id: "maven", title: "actions.toggleMaven", run: toggleRight("maven") },
   { id: "settings", title: "actions.settings", mac: "Mod+Comma", other: "Mod+Alt+S", run: () => set({ dialog: { kind: "settings" } }) },
@@ -266,16 +279,21 @@ export function perform(action: Action): void {
 /** Listens for shortcuts before the editor or a terminal sees them. */
 export function startShortcuts(): void {
   let lastShift = 0;
+  const dialogTakesKeys = (e: KeyboardEvent) => {
+    const dialog = get().dialog;
+    return dialog && (dialog.kind === "settings" || e.target instanceof Element && e.target.classList.contains("view-opening"));
+  };
   window.addEventListener(
     "keydown",
     (e) => {
       if (e.key !== "Shift") lastShift = 0;
-      if (!get().project || e.isComposing) return;
+      if (!get().project || e.isComposing || dialogTakesKeys(e)) return;
       const pressed = combination(e);
       const action = actions.find((a) => keysOf(a.id).includes(pressed) && (a.when?.() ?? true));
-      // In a terminal, Ctrl belongs to the program that runs there.
-      const inTerminal = e.target instanceof Element && e.target.closest(".console") !== null;
-      if (!action || (inTerminal && !isMac && e.ctrlKey && !e.shiftKey && !/F\d+$/.test(e.code))) return;
+      // Ctrl+R (history) and Ctrl+D (EOF) also bind Run/Debug on macOS.
+      const inConsole = e.target instanceof Element && e.target.closest(".console") !== null;
+      const passCtrl = inConsole && (!isMac || get().bottom === "terminal");
+      if (!action || (passCtrl && e.ctrlKey && !e.metaKey && !e.shiftKey && !/F\d+$/.test(e.code))) return;
       e.preventDefault();
       e.stopPropagation();
       perform(action);
@@ -285,9 +303,9 @@ export function startShortcuts(): void {
   window.addEventListener(
     "keyup",
     (e) => {
-      if (e.key !== "Shift" || !get().project) return;
+      if (e.key !== "Shift" || !get().project || dialogTakesKeys(e) || get().settings.keymap.search !== undefined) return;
       const now = performance.now();
-      if (now - lastShift < 320) {
+      if (lastShift > 0 && now - lastShift < 320) {
         lastShift = 0;
         set({ dialog: { kind: "search", scope: "all" } });
       } else lastShift = now;

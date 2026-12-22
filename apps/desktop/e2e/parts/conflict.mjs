@@ -23,6 +23,28 @@ export default async function conflict({ app, page, check, file, openFile, place
     await page.locator(".tab.active.conflict").waitFor();
     assert.equal(read(), external);
   });
+  await check("keeps a run and an agent from starting against unresolved files", async () => {
+    const starts = [];
+    const capture = (r) => {
+      if (r.method() !== "POST" || !r.url().endsWith("/api/call")) return;
+      const { method } = r.postDataJSON();
+      if (["run.select", "run.start", "activity.start"].includes(method)) starts.push(method);
+    };
+    page.on("request", capture);
+    const warning = page.locator(".toast-text", { hasText: "Order.java”尚未保存" });
+    await openFile("ShopApplication.java");
+    await page.locator(".run-box .run-button").first().click();
+    await warning.click();
+    await page.locator(".tool-strip [aria-label=改动跟踪]").click();
+    await page.locator("[data-launch=shell]").click();
+    await warning.waitFor();
+    await page.locator(".toast.bad").getByRole("button", { name: "打开文件" }).click();
+    await page.locator(".tool-strip [aria-label=改动跟踪]").click();
+    await page.locator(".tab.active.conflict .tab-title", { hasText: "Order.java" }).waitFor();
+    page.off("request", capture);
+    assert.deepEqual(starts, []);
+    assert.equal(read(), external);
+  });
   await check("compares disk with the unsaved buffer without modifying either side", async () => {
     await banner.getByText("显示差异").click();
     await page.locator(".diff.snapshot .cm-deletedChunk", { hasText: "External version" }).waitFor();

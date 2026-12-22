@@ -5,6 +5,7 @@ use super::{ActivityChange, ActivityFile};
 use crate::{files, index, lines::LineMap};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,10 +15,31 @@ const MAX_BASE: usize = 32 * 1024 * 1024;
 const MAX_TEXTS: usize = MAX_BASE + 16 * 1024 * 1024;
 const MAX_CHANGES: usize = 500;
 
+#[derive(Default, Clone, Copy, Deserialize, Serialize)]
+pub(super) struct Format {
+    pub ends: files::LineEnds,
+    pub gb: bool,
+}
+
+impl Format {
+    pub(super) fn encoding(self) -> &'static str {
+        if self.gb { "GB18030" } else { "UTF-8" }
+    }
+
+    /// Only use this for bytes just written by the IDE. Externally written
+    /// files may mix line endings, so those are fingerprinted before decoding.
+    pub(super) fn written_hash(self, text: &str) -> Option<u64> {
+        let text = self.ends.put_back(text);
+        Some(files::byte_hash(&files::encode(&text, self.encoding()).ok()?))
+    }
+}
+
 #[derive(Default)]
 struct Entry {
+    format: Format,
     before: Option<Arc<str>>,
     now: Option<Arc<str>>,
+    byte_hash: Option<u64>,
     change: Option<ActivityFile>,
 }
 
@@ -39,9 +61,25 @@ pub(super) struct Snapshot {
 }
 
 pub(super) fn text(root: &Path, path: &Path) -> Option<Arc<str>> {
-    let text = files::small_text(root, path, MAX_FILE)?;
-    let (text, _) = files::LineEnds::split_off(text);
-    Some(text.into())
+    source(root, path).map(|(text, _, _)| text)
+}
+
+fn source(root: &Path, path: &Path) -> Option<(Arc<str>, Format, u64)> {
+    let bytes = files::small_bytes(root, path, MAX_FILE)?;
+    let hash = files::byte_hash(&bytes);
+    let (text, encoding) = files::decode(bytes)?;
+    if text.len() > MAX_FILE {
+        return None;
+    }
+    let (text, ends) = files::LineEnds::split_off(text);
+    Some((
+        text.into(),
+        Format {
+            ends,
+            gb: encoding == "GB18030",
+        },
+        hash,
+    ))
 }
 
 fn ignore_rules(dir: &Path, source: &str) -> Option<Gitignore> {
@@ -71,9 +109,11 @@ impl Snapshot {
                 snapshot.skipped.extend(batch.iter().map(|p| p.to_path_buf()));
                 continue;
             }
-            let read: Vec<_> = batch.par_iter().map(|p| text(root, p)).collect();
+            let read: Vec<_> = batch.par_iter().map(|p| source(root, p)).collect();
             for (path, before) in batch.iter().zip(read) {
-                let Some(before) = before.filter(|s| snapshot.bytes + s.len() <= MAX_BASE) else {
+                let Some((before, format, hash)) =
+                    before.filter(|(s, _, _)| snapshot.bytes + s.len() <= MAX_BASE)
+                else {
                     snapshot.skipped.insert(path.to_path_buf());
                     continue;
                 };
@@ -81,7 +121,9 @@ impl Snapshot {
                 snapshot.files.insert(
                     path.to_path_buf(),
                     Entry {
+                        format,
                         now: Some(before.clone()),
+                        byte_hash: Some(hash),
                         before: Some(before),
                         change: None,
                     },
@@ -89,6 +131,47 @@ impl Snapshot {
             }
         }
         snapshot
+    }
+
+    pub(super) fn restore(root: &Path, files: Vec<super::archive::SavedFile>) -> Option<Self> {
+        let mut result = Self::default();
+        if files.len() > MAX_CHANGES {
+            return None;
+        }
+        for saved in files {
+            let file = saved.file;
+            let path = files::resolve(root, &file.path).ok()?;
+            if path == root
+                || !result.changed.insert(path.clone())
+                || saved.before.len() > MAX_FILE
+                || saved.after.len() > MAX_FILE
+            {
+                return None;
+            }
+            let entry = Entry {
+                format: saved.format,
+                byte_hash: saved.byte_hash,
+                before: (file.kind != ActivityChange::Added).then_some(saved.before),
+                now: (file.kind != ActivityChange::Deleted).then_some(saved.after),
+                change: Some(file),
+            };
+            result.bytes += entry.bytes();
+            if result.bytes > MAX_TEXTS {
+                return None;
+            }
+            result.files.insert(path, entry);
+        }
+        Some(result)
+    }
+
+    pub(super) fn mark(&mut self, path: &Path, revision: u32, reviewed: bool) -> bool {
+        if let Some(file) = self.files.get_mut(path).and_then(|e| e.change.as_mut())
+            && file.revision == revision
+        {
+            file.reviewed = reviewed.then_some(true);
+            return true;
+        }
+        false
     }
 
     pub(super) fn skipped(&self) -> usize {
@@ -112,17 +195,36 @@ impl Snapshot {
             before: entry.before.clone().unwrap_or_default(),
             after: entry.now.clone().unwrap_or_default(),
             routes: Vec::new(),
+            hunks: Vec::new(),
         })
     }
 
     /// The latest *edit* is where following should scroll, even when the
     /// first difference from the baseline is hundreds of lines earlier.
-    fn update(&mut self, path: &Path, now: Option<Arc<str>>, own: bool, revision: &mut u32) {
+    fn update(
+        &mut self,
+        path: &Path,
+        now: Option<Arc<str>>,
+        byte_hash: Option<u64>,
+        own: bool,
+        revision: &mut u32,
+    ) {
         if self.skipped.contains(path) {
             return;
         }
         let old = self.files.get(path);
         if old.and_then(|f| f.now.as_deref()) == now.as_deref() {
+            if let Some(entry) = self.files.get_mut(path).filter(|f| f.byte_hash != byte_hash) {
+                entry.byte_hash = byte_hash;
+                if let Some(file) = &mut entry.change {
+                    *revision += 1;
+                    file.revision = *revision;
+                    file.reviewed = None;
+                    if own {
+                        file.mixed = Some(true);
+                    }
+                }
+            }
             return;
         }
         let was_changed = old.is_some_and(|f| f.change.is_some());
@@ -172,6 +274,8 @@ impl Snapshot {
                 removed,
                 line: line as u32,
                 revision: *revision,
+                reviewed: None,
+                mixed: (own || old.and_then(|e| e.change.as_ref()?.mixed).unwrap_or(false)).then_some(true),
             }
         });
         self.bytes = bytes;
@@ -185,7 +289,60 @@ impl Snapshot {
         } else {
             // A revert must also release the second copy of its text.
             let now = if changed { now } else { before.clone() };
-            self.files.insert(path.to_owned(), Entry { before, now, change });
+            let format = old.map(|e| e.format).unwrap_or_default();
+            self.files.insert(
+                path.to_owned(),
+                Entry {
+                    before,
+                    now,
+                    byte_hash,
+                    change,
+                    format,
+                },
+            );
+        }
+    }
+
+    pub(super) fn byte_hash(&self, path: &Path) -> Option<u64> {
+        self.files.get(path)?.byte_hash
+    }
+
+    pub(super) fn format(&self, path: &Path) -> Format {
+        self.files.get(path).map(|e| e.format).unwrap_or_default()
+    }
+
+    /// A partial choice can grow the original and the current text together.
+    /// Reject it before any file write if it cannot be retained for review.
+    pub(super) fn fits(&self, path: &Path, before: Option<&str>, after: Option<&str>) -> bool {
+        let bytes = before.map_or(0, str::len)
+            + if before == after {
+                0
+            } else {
+                after.map_or(0, str::len)
+            };
+        self.bytes - self.files.get(path).map_or(0, Entry::bytes) + bytes <= MAX_TEXTS
+    }
+
+    /// Change the baseline only for accepted lines. Applying a decision is
+    /// neither an unrelated IDE edit nor a new edit by the external program.
+    pub(super) fn decided(
+        &mut self,
+        path: &Path,
+        before: Option<Arc<str>>,
+        after: Option<Arc<str>>,
+        byte_hash: Option<u64>,
+        format: Format,
+        revision: &mut u32,
+    ) {
+        let mixed = self.files.get(path).and_then(|e| e.change.as_ref()?.mixed);
+        self.forget(path, revision);
+        self.update(path, before, byte_hash, true, revision);
+        self.update(path, after, byte_hash, false, revision);
+        if let Some(entry) = self.files.get_mut(path) {
+            entry.format = format;
+            if let Some(change) = &mut entry.change {
+                change.mixed = mixed;
+            }
         }
     }
 
@@ -205,18 +362,40 @@ impl Snapshot {
         }
     }
 
-    pub(super) fn written(&mut self, root: &Path, path: &Path, text: &str, revision: &mut u32) {
+    pub(super) fn written(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        text: &str,
+        mut format: Format,
+        revision: &mut u32,
+    ) {
         if self.skipped.contains(path) || (!self.files.contains_key(path) && !index::visible_file(root, path))
         {
             return;
         }
         if text.len() > MAX_FILE {
             self.skip(path, revision);
-        } else if text.contains('\r') {
-            let (text, _) = files::LineEnds::split_off(text.to_owned());
-            self.update(path, Some(text.into()), true, revision);
+            return;
+        }
+        let text: Arc<str> = if text.contains('\r') {
+            let (text, ends) = files::LineEnds::split_off(text.to_owned());
+            format.ends = ends;
+            text.into()
         } else {
-            self.update(path, Some(text.into()), true, revision);
+            text.into()
+        };
+        self.update(
+            path,
+            Some(text.clone()),
+            format.written_hash(&text),
+            true,
+            revision,
+        );
+        // A tool may immediately delete the file, before its save event
+        // reaches the watcher. Retain the format along with the baseline.
+        if let Some(entry) = self.files.get_mut(path).filter(|entry| entry.change.is_none()) {
+            entry.format = format;
         }
     }
 
@@ -328,7 +507,7 @@ impl Snapshot {
             if self.skipped.contains(&path) {
                 continue;
             }
-            if let Some(now) = visible.then(|| text(root, &path)).flatten() {
+            if let Some((now, format, hash)) = visible.then(|| source(root, &path)).flatten() {
                 // A newly unignored file may have existed all along. Use
                 // its first visible text as the baseline.
                 let revealed = !self.files.contains_key(&path)
@@ -345,11 +524,14 @@ impl Snapshot {
                                 None => !paths.contains(&path),
                             }
                     });
-                self.update(&path, Some(now), revealed, revision);
+                self.update(&path, Some(now), Some(hash), revealed, revision);
+                if let Some(entry) = self.files.get_mut(&path).filter(|entry| entry.change.is_none()) {
+                    entry.format = format;
+                }
             } else if files::resolve(root, &path.to_string_lossy()).is_ok()
                 && matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
             {
-                self.update(&path, None, false, revision);
+                self.update(&path, None, None, false, revision);
             } else if !visible {
                 // Still on disk, but now ignored or replaced by a link.
                 // Never read it through a cached path.
@@ -360,10 +542,15 @@ impl Snapshot {
         }
     }
 
+    pub(super) fn retain_changes(&mut self) {
+        self.files.retain(|_, f| f.change.is_some());
+        self.bytes = self.files.values().map(Entry::bytes).sum();
+    }
+
     pub(super) fn finish(&mut self, root: &Path, revision: &mut u32) -> usize {
         // The last command can exit before a watcher has delivered its batch.
         self.refresh(root, &[root.to_path_buf()], &index::find_files(root), revision);
-        self.files.retain(|_, f| f.change.is_some());
+        self.retain_changes();
         std::mem::take(&mut self.skipped).len()
     }
 }
@@ -371,6 +558,30 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_choices_check_capacity_and_finished_reviews_release_the_baseline() {
+        let mut snapshot = Snapshot::default();
+        let path = Path::new("source");
+        let mut revision = 0;
+        snapshot.update(path, Some("a".into()), None, true, &mut revision);
+        snapshot.update(path, Some("b".into()), None, false, &mut revision);
+        snapshot.bytes = MAX_TEXTS;
+        assert!(snapshot.fits(path, Some("a"), Some("b")));
+        assert!(!snapshot.fits(path, Some("aa"), Some("b")));
+        snapshot.retain_changes();
+        assert_eq!(snapshot.bytes, 2);
+        snapshot.decided(
+            path,
+            Some("b".into()),
+            Some("b".into()),
+            None,
+            Format::default(),
+            &mut revision,
+        );
+        snapshot.retain_changes();
+        assert_eq!(snapshot.bytes, 0);
+    }
 
     #[test]
     fn final_scan_separates_new_files_from_newly_visible_ones_without_notifications() {

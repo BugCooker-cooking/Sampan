@@ -5,6 +5,7 @@
 //! unknown where every key around it is known.
 
 pub mod code;
+pub(crate) mod documents;
 pub mod metadata;
 pub mod properties;
 pub mod yaml;

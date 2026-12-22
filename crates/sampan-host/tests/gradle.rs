@@ -103,6 +103,18 @@ fn runs_tasks_with_the_wrapper_of_the_build() {
         "asked for --console=plain :app:test --info"
     );
 
+    let again = w.call("run.repeatBuild", json!({ "run": run })).unwrap();
+    let id = again["id"].as_u64().unwrap() as u32;
+    w.wait(|e| matches!(e, Event::RunChanged { run: r } if r.id == id && r.exit_code.is_some()));
+    assert_eq!(
+        output["text"],
+        w.call("run.output", json!({"run": id})).unwrap()["text"]
+    );
+    assert!(
+        w.call("run.gradle", json!({"tasks": "build", "module": 10000}))
+            .is_err()
+    );
+
     // Without a module, tasks are for the whole build.
     let run = w
         .call("run.gradle", json!({ "tasks": "build", "module": null }))

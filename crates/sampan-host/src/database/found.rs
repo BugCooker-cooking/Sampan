@@ -5,15 +5,15 @@
 //! in a file of its own. The user and the password are next to it or above it.
 //! Nothing is run for this; what only the program can know stays open.
 
-use crate::bundle;
-use crate::config::{Format, format_of, properties, yaml};
+use crate::config::documents::{Setting, braces, normal, settings_of, split_default};
+use crate::config::{Format, format_of};
 use crate::files::decode;
 use crate::index::Index;
 use sampan_database::Address;
 use sampan_database::kind::{self, Kind};
 use sampan_maven::{Module, Reactor};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -76,22 +76,6 @@ impl Outside<'_> {
     }
 }
 
-/// Spring takes `jdbc-url`, `jdbcUrl` and `JDBC_URL` for the same name.
-fn normal(name: &str) -> String {
-    name.chars()
-        .filter(|c| !matches!(c, '-' | '_'))
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-#[derive(Debug, Clone, Default)]
-struct Setting {
-    name: String,
-    value: String,
-    /// Where its key is.
-    at: usize,
-}
-
 /// A file, or one document of a YAML file.
 struct Page {
     path: Arc<Path>,
@@ -137,69 +121,6 @@ impl Page {
             .split([',', '|', '&'])
             .map(|p| p.trim().trim_matches(['(', ')']))
             .filter(|p| !p.is_empty() && !p.starts_with('!'))
-    }
-}
-
-/// What a YAML value says.
-fn yaml_value(text: &str, entry: &yaml::Entry) -> String {
-    let Some(range) = entry.value.clone() else {
-        return String::new();
-    };
-    let written = &text[range.clone()];
-    if let Some(rest) = written.strip_prefix(['|', '>']) {
-        if !rest
-            .trim_matches(|c: char| c.is_ascii_digit() || c == '-' || c == '+')
-            .is_empty()
-        {
-            return written.to_owned();
-        }
-        let lines = text[range.end..entry.end.max(range.end)].lines().map(str::trim);
-        let lines: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
-        return lines.join(if written.starts_with('|') { "\n" } else { " " });
-    }
-    if let Some(inside) = written.strip_prefix('\'').and_then(|w| w.strip_suffix('\'')) {
-        return inside.replace("''", "'");
-    }
-    if let Some(inside) = written.strip_prefix('"').and_then(|w| w.strip_suffix('"')) {
-        return bundle::unescape(inside);
-    }
-    if matches!(written, "~" | "null") {
-        return String::new();
-    }
-    written.to_owned()
-}
-
-/// The settings of a text, by document.
-fn settings_of(text: &str, format: Format) -> Vec<Vec<Setting>> {
-    match format {
-        Format::Yaml => {
-            let entries = yaml::entries(text);
-            let parents: HashSet<usize> = entries.iter().filter_map(|e| e.parent).collect();
-            let count = entries.iter().map(|e| e.document).max().map_or(0, |d| d + 1);
-            let mut documents = vec![Vec::new(); count];
-            for (i, entry) in entries.iter().enumerate() {
-                if !parents.contains(&i) {
-                    documents[entry.document].push(Setting {
-                        name: entry.name.clone(),
-                        value: yaml_value(text, entry),
-                        at: entry.key.start,
-                    });
-                }
-            }
-            documents
-        }
-        Format::Properties => {
-            let lines = properties::lines(text).into_iter().map(|line| {
-                let raw = line.value.clone().map_or("", |v| &text[v.start..line.end]);
-                Setting {
-                    name: properties::key_name(text, &line),
-                    value: bundle::unescape(&raw.replace("\r\n", "\n")).trim_end().to_owned(),
-                    at: line.key.start,
-                }
-            });
-            // `#---` starts another document since Spring Boot 2.4, which is rare.
-            vec![lines.collect()]
-        }
     }
 }
 
@@ -525,34 +446,6 @@ fn is_useful(url: &str) -> bool {
     !["jdbc:shardingsphere:", "jdbc:tc:", "jdbc:aws-wrapper:"]
         .iter()
         .any(|s| url.starts_with(s))
-}
-
-/// What is in front of the brace that closes, and what comes after it.
-fn braces(text: &str) -> Option<(&str, &str)> {
-    let mut depth = 0;
-    for (i, c) in text.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some((&text[..i], &text[i + 1..])),
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// `name:default`. A name can have another placeholder in it.
-fn split_default(inside: &str) -> (&str, Option<&str>) {
-    let mut depth = 0;
-    for (i, c) in inside.char_indices() {
-        match c {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            ':' if depth == 0 => return (&inside[..i], Some(&inside[i + 1..])),
-            _ => {}
-        }
-    }
-    (inside, None)
 }
 
 fn line_of(text: &str, at: usize) -> u32 {

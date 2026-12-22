@@ -114,6 +114,88 @@ fn labels(list: &Value, name: &str) -> Vec<String> {
 }
 
 #[test]
+fn generates_matching_mapper_files_only_from_the_checked_preview() {
+    let w = World::project(&[
+        ("pom.xml", POM),
+        ("src/main/resources/application.yml", CONFIG),
+        ("src/main/java/shop/order/entity/User.java", USER_JAVA),
+        ("shop.db", ""),
+    ]);
+    if !provide_sqlite(&w) {
+        return;
+    }
+    let before = files(&w.root);
+    let source = w.call("database.list", json!({})).unwrap()["sources"][0]["id"].clone();
+    w.call("database.connect", json!({ "source": source })).unwrap();
+    let console = w
+        .call("database.openConsole", json!({ "source": source, "schema": "" }))
+        .unwrap();
+    let path = console["path"].as_str().unwrap();
+    run_all(&w, source.as_str().unwrap(), path, TABLES, "sqlite");
+    let found = w
+        .call(
+            "database.entityDefaults",
+            json!({ "source": source, "table": "order" }),
+        )
+        .unwrap();
+    let mut request = json!({
+        "source": source, "schema": "", "table": "order", "style": found["style"], "folder": found["folder"],
+        "mapper": {
+            "package": "shop.order.mapper",
+            "resources": found["folders"][0]["resources"][0],
+            "directory": "shop/order/mapper",
+        },
+    });
+    let plan = w.call("database.entityFiles", request.clone()).unwrap();
+    assert_eq!(plan.as_array().unwrap().len(), 3);
+    assert!(
+        plan[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("interface OrderMapper")
+    );
+    assert_eq!(
+        plan[2]["path"],
+        w.path("src/main/resources/shop/order/mapper/OrderMapper.xml")
+    );
+    let xml = plan[2]["text"].as_str().unwrap();
+    assert!(xml.contains("column=\"customer_id\" property=\"customerId\""));
+    assert!(xml.contains("WHERE id = #{id}"));
+    assert_eq!(files(&w.root), before);
+    let mut outside = request.clone();
+    outside["mapper"]["directory"] = json!("../escape");
+    assert!(w.call("database.entityFiles", outside).is_err());
+    request["expected"] = plan.clone();
+    let mut stale = request.clone();
+    stale["expected"][0]["text"] = json!("stale");
+    assert_eq!(
+        code(w.call("database.createEntityFiles", stale)),
+        ErrorCode::Conflict
+    );
+    let conflict = plan[1]["path"].as_str().unwrap();
+    std::fs::create_dir_all(Path::new(conflict).parent().unwrap()).unwrap();
+    std::fs::write(conflict, "existing").unwrap();
+    assert_eq!(
+        code(w.call("database.createEntityFiles", request.clone())),
+        ErrorCode::Conflict
+    );
+    assert_eq!(std::fs::read_to_string(conflict).unwrap(), "existing");
+    assert!(!Path::new(plan[0]["path"].as_str().unwrap()).exists());
+    std::fs::remove_file(conflict).unwrap();
+    let done = w.call("database.createEntityFiles", request).unwrap();
+    for draft in plan.as_array().unwrap() {
+        assert_eq!(
+            std::fs::read_to_string(draft["path"].as_str().unwrap()).unwrap(),
+            draft["text"]
+        );
+    }
+    assert_eq!(done["removed"], json!([]));
+    let reversed = w.call("changes.undo", json!({ "undo": done["undo"] })).unwrap();
+    assert_eq!(reversed["removed"], done["files"]);
+    assert_eq!(files(&w.root), before);
+}
+
+#[test]
 fn from_the_configuration_to_a_changed_row() {
     let mut w = World::project(&[
         ("pom.xml", POM),

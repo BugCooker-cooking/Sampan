@@ -15,6 +15,7 @@ use super::sources::Source;
 use super::statements::{SqlMeaning, Units};
 use super::strings;
 use crate::files::{byte_offset, decode};
+use crate::index::Index;
 use crate::nav::{Cursor, Document, Hover, Location, span_at};
 use crate::project::{Project, Snapshot, View};
 use parking_lot::Mutex;
@@ -34,7 +35,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 use ts_rs::TS;
 
@@ -88,15 +89,20 @@ pub struct MapperCompletions {
     pub is_sorted: bool,
 }
 
-/// When a mapper was looked for, and its file if there is one.
-type Search = (Instant, Option<Arc<Path>>);
+/// A namespace must belong to exactly one file for a cross-file preview.
+/// Keep paths only. Re-read the selected file on each request.
+#[derive(Default)]
+struct Namespaces {
+    index: Weak<Index>,
+    paths: HashMap<String, Option<Arc<Path>>>,
+}
 
 /// What is known about the mappers of a project for a moment.
 #[derive(Default)]
 pub struct MapperCache {
     sources: Mutex<Option<(Instant, Arc<Vec<Source>>)>>,
-    /// The file of each namespace somebody has asked for.
-    files: Mutex<HashMap<String, Search>>,
+    /// Built on the first cross-file lookup, never at project startup.
+    files: Mutex<Namespaces>,
 }
 
 impl MapperCache {
@@ -444,36 +450,46 @@ impl Project {
     }
 
     /// The file of another mapper, and what is in it.
-    pub(super) fn mapper_file(&self, namespace: &str) -> Option<(Arc<Path>, String)> {
+    pub(crate) fn mapper_file(&self, namespace: &str) -> Option<(Arc<Path>, String)> {
         let read = |path: &Path| {
-            let (text, _) = decode(std::fs::read(path).ok()?)?;
-            let is_it = Mapper::read(&text).is_some_and(|m| m.namespace() == namespace);
-            is_it.then_some(text)
-        };
-        let known = self.databases.mappers.files.lock().get(namespace).cloned();
-        match known {
-            Some((_, Some(path))) => {
-                if let Some(text) = read(&path) {
-                    return Some((path, text));
-                }
+            let path = crate::files::resolve(&self.root, path.to_str()?).ok()?;
+            if std::fs::metadata(&path).ok()?.len() > crate::files::MAX_TEXT {
+                return None;
             }
-            Some((looked, None)) if looked.elapsed() < PATIENCE => return None,
-            _ => {}
-        }
+            decode(std::fs::read(path).ok()?).map(|(text, _)| text)
+        };
         let snapshot = self.snapshot();
-        let mut files: Vec<&Arc<Path>> = snapshot
-            .index
-            .files()
-            .filter(|p| p.extension().is_some_and(|e| e == "xml"))
-            .collect();
-        files.sort();
-        let found = files
-            .into_par_iter()
-            .find_map_first(|path| read(path).map(|text| (path.clone(), text)));
-        let path = found.as_ref().map(|(path, _)| path.clone());
-        let mut known = self.databases.mappers.files.lock();
-        known.insert(namespace.to_owned(), (Instant::now(), path));
-        found
+        let index = Arc::downgrade(&snapshot.index);
+        let mut files = self.databases.mappers.files.lock();
+        if !Weak::ptr_eq(&files.index, &index) {
+            let paths: Vec<_> = snapshot
+                .index
+                .files()
+                .filter(|p| p.extension().is_some_and(|e| e == "xml"))
+                .collect();
+            let mappings: Vec<_> = paths
+                .into_par_iter()
+                .filter_map(|path| {
+                    let text = read(path)?;
+                    let mapper = Mapper::read(&text)?;
+                    let name = mapper.namespace();
+                    (!name.is_empty()).then(|| (name.to_owned(), path.clone()))
+                })
+                .collect();
+            files.paths.clear();
+            for (name, path) in mappings {
+                files
+                    .paths
+                    .entry(name)
+                    .and_modify(|p| *p = None)
+                    .or_insert(Some(path));
+            }
+            files.index = index;
+        }
+        let path = files.paths.get(namespace)?.clone()?;
+        drop(files);
+        let text = read(&path)?;
+        (Mapper::read(&text)?.namespace() == namespace).then_some((path, text))
     }
 }
 

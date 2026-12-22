@@ -124,6 +124,7 @@ pub struct Project {
     importing: Mutex<()>,
     pub watcher: Mutex<Option<Box<dyn Watcher + Send>>>,
     closed: std::sync::atomic::AtomicBool,
+    pub(crate) history_guard: Mutex<()>,
     pub(crate) activity: crate::activity::Tracker,
     pub builder: Mutex<crate::compile::Builder>,
     /// Files whose lines matter to someone, as they were when last looked at.
@@ -172,6 +173,7 @@ impl Project {
             watcher: Mutex::default(),
             closed: Default::default(),
             activity: Default::default(),
+            history_guard: Default::default(),
             builder: Mutex::new(crate::compile::Builder::new(output)),
             noted: Mutex::default(),
             git: Repositories::default(),
@@ -492,7 +494,7 @@ impl Project {
 
     pub fn close(&self) {
         self.closed.store(true, std::sync::atomic::Ordering::Release);
-        self.activity.close();
+        self.activity.close(self);
         *self.watcher.lock() = None;
     }
 

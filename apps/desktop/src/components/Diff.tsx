@@ -22,6 +22,7 @@ import { useOutline } from "../outline";
 import { get, projectId, report, type Tab, toast } from "../state";
 import { IconButton, KindBadge, useFlag } from "./common";
 import { Segments } from "./Modal";
+import { ReviewFile } from "./ReviewActions";
 
 const collapseUnchanged = { margin: 3, minSize: 6 };
 /** Enough to find small differences in long files, and still quick. */
@@ -192,6 +193,7 @@ export function Diff({ tab }: { tab: Tab }) {
     <div className={`diff${snapshot ? " snapshot" : ""}`}>
       <div className="diff-bar">
         <div className="diff-sides"><span>{comparison.left.label}</span><span className="faint">→</span><span>{comparison.right.label}</span></div>
+        {tracked && !file && <span className="run-status">{t("review.done")}</span>}
         {newer && <button type="button" className="link" onClick={() => void reviewNext(tab.path, 0).catch(report)}>{t("activity.latest")}</button>}
         {snapshot?.kind === "conflict" && known?.merge && (
           <button type="button" className="link" onClick={() => void mergeConflict(tab).catch(report)}>
@@ -217,6 +219,7 @@ export function Diff({ tab }: { tab: Tab }) {
         current={file && !newer && file.kind !== "deleted" ? tab : undefined} />}
       {isUnreadable && <p className="empty">{t("diff.unreadable")}</p>}
       <div ref={box} className={`diff-box ${split ? "split" : ""}`} hidden={isUnreadable} onDoubleClick={() => tab.preview && keepTab(tab.id)} />
+      {file && !newer && <ReviewFile state={session} file={file} tab={tab} />}
     </div>
   );
 }

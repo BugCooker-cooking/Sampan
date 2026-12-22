@@ -3,13 +3,13 @@ import { ChevronDown, ChevronRight, CollapseAll, Locate, Refresh } from "../icon
 import type { DirEntry } from "../bindings/DirEntry";
 import { newTerminal } from "../consoles";
 import { compareActive } from "../editor/changes";
-import { open, renamed, saveAll } from "../editor/documents";
+import { canSplit, open, renamed, saveAll, splitTab } from "../editor/documents";
 import { markOf, repositoryOf, rollback, showHistory, useGit } from "../git";
 import { call } from "../host/api";
 import { baseName, folderOf, joinPath, relativePath } from "../host/platform";
 import { useT } from "../i18n";
-import { type MenuItem, projectId, report, set, useStore } from "../state";
-import { renameAt } from "../refactoring";
+import { get, type MenuItem, projectId, report, set, useStore } from "../state";
+import { renameAt, reviseAt } from "../refactoring";
 import { runPath } from "../testing";
 import { IconButton, Menu, Rows } from "./common";
 import { EntryIcon } from "./EntryIcon";
@@ -23,13 +23,18 @@ interface Row {
 }
 
 /** A Java file has the name of its class, so they change together. */
-async function renameClassOf({ path, name, isDir, kind }: DirEntry): Promise<boolean> {
+async function refactorClass({ path, name, isDir, kind }: DirEntry, mode: "move" | "delete" | "rename"): Promise<boolean> {
   if (isDir || !kind || !name.endsWith(".java")) return false;
+  await saveAll();
   const { text } = await call("fs.read", { project: projectId(), path });
   const found = (await call("java.outline", { text })).find((item) => item.depth === 0 && item.name === name.slice(0, -".java".length));
   if (!found) return false;
   const before = text.split("\n").slice(0, found.span.line);
   const offset = before.reduce((sum, line) => sum + line.length + 1, 0) + found.span.column;
+  if (mode !== "rename") {
+    await reviseAt(mode, path, text, offset);
+    return true;
+  }
   const row = document.querySelector(".tree .row.selected .name")?.getBoundingClientRect();
   await renameAt(path, null, text, offset, row ? { x: row.left, y: row.bottom } : null);
   return true;
@@ -136,6 +141,7 @@ export function ProjectTree() {
       else move(rows.slice(0, index).findLastIndex((r) => r.depth < row.depth));
     } else if (e.key === "Enter" && row) openEntry(row.entry);
     else if (e.key === "F6" && e.shiftKey && row) void rename(row.entry).catch(report);
+    else if (e.key === "F6" && !e.altKey && !e.metaKey && !e.ctrlKey && row?.entry.kind && row.entry.name.endsWith(".java")) void refactorClass(row.entry, "move").catch(report);
     else return;
     e.preventDefault();
   };
@@ -155,7 +161,7 @@ export function ProjectTree() {
 
   const rename = async (entry: DirEntry) => {
     const old = baseName(entry.path);
-    if (await renameClassOf(entry)) return;
+    if (await refactorClass(entry, "rename")) return;
     const dot = entry.isDir ? -1 : old.lastIndexOf(".");
     const done = async (name: string) => {
       const to = joinPath(folderOf(entry.path), name.trim());
@@ -204,15 +210,22 @@ export function ProjectTree() {
         set((s) => ({ bottom: "find", find: { ...s.find, usagesOf: null, query: { ...s.find.query, directory: relativePath(root, folder) } } }));
         requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".find-header input")?.focus());
       } },
+      { label: t("history.name"), run: () => set({ dialog: { kind: "history", path: entry?.path } }) },
       { label: t("tree.terminalHere"), run: () => void newTerminal(folder).catch(report) },
     ];
     if (!entry) return items;
     const remove = () => void call("fs.delete", { project: projectId(), path: entry.path }).catch(report);
     return [
       ...items,
+      ...(!entry.isDir && !/\.sql$/i.test(entry.path) && get().tabs.some((tab) => tab.path !== entry.path && canSplit(tab))
+        ? [{ label: t("split.right"), run: () => void open({ path: entry.path, libraryType: null }).then(() => splitTab(entry.path, "right")).catch(report) }] : []),
       { label: t("tree.copyPath"), run: () => void navigator.clipboard.writeText(entry.path) },
       ...gitItems(entry),
       { label: t("tree.rename"), hint: "⇧F6", separated: true, run: () => void rename(entry).catch(report) },
+      ...(!entry.isDir && entry.kind && entry.name.endsWith(".java") ? [
+        { label: t("actions.moveClass"), hint: "F6", run: () => void refactorClass(entry, "move").catch(report) },
+        { label: t("actions.safeDelete"), run: () => void refactorClass(entry, "delete").catch(report) },
+      ] : []),
       { label: t("tree.delete"), run: () => set({ dialog: { kind: "confirm", title: t("tree.deleteConfirm", { name: entry.name }), done: remove } }) },
     ];
   };

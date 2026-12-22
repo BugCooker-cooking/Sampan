@@ -3,6 +3,9 @@
 //! The word being typed is replaced by a placeholder before parsing. That
 //! turns `order.` into a complete expression, which the parser understands.
 
+mod context;
+pub mod templates;
+
 use crate::files::byte_offset;
 use crate::nav::{Cursor, Document};
 use crate::project::{Project, Snapshot};
@@ -46,6 +49,10 @@ pub struct CompletionItem {
     pub kind: CompletionKind,
     /// May contain the placeholders `${}` and `${name}`.
     pub insert: String,
+    // UTF-16 units before the typed abbreviation, for postfix templates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replace_before: Option<usize>,
     pub import: Option<ImportEdit>,
     #[serde(skip)]
     score: i32,
@@ -142,6 +149,7 @@ fn humps(typed: &[char], name: &[char]) -> bool {
 
 struct Collector<'a> {
     typed: &'a str,
+    expected: Option<TypeRef>,
     /// There is a `(` after the cursor already.
     has_parens: bool,
     items: Vec<CompletionItem>,
@@ -165,8 +173,17 @@ impl Collector<'_> {
         self.add(rank, item(label, detail, kind, label.to_owned()));
     }
 
+    fn bonus(&self, candidate: &TypeRef) -> i32 {
+        if self.expected.as_ref() == Some(candidate) {
+            42
+        } else {
+            0
+        }
+    }
+
     fn member(&mut self, rank: i32, found: &Found, ty: &TypeRef) {
         let m = found.member();
+        let rank = rank + self.bonus(ty);
         let detail = ty.display();
         if !m.kind.is_callable() {
             let constant = m.kind == MemberKind::EnumConstant;
@@ -205,6 +222,7 @@ fn item(label: &str, detail: &str, kind: CompletionKind, insert: String) -> Comp
         kind,
         insert,
         import: None,
+        replace_before: None,
         score: 0,
     }
 }
@@ -265,6 +283,7 @@ impl Project {
                     detail: ty,
                     kind: CompletionKind::Property,
                     import: None,
+                    replace_before: None,
                     score: 0,
                 })
                 .collect();
@@ -333,6 +352,7 @@ impl Project {
 
         let mut out = Collector {
             typed,
+            expected: context::expected(&analysis, node),
             has_parens: tail.trim_start_matches(' ').starts_with('('),
             items: Vec::new(),
             seen: HashSet::new(),
@@ -362,7 +382,12 @@ impl Project {
             let receiver = expression_before(&document, lead[..lead.len() - 1].trim_end().len());
             match receiver.and_then(|n| receiver_value(&analysis, n)) {
                 Some(Value::Package(p)) => packages(&snapshot, &document, &p, &mut out),
-                Some(value) => members(&analysis, &value, node, false, &mut out),
+                Some(value) => {
+                    members(&analysis, &value, node, false, &mut out);
+                    if let (Some(receiver), Value::Object(ty)) = (receiver, &value) {
+                        templates::postfix(&mut out, &document.text, receiver, start, tail, ty);
+                    }
+                }
                 None => {}
             }
         } else if lead.ends_with('@') {
@@ -384,7 +409,10 @@ impl Project {
                 true,
             );
         } else {
-            names(&analysis, node, &mut out);
+            let statement = names(&analysis, node, &mut out);
+            if !typed.is_empty() && lead.ends_with([';', '{', '}']) {
+                templates::offer(&mut out, statement, &self.shared.settings.lock().templates);
+            }
             if !typed.is_empty() {
                 complete = types(
                     &snapshot,
@@ -397,6 +425,7 @@ impl Project {
             }
         }
 
+        context::prioritize(&mut out.items, &document.text, node, typed);
         out.items
             .sort_by(|a, b| (Reverse(a.score), &a.label).cmp(&(Reverse(b.score), &b.label)));
         complete &= out.items.len() <= MAX_ITEMS;
@@ -471,7 +500,12 @@ fn members<'a>(analysis: &Analysis<'a>, of: &Value, at: Node<'a>, reference: boo
     let here = analysis.enclosing_type(at);
     let package = &analysis.unit.package;
     if ty.dims > 0 {
-        out.simple(50, "length", "int", CompletionKind::Field);
+        out.simple(
+            50 + out.bonus(&TypeRef::new("int")),
+            "length",
+            "int",
+            CompletionKind::Field,
+        );
     }
     for found in analysis.graph.members(ty) {
         let m = found.member();
@@ -485,9 +519,14 @@ fn members<'a>(analysis: &Analysis<'a>, of: &Value, at: Node<'a>, reference: boo
                 .unwrap_or("")
                 .to_owned()
         };
-        let same_package = owner
-            .strip_prefix(package.as_str())
-            .is_some_and(|r| r.starts_with('.') && !r[1..].starts_with(char::is_lowercase));
+        let same_package = found.owner.unit().map_or_else(
+            || {
+                owner
+                    .strip_prefix(package.as_str())
+                    .is_some_and(|r| r.starts_with('.') && !r[1..].starts_with(char::is_lowercase))
+            },
+            |unit| unit.package == *package,
+        );
         let visible = if m.flags.contains(Flags::PUBLIC) {
             true
         } else if m.flags.contains(Flags::PRIVATE) {
@@ -533,7 +572,7 @@ fn kind_of(kind: TypeKind) -> CompletionKind {
 }
 
 /// Everything that can be used by its simple name, except types.
-fn names<'a>(analysis: &Analysis<'a>, at: Node<'a>, out: &mut Collector) {
+fn names<'a>(analysis: &Analysis<'a>, at: Node<'a>, out: &mut Collector) -> bool {
     if at.parent().is_some_and(|p| p.kind() == "switch_label") {
         let switch = enclosing(at, &["switch_expression", "switch_statement"]);
         if let Some(condition) = switch.and_then(|s| s.child_by_field_name("condition")) {
@@ -551,12 +590,8 @@ fn names<'a>(analysis: &Analysis<'a>, at: Node<'a>, out: &mut Collector) {
     for local in analysis.locals(at) {
         let name = syntax::text_of(local.name, analysis.text);
         if name != PLACEHOLDER {
-            out.simple(
-                60,
-                name,
-                &analysis.local_type(&local).display(),
-                CompletionKind::Variable,
-            );
+            let ty = analysis.local_type(&local);
+            out.simple(60 + out.bonus(&ty), name, &ty.display(), CompletionKind::Variable);
         }
     }
     for (depth, ty) in analysis.this_types(at).iter().enumerate() {
@@ -639,23 +674,7 @@ fn names<'a>(analysis: &Analysis<'a>, at: Node<'a>, out: &mut Collector) {
     ] {
         out.simple(20, word, "", CompletionKind::Keyword);
     }
-    let snippets: &[(&str, &str)] = if in_code {
-        &[
-            ("sout", "System.out.println(${});"),
-            ("fori", "for (int ${i} = 0; i < ${n}; i++) {\n\t${}\n}"),
-            ("iter", "for (${Type} ${item} : ${items}) {\n\t${}\n}"),
-            ("ifn", "if (${value} == null) {\n\t${}\n}"),
-            ("inn", "if (${value} != null) {\n\t${}\n}"),
-        ]
-    } else {
-        &[
-            ("psvm", "public static void main(String[] args) {\n\t${}\n}"),
-            ("main", "public static void main(String[] args) {\n\t${}\n}"),
-        ]
-    };
-    for (label, text) in snippets.iter().filter(|_| !out.typed.is_empty()) {
-        out.add(25, item(label, "", CompletionKind::Snippet, (*text).to_owned()));
-    }
+    in_code
 }
 
 /// Types by simple name, with the import they need. Returns whether the list
@@ -685,6 +704,17 @@ fn types(
         let package = decl.name.rsplit_once('.').map_or("", |(p, _)| p);
         // Types with the same name are told apart by their package.
         let Some(fit) = fit(out.typed, name) else { return };
+        let rank = rank
+            + if constructor
+                && out
+                    .expected
+                    .as_ref()
+                    .is_some_and(|t| t.dims == 0 && t.name == decl.name)
+            {
+                42
+            } else {
+                0
+            };
         if out.seen.insert((name.to_owned(), format!("type {package}"))) {
             out.items.push(CompletionItem {
                 import,

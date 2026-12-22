@@ -311,6 +311,7 @@ impl Project {
         &self,
         path: &Path,
         text: &str,
+        format: (&str, crate::files::LineEnds),
         lines: Option<&[(u32, u32)]>,
         write: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
@@ -323,8 +324,8 @@ impl Project {
                 None if matters => read_text(path).map(Arc::from),
                 None => None,
             };
-            result = write()?;
-            self.track_written(path, text);
+            result = self.with_history(path, false, write)?;
+            self.track_written(path, text, format);
             if let Some(noted) = noted.get_mut(path) {
                 *noted = text.into();
             }

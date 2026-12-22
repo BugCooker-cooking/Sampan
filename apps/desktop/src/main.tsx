@@ -1,10 +1,10 @@
 import "@fontsource-variable/jetbrains-mono";
-import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { startShortcuts } from "./actions";
 import { App } from "./App";
 import { mayCloseAll, saveAll } from "./editor/documents";
+import { rememberWorkspace } from "./editor/workspace";
 import { call, connect, inDesktopApp, startupFolder } from "./host/api";
 import { isMac } from "./host/platform";
 import { languageOf, t } from "./i18n";
@@ -18,17 +18,38 @@ async function saveOnClose(): Promise<void> {
   await getCurrentWindow().onCloseRequested(async (event) => {
     await saveAll();
     if (!(await mayCloseAll())) event.preventDefault();
+    else rememberWorkspace();
   });
 }
 
+// Capture before shortcut handlers. Only change the attribute when the input
+// device changes, so ordinary typing has no style or React work to do.
+function trackPointer(): void {
+  const root = document.documentElement;
+  const clear = () => root.removeAttribute("data-pointer");
+  window.addEventListener("pointerdown", () => {
+    if (root.hasAttribute("data-pointer")) return;
+    root.setAttribute("data-pointer", "");
+    window.addEventListener("keydown", clear, { capture: true, once: true });
+  }, true);
+  window.addEventListener("pointercancel", clear, true);
+  window.addEventListener("click", (event) => { if (event.detail === 0) clear(); }, true);
+}
+
 async function start(): Promise<void> {
+  trackPointer();
   startSync();
   startShortcuts();
   startTooltips();
-  if (inDesktopApp) await saveOnClose();
-  await connect();
-  set({ settings: await call("settings.get", { system: languageOf("") }) });
-  const folder = await startupFolder();
+  // None of these reads publishes events. Subscribe before opening the
+  // project, without adding a round trip for each startup preference.
+  const [settings, folder] = await Promise.all([
+    call("settings.get", { system: languageOf("") }),
+    startupFolder(),
+    connect(),
+    inDesktopApp && saveOnClose(),
+  ]);
+  set({ settings });
   if (folder) await openProject(folder).catch(report);
 }
 

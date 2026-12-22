@@ -60,4 +60,4 @@ tomcatHome: string, artifact: string, contextPath: string,
 /**
  * Remote: where the program waits for the debugger. Tomcat uses port for HTTP.
  */
-host: string, port: number, };
+host: string, port: number, mainFile?: string, };

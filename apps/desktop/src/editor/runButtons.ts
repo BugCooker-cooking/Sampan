@@ -3,14 +3,18 @@
 
 import { type Extension, RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { EditorView, gutter, GutterMarker, ViewPlugin } from "@codemirror/view";
+import type { RunMarkers } from "../bindings/RunMarkers";
+import type { SpringMark } from "../bindings/SpringMark";
+import { openSpring } from "../spring";
 import type { RunTarget } from "../bindings/RunTarget";
 import type { TestMark } from "../bindings/TestMark";
 import type { TestState } from "../bindings/TestState";
 import { call } from "../host/api";
 import { t } from "../i18n";
-import { CircleCheck, CircleSlash, CircleX, type Icon, Play, PlayAll, Spinner } from "../icons";
+import { CircleCheck, CircleSlash, CircleX, Globe, type Icon, Play, PlayAll, Spinner } from "../icons";
+import { fileTarget, runFile } from "../runChoices";
 import { chooseTarget, runTarget } from "../running";
-import { get, type MenuItem, projectId, report, set, type Tab, toast, useStore } from "../state";
+import { changeTab, get, type MenuItem, projectId, report, set, type Tab, toast, useStore } from "../state";
 import { lastState, runTests, useTests } from "../testing";
 import { bulbMarkers, clickBulb } from "./bulb";
 import { isFromDisk } from "./documents";
@@ -34,6 +38,7 @@ const looks: Partial<Record<TestState, string>> = { passed: "passed", failed: "f
 interface Place {
   target?: RunTarget;
   test?: TestMark;
+  routes?: SpringMark[];
 }
 
 class RunMarker extends GutterMarker {
@@ -44,7 +49,7 @@ class RunMarker extends GutterMarker {
     private readonly look: string,
   ) {
     super();
-    this.key = `${look} ${place.target?.mainClass} ${place.test?.className} ${place.test?.method} ${place.test?.params}`;
+    this.key = `${look} ${place.target?.mainClass} ${place.test?.className} ${place.test?.method} ${place.test?.params} ${place.routes?.map((r) => r.method + r.url).join(" ")}`;
   }
 
   override eq(other: RunMarker): boolean {
@@ -52,44 +57,53 @@ class RunMarker extends GutterMarker {
   }
 
   override toDOM(): Node {
+    if (this.place.routes) {
+      const marker = document.createElement("span");
+      marker.className = "spring-marker tone-blue";
+      marker.title = t("spring.here") + " · " + this.place.routes.map((r) => r.method + " " + r.url).join(", ");
+      marker.innerHTML = Globe.markup();
+      return marker;
+    }
     const name = this.place.test?.name ?? this.place.target?.name ?? "";
     return runIcon(this.look, this.place.test && !this.place.test.method ? "all" : "play", t("tests.runNamed", { name }));
   }
 }
 
 /** Both are for this version of the text. */
-const setTests = StateEffect.define<readonly TestMark[]>();
+const setMarkers = StateEffect.define<RunMarkers>();
 const refreshed = StateEffect.define<null>();
 
-interface Buttons {
-  /** Tests with the start of their line. */
-  tests: readonly { at: number; mark: TestMark }[];
-  markers: RangeSet<RunMarker>;
-}
-
 const buttonsOf = (tab: Tab) => {
-  const build = (doc: { lines: number; line: (n: number) => { from: number } }, tests: Buttons["tests"]): Buttons => {
-    const places = new Map<number, Place>();
-    for (const target of get().targets) {
-      if (target.path === tab.path && target.line < doc.lines) places.set(doc.line(target.line + 1).from, { target });
-    }
-    for (const { at, mark } of tests) places.set(at, { ...places.get(at), test: mark });
-    const markers = [...places].map(([at, place]) => {
-      const state = place.test && lastState(place.test.className, place.test.method);
-      return new RunMarker(place, (state && looks[state]) ?? "idle").range(at);
-    });
-    return { tests, markers: RangeSet.of(markers, true) };
+  const marker = (at: number, place: Place) => {
+    const state = place.test && lastState(place.test.className, place.test.method);
+    return new RunMarker(place, (state && looks[state]) ?? "idle").range(at);
   };
-  return StateField.define<Buttons>({
-    create: (state) => build(state.doc, []),
+  return StateField.define<RangeSet<RunMarker>>({
+    create: () => RangeSet.empty,
     update(now, tr) {
-      let next = now;
-      if (tr.docChanged) next = { tests: now.tests.map(({ at, mark }) => ({ at: tr.changes.mapPos(at, 1), mark })), markers: now.markers.map(tr.changes) };
+      let next = now.map(tr.changes);
       for (const effect of tr.effects) {
-        if (effect.is(refreshed)) next = build(tr.newDoc, next.tests);
-        if (!effect.is(setTests)) continue;
-        const { doc } = tr.state;
-        next = build(doc, effect.value.filter((mark) => mark.line < doc.lines).map((mark) => ({ at: doc.line(mark.line + 1).from, mark })));
+        if (!effect.is(setMarkers) && !effect.is(refreshed)) continue;
+        const places = new Map<number, Place>();
+        if (effect.is(setMarkers)) {
+          const add = (line: number, place: Place) => {
+            if (line >= tr.newDoc.lines) return;
+            const at = tr.newDoc.line(line + 1).from;
+            places.set(at, { ...places.get(at), ...place });
+          };
+          for (const target of effect.value.targets) add(target.line, { target });
+          for (const test of effect.value.tests) add(test.line, { test });
+          for (const route of effect.value.routes ?? []) {
+            if (route.line >= tr.newDoc.lines) continue;
+            const line = tr.newDoc.line(route.line + 1).from;
+            const place = places.get(line);
+            if (!place) places.set(line, { routes: [route] });
+            else place.routes?.push(route);
+          }
+        } else {
+          next.between(0, tr.newDoc.length, (at, _end, m) => void places.set(at, m.place));
+        }
+        next = RangeSet.of([...places].map(([at, place]) => marker(at, place)), true);
       }
       return next;
     },
@@ -98,7 +112,7 @@ const buttonsOf = (tab: Tab) => {
         class: "cm-run-gutter",
         // The light bulb shares the place, on lines without a button.
         markers: (view) => {
-          const { markers } = view.state.field(field);
+          const markers = view.state.field(field);
           const taken = (line: number) => {
             let found = false;
             markers.between(line, line, () => void (found = true));
@@ -109,7 +123,7 @@ const buttonsOf = (tab: Tab) => {
         domEventHandlers: {
           mousedown(view, line, event) {
             let place: Place | undefined;
-            view.state.field(field).markers.between(line.from, line.from, (_from, _to, marker) => void (place = marker.place));
+            view.state.field(field).between(line.from, line.from, (_from, _to, marker) => void (place = marker.place));
             if (!place) {
               if (!clickBulb(tab, view, line.from)) return false;
               event.preventDefault();
@@ -117,7 +131,15 @@ const buttonsOf = (tab: Tab) => {
             }
             event.preventDefault();
             const box = (event.target as Element).closest(".cm-gutterElement")?.getBoundingClientRect();
-            set({ dialog: { kind: "menu", x: box?.left ?? (event as MouseEvent).clientX, y: (box?.bottom ?? (event as MouseEvent).clientY) + 2, items: runMenu(tab, place) } });
+            const items = place.routes?.map((r) => {
+              const label = r.method + " " + r.url;
+              return { label, run: () => openSpring({ path: tab.path, page: "routes", line: view.state.doc.lineAt(line.from).number - 1, route: label }) };
+            });
+            if (items?.length === 1) {
+              items[0]!.run();
+              return true;
+            }
+            set({ dialog: { kind: "menu", x: box?.left ?? (event as MouseEvent).clientX, y: (box?.bottom ?? (event as MouseEvent).clientY) + 2, items: items ?? runMenu(tab, place) } });
             return true;
           },
         },
@@ -139,7 +161,7 @@ function runMenu(tab: Tab, { test, target }: Place): MenuItem[] {
     items.push(
       { label: t("tests.runNamed", { name: target.name }), action: test ? undefined : "runHere", separated: test !== undefined, run: go(false) },
       { label: t("tests.debugNamed", { name: target.name }), action: test ? undefined : "debugHere", run: go(true) },
-      { label: t("configs.modify"), separated: true, run: () => void chooseTarget(target).then((id) => set({ dialog: { kind: "configurations", focus: id } }), report) },
+      { label: t("configs.modify"), separated: true, run: () => void chooseTarget(target).then((id) => { if (id) set({ dialog: { kind: "configurations", focus: id } }); }, report) },
     );
   }
   return items;
@@ -147,12 +169,17 @@ function runMenu(tab: Tab, { test, target }: Place): MenuItem[] {
 
 /** Runs the test around the cursor, or else the program in this file. */
 export async function runHere(tab: Tab, view: EditorView, offset: number, debug: boolean): Promise<void> {
-  const marks = tab.libraryType ? [] : await call("tests.marks", { project: projectId(), path: tab.path, text: view.state.doc.toString() });
-  const line = view.state.doc.lineAt(offset).number - 1;
+  if (runFile(get())?.id !== tab.id) return;
+  const { doc } = view.state;
+  const project = projectId();
+  const { tests: marks, targets } = await call("run.markers", { project, path: tab.path, text: doc.toString() });
+  if (project !== projectId() || view.state.doc !== doc || runFile(get())?.id !== tab.id) return;
+  const line = doc.lineAt(offset).number - 1;
+  const target = fileTarget(targets, tab.path, line);
+  if (target?.line === line) return runTarget(target, debug);
   // Those inside come after what they are in.
   const test = marks.filter((mark) => mark.from <= line && line <= mark.to).at(-1) ?? marks[0];
   if (test) return runTests(requestOf(tab, test), debug);
-  const target = get().targets.find((other) => other.path === tab.path);
   if (target) return runTarget(target, debug);
   toast(t("tests.nothingHere"));
 }
@@ -162,24 +189,30 @@ export function runButtons(tab: Tab): Extension {
   const field = buttonsOf(tab);
   const plugin = ViewPlugin.define((view) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let alive = true;
-    const ask = async () => {
+    let request = 0;
+    const ask = async (id: number) => {
       const { doc } = view.state;
       const project = projectId();
-      const marks = await call("tests.marks", { project, path: tab.path, text: doc.toString() }).catch(() => null);
-      if (alive && marks && view.state.doc === doc) view.dispatch({ effects: setTests.of(marks) });
+      const marks = await call("run.markers", { project, path: tab.path, text: doc.toString() }).catch(() => null);
+      if (id !== request || !marks || view.state.doc !== doc || project !== projectId()) return;
+      const current = get().tabs.find((other) => other.id === tab.id);
+      if (current && JSON.stringify(current.runTargets ?? []) !== JSON.stringify(marks.targets)) {
+        changeTab(tab.id, { runTargets: marks.targets });
+      }
+      view.dispatch({ effects: setMarkers.of(marks) });
     };
     const later = (delay: number) => {
       clearTimeout(timer);
-      timer = setTimeout(() => void ask(), delay);
+      const id = ++request;
+      timer = setTimeout(() => void ask(id), delay);
     };
     later(0);
     const refresh = () => view.dispatch({ effects: refreshed.of(null) });
     const unsubscribe = [
       useStore.subscribe((now, before) => {
-        if (now.targets !== before.targets) refresh();
         if (now.project !== before.project && now.project && !now.project.loading) later(0);
         if (now.settings.language !== before.settings.language) refresh();
+        if (now.settings.disabledPlugins.includes("spring") !== before.settings.disabledPlugins.includes("spring")) later(0);
       }),
       useTests.subscribe((now, before) => {
         if (now.last !== before.last) refresh();
@@ -190,7 +223,7 @@ export function runButtons(tab: Tab): Extension {
         if (update.docChanged) later(update.transactions.some(isFromDisk) ? 0 : REFRESH_DELAY);
       },
       destroy() {
-        alive = false;
+        request++;
         clearTimeout(timer);
         unsubscribe.forEach((stop) => stop());
       },

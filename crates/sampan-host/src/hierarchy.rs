@@ -1,6 +1,7 @@
 //! Who is above and below a type, and who calls a method and what it calls.
 
 mod impact;
+pub(crate) use impact::{Impact, ReviewSource};
 
 use crate::error::{ErrorCode, HostError, Result};
 use crate::files::{byte_offset, decode};

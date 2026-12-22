@@ -4,4 +4,4 @@
  * Built-in extensions have stable ids. No third-party code is discovered
  * or loaded from a project, its settings, or the network.
  */
-export type Plugin = "graph" | "database" | "deployment" | "activity";
+export type Plugin = "graph" | "database" | "deployment" | "spring" | "activity";

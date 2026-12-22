@@ -1,0 +1,11 @@
+/* The SVG reads the active IDE theme, including manual changes in WebKit. */
+.harbor-art { display: block; width: 100%; height: 100%;
+  --sky: #7ac4ef; --mist: #f4f9fb; --glow: #ffe4ac; --haze: #ffefc0; --cloud: #fff;
+  --far: #a6c9df; --ridge: #72a9ce; --cape: #3f88b4; --forest: #156292; --pine: #0c436f;
+  --shore: #b2e5eb; --sea: #259dcc; --channel: #1066af; --birds: #155077;
+}
+[data-theme="dark"] .harbor-art {
+  --sky: #0c2358; --mist: #6e8cc0; --glow: #ffa884; --haze: #fb8565; --cloud: #ffdcc1;
+  --far: #546da1; --ridge: #36558a; --cape: #243f78; --forest: #112e59; --pine: #0a1d3f;
+  --shore: #538fc5; --sea: #155591; --channel: #09285c; --birds: #fee3c4;
+}

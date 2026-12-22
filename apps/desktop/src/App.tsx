@@ -1,13 +1,10 @@
-import { lazy, type ReactNode, Suspense, useEffect } from "react";
+import { type ReactNode, useEffect, useLayoutEffect } from "react";
 import { CircleAlert, Info } from "./icons";
-import { Bottom } from "./components/Bottom";
-import { Commit } from "./components/Commit";
 import { Splitter, useSize } from "./components/common";
 import { Dialogs } from "./components/Dialogs";
 import { Editor } from "./components/Editor";
 import { StatusBar, Strip, TitleBar, ToolStrip } from "./components/Frame";
 import { Questions } from "./components/GitDialogs";
-import { Maven } from "./components/Maven";
 import { ProjectTree } from "./components/ProjectTree";
 import { Structure } from "./components/Structure";
 import { Welcome } from "./components/Welcome";
@@ -17,9 +14,14 @@ import { inDesktopApp } from "./host/api";
 import { isMac, nameMenu } from "./host/platform";
 import { languageOf, t } from "./i18n";
 import { dismissToast, get, report, set, useStore } from "./state";
+import { onDemand } from "./components/onDemand";
 
-const Databases = lazy(() => import("./components/Databases"));
-const Activity = lazy(() => import("./components/Activity"));
+const Bottom = onDemand(() => import("./components/Bottom").then((m) => ({ default: m.Bottom })));
+const Services = onDemand(() => import("./components/Services"));
+const Commit = onDemand(() => import("./components/Commit").then((m) => ({ default: m.Commit })));
+const Maven = onDemand(() => import("./components/Maven").then((m) => ({ default: m.Maven })));
+const Databases = onDemand(() => import("./components/Databases"));
+const Activity = onDemand(() => import("./components/Activity"));
 
 const menuWords = ["about", "hide", "hideOthers", "showAll", "quit", "edit", "cut", "copy", "paste", "selectAll", "window", "minimize", "fullscreen"] as const;
 
@@ -27,7 +29,7 @@ const menuWords = ["about", "hide", "hideOthers", "showAll", "quit", "edit", "cu
 function useTheme(): void {
   const theme = useStore((s) => s.settings.theme);
   const language = useStore((s) => s.settings.language);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const dark = theme === "dark" || (theme !== "light" && system.matches);
@@ -85,9 +87,10 @@ function Workbench() {
   const left = useStore((s) => s.left);
   const bottom = useStore((s) => s.bottom);
   const right = useStore((s) => s.right);
-  const [leftSize, setLeftSize] = useSize("left", 280);
-  const [rightSize, setRightSize] = useSize("right", 300);
-  const [bottomSize, setBottomSize] = useSize("bottom", 270);
+  const root = useStore((s) => s.project?.root);
+  const [leftSize, setLeftSize] = useSize(`left.${root}`, 280);
+  const [rightSize, setRightSize] = useSize(`right.${root}`, 300);
+  const [bottomSize, setBottomSize] = useSize(`bottom.${root}`, 270);
   useFocus();
   return (
     <>
@@ -99,21 +102,23 @@ function Workbench() {
             {left && (
               <>
                 <Island side part={left} style={{ width: leftSize }}>{left === "project" ? <ProjectTree /> : left === "commit" ? <Commit /> : <Structure />}</Island>
-                <Splitter size={leftSize} min={160} max={720} onChange={setLeftSize} />
+                <Splitter size={leftSize} min={160} max={720} reset={280} onChange={setLeftSize} />
               </>
             )}
             <Island part="editor" className="centre"><Editor /></Island>
             {right && (
               <>
-                <Splitter reversed size={rightSize} min={200} max={720} onChange={setRightSize} />
-                <Island side part={right} style={{ width: rightSize }}>{right === "maven" ? <Maven /> : <Suspense>{right === "activity" ? <Activity /> : <Databases />}</Suspense>}</Island>
+                <Splitter reversed size={rightSize} min={right === "activity" ? 224 : 200} max={720} reset={300} onChange={setRightSize} />
+                <Island side part={right} style={{ width: rightSize }}>{right === "maven" ? <Maven /> : right === "activity" ? <Activity /> : <Databases />}</Island>
               </>
             )}
           </div>
           {bottom && (
             <>
-              <Splitter vertical reversed size={bottomSize} min={110} max={760} onChange={setBottomSize} />
-              <Island part={bottom} className="bottom" style={{ height: bottomSize }}><Bottom /></Island>
+              <Splitter vertical reversed size={bottomSize} min={110} max={760} reset={270} onChange={setBottomSize} />
+              <Island part={bottom} className="bottom" style={{ height: bottomSize }}>
+                {bottom === "services" ? <Services /> : <Bottom />}
+              </Island>
             </>
           )}
         </div>

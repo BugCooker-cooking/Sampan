@@ -3,10 +3,15 @@
 
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { Activity } from "../bindings/Activity";
+import type { ReviewHunk } from "../bindings/ReviewHunk";
 import type { ActivityDiff } from "../bindings/ActivityDiff";
 import type { ActivityKind } from "../bindings/ActivityKind";
 import type { AgentPrograms } from "../bindings/AgentPrograms";
 import type { AgentSettings } from "../bindings/AgentSettings";
+import type { SpringQuery } from "../bindings/SpringQuery";
+import type { SpringReport } from "../bindings/SpringReport";
+import type { SpringRequest } from "../bindings/SpringRequest";
+import type { SpringResponse } from "../bindings/SpringResponse";
 import type { SharedLocation } from "../bindings/SharedLocation";
 import type { AddressParts } from "../bindings/AddressParts";
 import type { Again } from "../bindings/Again";
@@ -88,6 +93,9 @@ import type { GradleSettings } from "../bindings/GradleSettings";
 import type { GradleTools } from "../bindings/GradleTools";
 import type { Hint } from "../bindings/Hint";
 import type { MapperCompletions } from "../bindings/MapperCompletions";
+import type { MapperInput } from "../bindings/MapperInput";
+import type { MapperPreview } from "../bindings/MapperPreview";
+import type { MapperStatement } from "../bindings/MapperStatement";
 import type { MapperTables } from "../bindings/MapperTables";
 import type { MavenDefaults } from "../bindings/MavenDefaults";
 import type { MavenRequest } from "../bindings/MavenRequest";
@@ -106,10 +114,14 @@ import type { Profile } from "../bindings/Profile";
 import type { ProjectSettings } from "../bindings/ProjectSettings";
 import type { ProjectTools } from "../bindings/ProjectTools";
 import type { ProjectStatus } from "../bindings/ProjectStatus";
+import type { RefactorPreview } from "../bindings/RefactorPreview";
+import type { RefactorTarget } from "../bindings/RefactorTarget";
+import type { RevisionRequest } from "../bindings/RevisionRequest";
 import type { RenamePlan } from "../bindings/RenamePlan";
 import type { RenameStart } from "../bindings/RenameStart";
 import type { RowsRequest } from "../bindings/RowsRequest";
 import type { RunInfo } from "../bindings/RunInfo";
+import type { RunMarkers } from "../bindings/RunMarkers";
 import type { RunConfiguration } from "../bindings/RunConfiguration";
 import type { RunTarget } from "../bindings/RunTarget";
 import type { RunText } from "../bindings/RunText";
@@ -138,6 +150,8 @@ import type { TestComparison } from "../bindings/TestComparison";
 import type { TestMark } from "../bindings/TestMark";
 import type { TestRequest } from "../bindings/TestRequest";
 import type { TestTree } from "../bindings/TestTree";
+import type { HistoryPreview } from "../bindings/HistoryPreview";
+import type { Revision } from "../bindings/Revision";
 import type { TextFile } from "../bindings/TextFile";
 import type { TextMatches } from "../bindings/TextMatches";
 import type { TextQuery } from "../bindings/TextQuery";
@@ -178,6 +192,9 @@ export interface Methods {
   "settings.plugin": [{ plugin: Plugin; enabled: boolean }, Settings];
   "settings.agents": [{ agents: AgentSettings }, Settings];
   "settings.editor": [{ editor: EditorSettings }, Settings];
+  "settings.keymap": [{ keymap: Settings["keymap"] }, Settings];
+  "settings.templates": [{ templates: Settings["templates"] }, Settings];
+  "java.templates": [{}, Settings["templates"]];
   "settings.maven": [{ maven: MavenSettings }, Settings];
   "settings.gradle": [{ gradle: GradleSettings }, Settings];
   "settings.forgetRecent": [{ path: string }, Settings];
@@ -188,6 +205,7 @@ export interface Methods {
   "project.open": [{ path: string }, ProjectStatus];
   "project.close": [P, null];
   "project.status": [P, ProjectStatus];
+  "project.resume": [P & { paths: string[] }, TextFile[]];
   "project.reload": [P, null];
   "project.settings": [P, ProjectSettings];
   "project.configure": [P & ProjectTools, null];
@@ -198,6 +216,10 @@ export interface Methods {
   "fs.create": [P & { path: string; what: NewEntry; text?: string }, null];
   "fs.rename": [P & { path: string; to: string }, null];
   "fs.delete": [P & { path: string }, null];
+  "history.list": [P, Revision[]];
+  "history.preview": [P & { id: string }, HistoryPreview];
+  "history.restore": [P & { id: string; version: string | null }, string];
+  "history.clear": [P & { confirmed: true }, null];
   "search.everywhere": [P & { query: string; scope: SearchScope; includeLibraries?: boolean }, Hit[]];
   "project.graph": [P, ClassGraph];
   "search.text": [P & TextQuery, TextMatches];
@@ -238,6 +260,9 @@ export interface Methods {
   "java.surround": [P & Selection & { with: Surrounding }, CodeChange];
   "config.complete": [P & Cursor, ConfigCompletions];
   "config.problems": [P & Cursor, ConfigProblem[]];
+  /** Optional editor text shadows the current Java file without saving it. */
+  "spring.inspect": [P & SpringQuery, SpringReport];
+  "spring.request": [P & { request: SpringRequest }, SpringResponse];
   /** The resource bundle a `.properties` file belongs to, if there is one. */
   "bundle.read": [P & { path: string }, Bundle | null];
   /** Sets a value in the file of a locale, or removes it from there with `null`. */
@@ -246,6 +271,10 @@ export interface Methods {
   /** Removes a key from every file of the bundle. */
   "bundle.remove": [P & { path: string; key: string }, Bundle];
   /** Finds all places first. The answer has an id for the next two calls. */
+  "refactor.inspect": [P & Cursor, RefactorTarget];
+  "refactor.preview": [P & Cursor & { request: RevisionRequest }, RefactorPreview];
+  "refactor.apply": [P & Cursor & { request: RevisionRequest; token: string }, Done];
+  "refactor.unused": [P & { path: string | null }, Location[]];
   "rename.start": [P & Cursor, RenameStart];
   "rename.plan": [P & Renaming, RenamePlan];
   "rename.apply": [P & Renaming, Done];
@@ -262,9 +291,12 @@ export interface Methods {
   "gradle.tools": [P, GradleTools];
   "build.run": [P & { path: string | null }, BuildReport];
   "run.targets": [P, RunTarget[]];
+  /** Main methods, tests and optional Spring endpoints for the editor gutter. */
+  "run.markers": [P & { path: string; text: string }, RunMarkers];
   "run.java": [P & { mainClass: string; debug?: boolean }, RunInfo];
   "run.maven": [P & MavenRequest, RunInfo];
   "run.gradle": [P & GradleRequest, RunInfo];
+  "run.repeatBuild": [P & Run, RunInfo];
   "run.list": [P, RunInfo[]];
   /** `node`: only what this test and those inside of it have printed. */
   "run.output": [Run & { node?: number }, RunText];
@@ -273,9 +305,10 @@ export interface Methods {
   "run.forget": [Run, null];
   "run.configurations": [P, Configurations];
   "run.configure": [P & { list: RunConfiguration[]; selected: string | null }, Configurations];
-  "run.select": [P & ({ id: string | null } | { mainClass: string }), Configurations];
+  "run.select": [P & ({ id: string | null } | { mainClass: string; path?: string }), Configurations];
   "run.start": [P & { id: string; debug?: boolean }, RunInfo];
   "tests.marks": [P & { path: string; text: string }, TestMark[]];
+  "tests.related": [P & { selection: TestRequest[] }, RunInfo];
   "tests.run": [P & TestRequest & { debug?: boolean }, RunInfo];
   "tests.again": [P & Run & { what: Again; debug?: boolean }, RunInfo];
   "tests.tree": [P & Run, TestTree];
@@ -382,14 +415,23 @@ export interface Methods {
   "database.copy": [P & CopyRequest, string];
   "database.entityDefaults": [Source & { table: string }, EntityDefaults];
   "database.entity": [P & EntityRequest, EntityDraft];
+  "database.entityFiles": [P & EntityRequest, EntityDraft[]];
+  "database.createEntityFiles": [P & EntityRequest & { expected: EntityDraft[] }, Done];
   /** Where the tables of a mapper are known from. It never connects to anything. */
   "mapper.tables": [P & { path: string; text: string }, MapperTables];
   /** What fits the SQL or an attribute at a place in a mapper, or a statement in an annotation. */
   "mapper.complete": [P & Cursor, MapperCompletions];
   "mapper.meaning": [P & Cursor, SqlMeaning | null];
+  "mapper.inspect": [P & Cursor & { includeXml?: boolean }, MapperStatement[]];
+  "mapper.preview": [P & Cursor & MapperInput & { source?: string }, MapperPreview | null];
   "activity.clients": [P, AgentPrograms];
-  "activity.start": [P & { kind: ActivityKind }, Activity];
+  /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings. */
+  "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean }, Activity];
   "activity.status": [P, Activity | null];
+  "activity.reviewed": [Session & { path: string; revision: number; reviewed: boolean }, null];
+  "activity.decide": [Session & { revision: number; path?: string; hunk?: number; keep: boolean }, Activity];
+  "activity.lines": [Session & { path: string; revision: number; version: string }, ReviewHunk[]];
+  "activity.impact": [Session & { revision: number }, Impact];
   "activity.diff": [Session & { path: string }, ActivityDiff];
   "activity.share": [Session & { location: SharedLocation | null }, Activity];
   "activity.stop": [Session, Activity];
@@ -455,7 +497,7 @@ export async function call<M extends Method>(method: M, params: Methods[M][0]): 
   }
 }
 
-/** Connects to the host's events. Call it once, before the first method. */
+/** Connects to the host's events. Connect once before any operation that can emit events. */
 export async function connect(): Promise<void> {
   if (inDesktopApp) {
     const channel = new Channel<Event>();

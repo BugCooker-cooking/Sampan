@@ -1,0 +1,72 @@
+/* Settings: the sections on the left, the chosen one on the right. */
+.settings { display: grid; grid-template-columns: 196px minmax(0, 1fr); height: min(600px, 84vh - 112px); margin: 0 -22px -4px; border: solid var(--border); border-width: 1px 0; }
+.settings nav { display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 12px 8px; overflow: auto; border-right: 1px solid var(--border); background: var(--panel); }
+.settings nav button { display: flex; align-items: center; gap: 9px; height: 31px; padding: 0 9px; border-radius: 8px; color: var(--text); text-align: left; }
+.settings nav button:hover { background: var(--hover); }
+.settings nav button.active { background: var(--selected); color: var(--accent); font-weight: 550; }
+.settings nav button svg { flex: none; color: var(--muted); }
+.settings nav button.active svg { color: var(--accent); }
+.settings nav button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings nav small { color: var(--faint); font-size: 11px; }
+.settings-search { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--editor); color: var(--faint); }
+.settings-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2.5px var(--ring); }
+.settings-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
+.settings-page { min-height: 0; overflow: auto; padding: 16px 24px 22px; }
+.settings-page h2 { margin-bottom: 16px; font-size: 15px; font-weight: 600; }
+.settings-page > .empty { padding: 4px 0; }
+.settings-rows .form-row > select { justify-self: start; width: auto; min-width: 260px; max-width: 100%; }
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: min(100%, 416px); min-width: 0; }
+.theme-choice { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 4px; border-radius: 10px; color: var(--muted); font-size: 12px; }
+.theme-choice:hover { color: var(--text); }
+.theme-choice:focus-visible { outline: none; background: var(--selected); }
+.theme-choice.active { color: var(--accent); font-weight: 600; }
+.theme-picture { position: relative; display: block; width: 100%; height: 80px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 8px; }
+.theme-choice:hover .theme-picture { border-color: var(--faint); }
+.theme-choice.active .theme-picture { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+/* A miniature of the workbench uses the same two palettes as the editor. */
+.mini { position: absolute; inset: 0; background: var(--editor); }
+.theme-picture.system .mini.dark { clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%); }
+.mini::before {
+  content: ""; position: absolute; top: 0; right: 0; left: 0; height: 13px; border-bottom: 1px solid var(--border);
+  background: radial-gradient(circle at 7px 50%, var(--accent) 2px, transparent 2.5px),
+              radial-gradient(circle at calc(100% - 8px) 50%, var(--good) 2px, transparent 2.5px),
+              linear-gradient(var(--raised), var(--raised)) center / 37% 5px no-repeat var(--chrome);
+}
+.mini::after {
+  content: ""; position: absolute; top: 14px; bottom: 0; left: 0; width: 25%; border-right: 1px solid var(--border);
+  background: linear-gradient(var(--selected), var(--selected)) 50% 7px / 80% 7px no-repeat,
+              repeating-linear-gradient(to bottom, var(--border-strong) 0 2px, transparent 2px 7px) 50% 18px / 60% 20px no-repeat var(--panel);
+}
+.mini i { position: absolute; left: 33%; height: 4px; border-radius: 2px; opacity: 0.85; }
+.mini i:nth-child(1) { top: 23px; width: 35%; background: var(--code-keyword); }
+.mini i:nth-child(2) { top: 33px; left: 41%; width: 47%; background: var(--code-type); }
+.mini i:nth-child(3) { top: 43px; left: 41%; width: 31%; background: var(--code-function); }
+.mini i:nth-child(4) { top: 53px; left: 48%; width: 29%; background: var(--code-string); }
+.mini i:nth-child(5) { top: 63px; width: 12%; background: var(--code-comment); }
+.settings-check { display: flex; align-items: baseline; gap: 9px; margin: 0 0 10px 144px; }
+/* Without names beside them, there is nothing to line up with. */
+.settings-rows:not(:has(.form-row)) .settings-check { margin-left: 0; }
+.settings-check input { accent-color: var(--accent); }
+.settings-check small { display: block; margin-top: 2px; color: var(--faint); font-size: 11.5px; }
+.settings-preview-box { margin-top: 16px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+.settings-preview-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: 12px; }
+.sample-title { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 550; }
+.sample-title span { color: var(--muted); font-weight: 400; }
+.settings-preview .cm-editor { max-height: 300px; }
+.settings-preview .cm-content { padding: 10px 8px; }
+.settings-preview.wraps .cm-content { flex-shrink: 1; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+.settings-restore { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--accent); font-size: 12px; }
+.settings-restore:hover:not(:disabled) { background: var(--hover); }
+.settings-restore:disabled { color: var(--faint); cursor: default; }
+.settings-note { margin: -8px 0 12px; color: var(--muted); font-size: 12px; }
+.keymap-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 2px; border-bottom: 1px solid var(--border); }
+.keymap-row:last-child { border-bottom: 0; }
+.reset-keys { margin: 0 0 6px; }
+.key-edit { padding: 4px 8px; border-radius: 5px; color: var(--muted); font-size: 12px; }
+.key-edit:hover, .key-edit:focus-visible { background: var(--over); }
+.key-edit.custom kbd { color: var(--accent); }
+.keymap-row.recording { flex-wrap: wrap; gap: 8px; }
+.record-key { flex: 1; min-width: min(230px, 100%); display: grid; gap: 8px; }
+.key-capture { padding: 8px; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); background: var(--well); }
+.record-key small { color: var(--bad); white-space: normal; }
+.record-key .tools { justify-content: end; flex-wrap: wrap; gap: 8px; }

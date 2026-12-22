@@ -1,16 +1,19 @@
 // Configure a local, inert test program. Opening the settings must never
 // execute it. No installed CLI, account, or remote model is needed.
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-async function preset() {
+async function preset(edit) {
   const { default: assert } = await import("node:assert/strict");
-  const { writeFileSync } = await import("node:fs");
+  const { readFileSync, realpathSync, renameSync, writeFileSync } = await import("node:fs");
   const { SAMPAN_AGENT_URL: base, SAMPAN_MCP_URL: url, SAMPAN_AGENT_TOKEN: token } = process.env;
-  const [flag, config] = process.argv.slice(2);
+  const [flag, config, ...options] = process.argv.slice(2);
+  assert.equal(realpathSync(process.env.PWD), realpathSync(process.cwd()));
   assert.ok(!config.includes(token));
   const name = flag === "-c" ? "codex" : "claude";
+  const mode = options.length ? "edit" : "inherit";
+  if (mode === "edit") assert.deepEqual(options, name === "codex" ? ["--sandbox", "workspace-write"] : ["--permission-mode", "default"]);
   if (name === "codex") {
     assert.equal(config, 'mcp_servers.sampan={url="' + url + '",bearer_token_env_var="SAMPAN_AGENT_TOKEN"}');
   } else {
@@ -21,13 +24,17 @@ async function preset() {
   }
   const response = await fetch(base + "/progress", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-    body: JSON.stringify({ message: name + " local test", step: 1, total: 1 }),
+    body: JSON.stringify({ message: name + " " + mode + " test", step: 1, total: 1 }),
   });
   assert.ok(response.ok);
-  writeFileSync(name + ".txt", name + " edit\n");
+  // An existing file replaced atomically, as many editors and CLIs save it.
+  const { path, before, after } = edit ?? { path: name + ".txt", before: "before\n", after: name + " " + mode + "\n" };
+  assert.equal(readFileSync(path, "utf8"), before);
+  writeFileSync(path + ".tmp", after);
+  renameSync(path + ".tmp", path);
 }
 
-export default async function agentSettings({ app, page, check, file }) {
+export default async function agentSettings({ app, page, check, file, openFile }) {
   const tool = page.locator(".tool-strip [aria-label=改动跟踪]");
   const panel = page.locator(".activity");
   const settings = () => page.locator(".tool-strip [aria-label=插件]").click();
@@ -40,7 +47,12 @@ export default async function agentSettings({ app, page, check, file }) {
     await field.fill(path);
     await Promise.all([save("settings.agents"), field.press("Enter")]);
   };
-  writeFileSync(script, "#!/usr/bin/env node\nawait (" + preset.toString() + ")();", { mode: 0o755 });
+  const program = (edit = null) => writeFileSync(script,
+    "#!/usr/bin/env node\nawait (" + preset.toString() + ")(" + JSON.stringify(edit) + ");", { mode: 0o755 });
+  program();
+  const path = "app/src/main/java/shop/app/CliDemo.java";
+  const before = "package shop.app;\r\npublic class CliDemo {}\r\n";
+  writeFileSync(file(path), before);
   if (process.platform === "win32") writeFileSync(command, '@echo off\r\nnode "%~dp0test agent.mjs" %*\r\n');
   await check("checks paths without executing anything and never launches a project program", async () => {
     await app.open();
@@ -49,8 +61,21 @@ export default async function agentSettings({ app, page, check, file }) {
     await panel.getByRole("button", { name: "Agent 命令行设置" }).click();
     const local = file("untrusted");
     writeFileSync(local, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    await setPath("Codex", local);
-    await page.locator(".settings .hint", { hasText: "找不到可执行文件" }).first().waitFor();
+    // Let React commit the optimistic edit before the server sees it. A
+    // lookup racing ahead of the save would keep reporting the old path.
+    const holdSave = async (route) => {
+      if (route.request().postDataJSON().method === "settings.agents") {
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      }
+      await route.continue();
+    };
+    await page.route("**/api/call", holdSave);
+    try {
+      await setPath("Codex", local);
+      await page.locator(".settings .hint", { hasText: "找不到可执行文件" }).first().waitFor();
+    } finally {
+      await page.unroute("**/api/call", holdSave);
+    }
     await page.keyboard.press("Escape");
     await panel.locator("[data-launch=codex]", { hasText: "未找到命令" }).click();
     await setPath("Codex", command);
@@ -62,15 +87,21 @@ export default async function agentSettings({ app, page, check, file }) {
     await page.keyboard.press("Escape");
     await page.waitForFunction((path) => document.querySelector("[data-launch=codex]")?.title === path, command);
   });
-  for (const name of ["codex", "claude"]) {
-    await check("passes the temporary configuration to " + name + " as a single argument", async () => {
+  for (const [name, mode] of [["codex", "edit"], ["claude", "edit"], ["codex", "inherit"], ["claude", "inherit"]]) {
+    await check("passes the MCP configuration and " + mode + " options to " + name + " in the project directory", async () => {
+      const choice = panel.getByRole("radio", { name: mode === "edit" ? "编辑项目" : "沿用 CLI 设置" });
+      if (name === "codex" && mode === "inherit") await choice.click();
+      assert.equal(await choice.getAttribute("aria-checked"), "true");
+      writeFileSync(file(name + ".txt"), "before\n");
       await panel.locator("[data-launch=" + name + "]").click();
-      await panel.getByText(name + " local test").waitFor();
+      await panel.getByText(name + " " + mode + " test").waitFor();
       await panel.getByText("跟踪已结束").waitFor();
       await panel.getByText(name + ".txt").waitFor();
+      assert.equal(readFileSync(file(name + ".txt"), "utf8"), name + " " + mode + "\n");
+      assert.equal(await panel.locator(".activity-review").count(), 1);
       assert.equal(await page.locator(".tab").count(), 0);
       await panel.locator(".activity-review").click();
-      await page.locator(".diff .cm-changedLine", { hasText: name + " edit" }).waitFor();
+      await page.locator(".diff .cm-changedLine", { hasText: name + " " + mode }).waitFor();
       await panel.locator(".activity-restart button").click();
       await panel.locator("[data-launch=shell]").waitFor();
     });
@@ -96,5 +127,32 @@ export default async function agentSettings({ app, page, check, file }) {
     await tool.click();
     await panel.locator("[data-launch=watch]").waitFor();
     assert.equal(await page.locator(".tab").count(), 0);
+  });
+  await check("runs a main added to the active file by the CLI and removes it after review undo", async () => {
+    const after = before.replace("{}", '{\r\n  public static void main(String[] args) { System.out.println("CLI main"); }\r\n}');
+    program({ path, before, after });
+    await openFile("CliDemo.java");
+    const chooser = page.locator(".run-box .chooser");
+    const idle = () => chooser.getByText("选择运行配置").waitFor();
+    await idle();
+    await panel.getByRole("radio", { name: "编辑项目" }).click();
+    await panel.locator("[data-launch=codex]").click();
+    await panel.getByText("codex edit test").waitFor();
+    await panel.getByText("跟踪已结束").waitFor();
+    await chooser.getByText("CliDemo", { exact: true }).waitFor();
+    assert.equal(readFileSync(file(path), "utf8"), after);
+    await page.locator(".run-box .run-button").first().click();
+    await page.locator(".console", { hasText: "CLI main" }).waitFor();
+    await panel.locator(".activity-review", { hasText: "CliDemo.java" }).click();
+    await page.locator(".diff .cm-changedLine", { hasText: "CLI main" }).waitFor();
+    await idle();
+    const undo = "撤销文件改动";
+    await page.locator(".review-actions").getByText(undo, { exact: true }).click();
+    await page.locator(".modal").getByRole("button", { name: undo, exact: true }).click();
+    await panel.locator(".activity-file").waitFor({ state: "hidden" });
+    await page.locator(".tabs .tab-title", { hasText: "CliDemo.java" }).first().click();
+    await page.locator(".editor .cm-content", { hasText: "public class CliDemo {}" }).waitFor();
+    await idle();
+    assert.equal(readFileSync(file(path), "utf8"), before);
   });
 }

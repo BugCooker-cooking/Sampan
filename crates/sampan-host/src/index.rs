@@ -168,17 +168,22 @@ impl Index {
     }
 }
 
-/// Whether a class can be started.
+/// Use the same overload for discovery and the button next to its declaration.
+pub(crate) fn main_method(decl: &TypeDecl) -> Option<&Member> {
+    if decl.kind == TypeKind::Annotation {
+        return None;
+    }
+    decl.members.iter().find(|m| {
+        m.name == "main"
+            && m.kind == MemberKind::Method
+            && m.flags.contains(Flags::PUBLIC | Flags::STATIC)
+            && m.ty.name == "void"
+            && matches!(&m.params[..], [p] if p.ty.dims == 1 && matches!(p.ty.name.as_str(), "String" | "java.lang.String"))
+    })
+}
+
 pub fn has_main(decl: &TypeDecl) -> bool {
-    decl.kind != TypeKind::Annotation
-        && decl.members.iter().any(|m| {
-            let string_array = |p: &sampan_java::decl::Param| p.ty.name.ends_with("String") && p.ty.dims == 1;
-            m.name == "main"
-                && m.kind == MemberKind::Method
-                && m.is_static()
-                && m.params.len() == 1
-                && m.params.iter().all(string_array)
-        })
+    main_method(decl).is_some()
 }
 
 /// It only chooses a picture, so the names in the file are enough to go by.

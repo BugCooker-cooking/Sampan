@@ -1,9 +1,10 @@
 // Open files: loading, saving, switching and the way back.
 
 import { diff } from "@codemirror/merge";
-import { forceParsing } from "@codemirror/language";
+import { foldEffect, foldedRanges, forceParsing } from "@codemirror/language";
 import { EditorSelection, EditorState, type Extension, type Text, Transaction, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import type { ReviewHunk } from "../bindings/ReviewHunk";
 import type { ActivityRoute } from "../bindings/ActivityRoute";
 import type { Done } from "../bindings/Done";
 import type { Location } from "../bindings/Location";
@@ -31,6 +32,7 @@ interface SnapshotTexts {
   before: string;
   after: string;
   routes?: ActivityRoute[];
+  hunks?: ReviewHunk[];
   merge?: MergeProposal;
 }
 
@@ -45,7 +47,9 @@ interface Kept {
   /** The read-only left side of a snapshot. Kept out of tab IDs and history. */
   original?: string;
   routes?: ActivityRoute[];
+  hunks?: ReviewHunk[];
   scroll?: StateEffect<unknown>;
+  position?: [number, number];
   language: Extension;
   /** Not a text, or too long. There is only something to say about it. */
   unreadable?: boolean;
@@ -65,6 +69,8 @@ let main: EditorView | null = null;
 /** The editor that shows the active tab: that one, or one of a comparison. */
 let view: EditorView | null = null;
 let shown: string | null = null;
+let side: { id: string; view: EditorView } | null = null;
+const liveView = (id: string) => id === shown ? view : id === side?.id ? side.view : get().split?.first === id ? main : null;
 /** Whether an editor that comes a moment later should get the focus. */
 let eager = false;
 
@@ -82,8 +88,63 @@ export function attach(editor: EditorView): void {
   if (active) show(active);
 }
 
+/** A file has a single state and at most one mounted CodeMirror instance. */
+export const canSplit = (tab: Tab) => !tab.table && !tab.comparison && !tab.bundle && !tab.libraryType && !/\.sql$/i.test(tab.path);
+
+export function splitTab(second: string, axis: "right" | "down", preferred?: string, active = second) {
+  const { tabs, recentTabs, split } = get();
+  const normal = (id: string) => tabs.some((tab) => tab.id === id && canSplit(tab));
+  const first = [preferred, split?.first, ...recentTabs, ...tabs.map((tab) => tab.id)]
+    .find((id): id is string => !!id && id !== second && normal(id));
+  if (!first || !normal(second)) return;
+  if (split && split.first === first && split.second === second) {
+    set({ split: { first, second, axis } });
+    activate(active);
+    return;
+  }
+  unsplit(true);
+  keepTab(first);
+  keepTab(second);
+  activate(first, true);
+  set({ split: { first, second, axis } });
+  requestAnimationFrame(() => {
+    if (get().split?.second === second && get().active === first && active === second) activate(second);
+  });
+}
+
+function releaseSide() {
+  if (!side) return;
+  stashView(side.id, side.view);
+  if (view === side.view) [view, shown] = [null, null];
+  side = null;
+}
+
+export function unsplit(calm = false) {
+  const { split } = get();
+  if (!split) return;
+  // Disk changes update the mounted editor even when the other pane has focus.
+  if (main) stashView(split.first, main);
+  releaseSide();
+  set({ split: null });
+  const active = get().active;
+  if (active) show(active, calm);
+}
+
+export function attachSide(id: string, other: EditorView) {
+  const entry = states.get(id);
+  if (!entry) return () => {};
+  side = { id, view: other };
+  other.setState(entry.state);
+  if (entry.scroll) other.dispatch({ effects: entry.scroll });
+  else if (entry.position) restoreScroll(other, entry.position);
+  if (get().active === id) show(id, true);
+  return () => { if (side?.view === other) releaseSide(); };
+}
+
 export const detach = () => {
-  stash();
+  const { split } = get();
+  if (main && split) stashView(split.first, main);
+  else stash();
   [main, view, shown] = [null, null, null];
 };
 
@@ -129,9 +190,11 @@ function focusSoon(gently = false): void {
 export function closeDialog(): void {
   // Keys pressed right after belong to the editor, not to the page in between.
   const focused = document.activeElement;
-  if (focused?.closest(".overlay, .popover") && !view?.dom.contains(focused)) {
+  // Disabling a submit button while the host writes can move focus to
+  // <body>. Restore it synchronously so even the first keystroke is handled.
+  if (!focused || focused === document.body || (focused.closest(".overlay, .popover") && !view?.dom.contains(focused))) {
     if (rows?.isConnected) rows.focus({ preventScroll: true });
-    else view?.focus();
+    else if (!get().tool) view?.focus();
   }
   set({ dialog: null });
   focusSoon(true);
@@ -143,27 +206,54 @@ export function activeTab(): Tab | undefined {
 }
 
 /** The text of a tab as it is now, saved or not. */
-export const docOf = (id: string): Text | undefined => (id === shown ? view?.state : states.get(id)?.state)?.doc;
+export const docOf = (id: string): Text | undefined => (liveView(id)?.state ?? states.get(id)?.state)?.doc;
 export const textOf = (id: string): string | undefined => docOf(id)?.toString();
 
 /** Changes what is shown beside the text of a tab, whether one sees it now or not. */
 export function tell(id: string, ...effects: StateEffect<unknown>[]): void {
   const entry = states.get(id);
-  if (id === shown && view) view.dispatch({ effects });
+  const live = liveView(id);
+  if (live) live.dispatch({ effects });
   else if (entry) states.set(id, { ...entry, state: entry.state.update({ effects }).state });
 }
 
+function stashView(id: string, live: EditorView) {
+  const known = states.get(id);
+  if (!known) return;
+  states.set(id, { ...known, state: live.state, scroll: live === main || live === side?.view ? live.scrollSnapshot() : undefined, position: [live.scrollDOM.scrollTop, live.scrollDOM.scrollLeft] });
+}
+
 function stash(): void {
-  const known = shown && states.get(shown);
-  if (!view || !shown || !known) return;
-  states.set(shown, { ...known, state: view.state, scroll: view === main ? view.scrollSnapshot() : undefined });
+  if (view && shown) stashView(shown, view);
 }
 
 function show(id: string, calm = false): void {
-  const next = states.get(id);
   const tab = get().tabs.find((other) => other.id === id);
-  if ((!next && !tab?.table) || shown === id) return;
+  if (!tab || shown === id) return;
   stash();
+  const split = get().split;
+  if (split) {
+    if (split.second === id && side?.id === id) {
+      [view, shown] = [side.view, id];
+      followCursor(view.state);
+      if (!calm) focusSoon();
+      return;
+    }
+    if (split.first === id && main) {
+      [view, shown] = [main, id];
+      followCursor(main.state);
+      if (!calm) focusSoon();
+      return;
+    }
+    if (main && get().tabs.some((other) => other.id === split.first)) stashView(split.first, main);
+    if (canSplit(tab) && split.second !== id) set({ split: { ...split, first: id } });
+    else {
+      releaseSide();
+      set({ split: null });
+    }
+  }
+  const next = states.get(id);
+  if (!next && !tab.table) return;
   [view, shown] = [null, null];
   if (tab?.comparison) {
     eager = !calm;
@@ -174,6 +264,7 @@ function show(id: string, calm = false): void {
   main.setState(next.state);
   followCursor(next.state);
   if (next.scroll) main.dispatch({ effects: next.scroll });
+  else if (next.position) restoreScroll(main, next.position);
   if (!calm) focusSoon();
 }
 
@@ -185,6 +276,66 @@ export function activate(id: string, calm = false): void {
     set((s) => ({ active: id, recentTabs: [id, ...s.recentTabs.filter((x) => x !== id)] }));
   }
   show(id, calm);
+}
+
+function restoreScroll(editor: EditorView, [top, left]: [number, number]) {
+  const doc = editor.state.doc;
+  editor.requestMeasure({
+    read: () => editor.state.doc === doc,
+    write: (ok) => { if (ok) editor.scrollDOM.scrollTo(left, top); },
+  });
+}
+
+interface SavedTab {
+  path: string;
+  version: string;
+  anchor: number;
+  head: number;
+  scroll: [number, number];
+  folds: [number, number][];
+}
+
+export function rememberTab(tab: Tab): SavedTab | null {
+  const entry = states.get(tab.id);
+  if (!entry || tab.libraryType || tab.comparison || tab.table || tab.preview || tab.trouble || tab.dirty || entry.unreadable) return null;
+  const live = liveView(tab.id);
+  const state = live?.state ?? entry.state;
+  const { anchor, head } = state.selection.main;
+  const folds: SavedTab["folds"] = [];
+  foldedRanges(state).between(0, state.doc.length, (from, to) => { if (folds.length < 128) folds.push([from, to]); });
+  const scroll: SavedTab["scroll"] = live ? [live.scrollDOM.scrollTop, live.scrollDOM.scrollLeft] : entry.position ?? [0, 0];
+  return { path: tab.path, version: tab.version, anchor, head, scroll, folds };
+}
+
+/** Restore tabs in one update. A real user action during loading takes precedence. */
+export async function resumeTabs(project: number, tabs: SavedTab[], active: string | null, recent: string[]) {
+  const first = tabs.find((tab) => tab.path === active);
+  const paths = (first ? [first, ...tabs.filter((tab) => tab !== first)] : tabs).map((tab) => tab.path);
+  const files = await call("project.resume", { project, paths });
+  if (projectId() !== project || get().tabs.length) return;
+  const loaded = await Promise.all(files.map(async (file) => {
+    const tab = { ...factsOf(file), id: file.path, path: file.path, title: baseName(file.path), dirty: false, noSource: false, trouble: null, comparison: null, preview: false, libraryType: null };
+    const prepared = prepare(tab, file.text, await languageFor(file.path, null));
+    const saved = tabs.find((s) => s.path === file.path)!;
+    const entry = prepared.kept;
+    const end = entry.state.doc.length;
+    const clamp = (p: number) => Number.isSafeInteger(p) ? Math.max(0, Math.min(p, end)) : 0;
+    const same = saved.version === file.version;
+    const folds = same && Array.isArray(saved.folds) ? saved.folds.slice(0, 128).flatMap((range) => {
+      if (!Array.isArray(range)) return [];
+      const from = clamp(range[0]), to = clamp(range[1]);
+      return to > from ? [foldEffect.of({ from, to })] : [];
+    }) : [];
+    entry.state = entry.state.update({ selection: { anchor: clamp(saved.anchor), head: clamp(saved.head) }, effects: folds }).state;
+    if (Array.isArray(saved.scroll) && saved.scroll.length === 2 && saved.scroll.every(Number.isFinite)) entry.position = saved.scroll;
+    return prepared;
+  }));
+  if (project !== projectId() || get().tabs.length || !loaded.length) return;
+  for (const { tab, kept } of loaded) states.set(tab.id, kept);
+  const order = tabs.map((s) => s.path);
+  const sorted = loaded.map((l) => l.tab).sort((a, b) => order.indexOf(a.path) - order.indexOf(b.path));
+  set({ tabs: sorted, recentTabs: recent.filter((id) => states.has(id)) });
+  activate(loaded[0]!.tab.id, true);
 }
 
 // ---- opening -----------------------------------------------------------
@@ -333,6 +484,7 @@ async function loadComparison(id: string, comparison: Comparison, path: string, 
     const loaded = prepare(tab, texts.after, language);
     loaded.kept.original = texts.before;
     loaded.kept.routes = texts.routes;
+    loaded.kept.hunks = texts.hunks;
     loaded.kept.merge = texts.merge;
     return loaded;
   }
@@ -412,6 +564,8 @@ export async function close(id: string): Promise<boolean> {
 }
 
 function forget(id: string, calm = false): void {
+  const split = get().split;
+  if (split && (id === split.first || id === split.second)) unsplit(true);
   reading.delete(id);
   clearTimeout(timers.get(id));
   timers.delete(id);
@@ -431,6 +585,7 @@ function forget(id: string, calm = false): void {
 }
 
 export function closeAll(): void {
+  side = null;
   comparing++;
   timers.forEach(clearTimeout);
   timers.clear();
@@ -455,6 +610,21 @@ export function changed(id: string): void {
 
 export const saveAll = () => Promise.all(get().tabs.filter((tab) => tab.dirty).map((tab) => save(tab.id)));
 
+/** An agent or a build must see the same sources the user is editing. */
+export async function saveBeforeLaunch(project: number): Promise<boolean> {
+  await saveAll();
+  if (project !== projectId()) return false;
+  const unsaved = get().tabs.find((tab) => tab.dirty);
+  if (!unsaved) return true;
+  toast(t("editor.cannotClose", { name: unsaved.title }), true, {
+    label: t("git.openFile"),
+    run: () => {
+      if (project === projectId() && get().tabs.some((tab) => tab.id === unsaved.id)) activate(unsaved.id);
+    },
+  });
+  return false;
+}
+
 export async function save(id: string, force = false): Promise<void> {
   clearTimeout(timers.get(id));
   while (saving.has(id)) await saving.get(id);
@@ -468,11 +638,11 @@ export async function save(id: string, force = false): Promise<void> {
 async function write(tab: Tab, force: boolean): Promise<void> {
   const project = projectId();
   reading.delete(tab.id);
-  const state = tab.id === shown ? view?.state : states.get(tab.id)?.state;
+  const state = liveView(tab.id)?.state ?? states.get(tab.id)?.state;
   if (!state) return;
   const typed = state.doc.toString();
   // Not while a word is being put together, which a change would break.
-  const escape = states.get(tab.id)?.escapes && !(tab.id === shown && view?.composing);
+  const escape = states.get(tab.id)?.escapes && !liveView(tab.id)?.composing;
   const text = escape ? escapeTyped(typed) : typed;
   try {
     const createOnly = force && tab.trouble === "deleted";
@@ -524,7 +694,17 @@ export async function rewrite(job: () => Promise<Done>): Promise<Done> {
   try {
     const done = await job();
     for (const [from, to] of done.moves) await renamed(from, to);
-    await refreshAll(done.files, true);
+    // A grouped undo or a safe delete can remove open files. Close clean tabs
+    // before queued file notifications arrive. Keep edits typed during the job.
+    const removed = new Set(done.removed);
+    if (removed.size > 0) {
+      for (const tab of get().tabs) {
+        if (!isOnDisk(tab) || !removed.has(tab.path)) continue;
+        if (tab.dirty || saving.has(tab.id)) changeTab(tab.id, { trouble: "deleted" });
+        else forget(tab.id, true);
+      }
+    }
+    await refreshAll(done.files.filter((path) => !removed.has(path)), true);
     return done;
   } finally {
     rewriting = null;
@@ -585,26 +765,29 @@ async function refresh(id: string, apart = false): Promise<void> {
  * change `apart` is undone in another way, and is no part of that history.
  */
 function take(id: string, file: TextFile, apart = false): void {
-  if (file.text !== textOf(id)) replaceText(id, file.text, !apart);
+  const changed = file.text !== textOf(id);
+  if (changed) replaceText(id, file.text, !apart);
   const entry = states.get(id);
   if (entry) states.set(id, { ...entry, base: docOf(id), diskVersion: undefined, comparedVersion: undefined, escapes: writtenEscaped(file.path, file.text) });
-  changeTab(id, { ...factsOf(file), dirty: false, trouble: null });
+  // An inactive tab has no live view to recompute its entry points yet.
+  changeTab(id, { ...factsOf(file), dirty: false, trouble: null, ...(changed && { runTargets: undefined }) });
 }
 
 /** Replaces only what differs, as if the file had been changed on disk. */
 function replaceText(id: string, text: string, remember: boolean): void {
   const entry = states.get(id);
-  const state = id === shown && view ? view.state : entry?.state;
+  const live = liveView(id);
+  const state = live?.state ?? entry?.state;
   if (!state) return;
   const changes = diff(state.doc.toString(), text, { scanLimit: 400, timeout: 60 }).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: text.slice(fromB, toB) }));
   const change = { changes, annotations: [fromDisk, Transaction.userEvent.of("reload"), Transaction.addToHistory.of(remember)] };
-  if (id === shown && view) view.dispatch(change);
+  if (live) live.dispatch(change);
   else if (entry) states.set(id, { ...entry, state: state.update(change).state });
 }
 
 /** Shows the resource bundle of a file in place of its text, or the text again. */
 export async function showBundle(id: string, on: boolean): Promise<void> {
-  if (on) await save(id);
+  if (on) { unsplit(true); await save(id); }
   changeTab(id, { bundle: on });
   if (get().active !== id) return;
   if (on) {
@@ -702,6 +885,8 @@ export async function convert(id: string, how: Partial<Pick<Tab, "encoding" | "l
 export async function renamed(from: string, to: string): Promise<void> {
   const isInside = (path: string) => path === from || path.startsWith(`${from}/`) || path.startsWith(`${from}\\`);
   const moved = (path: string) => (isInside(path) ? to + path.slice(from.length) : path);
+  const split = get().split;
+  if (split && (isInside(split.first) || isInside(split.second))) unsplit(true);
   for (const place of history) if (!place.libraryType) place.path = moved(place.path);
   for (const old of get().tabs.filter((tab) => !tab.libraryType && isInside(tab.path))) {
     if (old.comparison) {

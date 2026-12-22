@@ -37,7 +37,9 @@ export default async function launch({ app, page, check, file, isMac }) {
   await check("has no configurations before something runs", async () => {
     await app.open();
     await page.locator(".status-bar", { hasText: "个类" }).waitFor();
-    await page.locator(".run-box .chooser", { hasText: "ShopApplication" }).waitFor();
+    await page.locator(".run-box .chooser", { hasText: "选择运行配置" }).waitFor();
+    assert.ok(await page.locator(".run-button").first().isDisabled());
+    assert.ok(await page.locator(".debug-button").isDisabled());
     await editConfigurations();
     await form.locator(".empty", { hasText: "还没有运行配置" }).waitFor();
   });
@@ -46,6 +48,7 @@ export default async function launch({ app, page, check, file, isMac }) {
     await form.locator(".configs-starters button", { hasText: "应用程序" }).click();
     assert.ok(await modal.locator(".primary").isDisabled());
     await form.locator(".configs-problem", { hasText: "还没有填主类" }).waitFor();
+    await page.locator("#configs-main-classes option[value='shop.app.ShopApplication']").waitFor({ state: "attached" });
     await field("主类").fill("shop.app.ShopApplication");
     assert.equal(await form.locator(".configs-head input").getAttribute("placeholder"), "ShopApplication");
     await form.locator(".configs-head input").fill("午休");

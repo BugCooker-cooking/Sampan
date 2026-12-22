@@ -3,9 +3,9 @@
 // downloaded here. Without it there is nothing to walk through.
 
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { prepareSqlite } from "../sqlite.mjs";
 
 const TABLES = `create table customer (id integer primary key, name varchar(20) not null unique, level int default 1);
 create table orders (id integer primary key, customer_id int not null references customer (id), total decimal(10, 2), note text);
@@ -13,33 +13,8 @@ insert into customer values (1, '张三', 1), (2, 'O''Neil', 5), (3, 'Li Si', nu
 insert into orders values (10, 1, 9.5, null), (11, 1, 20, 'fast'), (12, 2, 1, '😀');
 `;
 
-/** The driver, wherever it is. */
-function findDriver() {
-  const below = (folder, depth) => {
-    if (!existsSync(folder)) return undefined;
-    const entries = readdirSync(folder, { withFileTypes: true });
-    const jar = entries.find((e) => /^sqlite-jdbc-[\d.]+\.jar$/.test(e.name));
-    if (jar) return join(folder, jar.name);
-    for (const entry of depth > 0 ? entries.filter((e) => e.isDirectory()) : []) {
-      const found = below(join(folder, entry.name), depth - 1);
-      if (found) return found;
-    }
-  };
-  return below(join(homedir(), ".m2/repository/org/xerial/sqlite-jdbc"), 1) ?? below("/Applications/Android Studio.app/Contents/plugins/android/lib", 0);
-}
-
 export default async function database({ app, page, check, file, mod }) {
-  const driver = findDriver();
-  if (!driver) {
-    assert.ok(!process.env.SAMPAN_REQUIRE_JDBC, "SAMPAN_REQUIRE_JDBC is set, but there is no driver for SQLite");
-    console.log("skipped: there is no driver for SQLite on this computer");
-    return;
-  }
-  // It goes where Sampan keeps those that it downloads.
-  const version = /([\d.]+)\.jar$/.exec(driver)[1];
-  const place = join(app.tmp, "sampan/data/drivers/org/xerial/sqlite-jdbc", version);
-  mkdirSync(place, { recursive: true });
-  copyFileSync(driver, join(place, basename(driver)));
+  if (!prepareSqlite(app)) return;
   writeFileSync(file("app/src/main/resources/application.yml"), "spring:\n  datasource:\n    url: jdbc:sqlite:${shop.file:shop.db}\n");
   writeFileSync(file("shop.db"), "");
   const before = readdirSync(file(".")).sort();

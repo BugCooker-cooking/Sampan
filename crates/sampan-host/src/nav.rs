@@ -2,7 +2,7 @@
 
 use crate::error::{HostError, Result};
 use crate::files::{Nature, byte_offset, decode};
-use crate::index::{Index, nature_of, source_path};
+use crate::index::{nature_of, source_path};
 use crate::project::{Project, Snapshot, View};
 use crate::refactor::thing::{Thing, Wanted, each_identifier, family, names_of_field, symbol_at};
 use crate::search::TextMatch;
@@ -347,7 +347,7 @@ impl Project {
             .collect();
         found.sort_by(|a, b| (&a.path, a.span.line).cmp(&(&b.path, b.span.line)));
         found.extend(mapper_statement(
-            &snapshot.index,
+            self,
             &owner.decl.name,
             method.as_ref().map(|m| m.name.as_str()),
         ));
@@ -718,50 +718,40 @@ pub fn outline(text: &str) -> Vec<OutlineItem> {
 // ---- MyBatis ---------------------------------------------------------------
 
 /// Finds `<select id="method">` in the XML file that belongs to a mapper.
-fn mapper_statement(index: &Index, mapper: &str, method: Option<&str>) -> Option<Location> {
-    let namespace = format!("namespace=\"{mapper}\"");
-    let mut files: Vec<_> = index
-        .files()
-        .filter(|p| p.extension().is_some_and(|x| x == "xml"))
-        .collect();
-    files.sort();
-    files.into_par_iter().find_map_first(|path| {
-        let (text, _) = decode(std::fs::read(path).ok()?)?;
-        let mapper_at = text.find(&namespace)?;
-        let (at, title) = match method {
-            Some(method) => (
-                statement_ids(&text, mapper, method).first()?.start,
-                method.to_owned(),
-            ),
-            None => (
-                mapper_at + 11,
-                mapper.rsplit('.').next().unwrap_or(mapper).to_owned(),
-            ),
-        };
-        let span = span_at(&text, at, title.len().min(text.len() - at));
-        let container = path.file_name()?.to_string_lossy().into_owned();
-        Some(Location {
-            path: path.to_string_lossy().into_owned(),
-            library_type: None,
-            span,
-            title,
-            container,
-        })
+fn mapper_statement(project: &Project, mapper: &str, method: Option<&str>) -> Option<Location> {
+    let (path, text) = project.mapper_file(mapper)?;
+    let (range, title) = match method {
+        Some(method) => {
+            let ids = statement_ids(&text, mapper, method);
+            let [only] = ids.as_slice() else { return None };
+            (only.clone(), method.to_owned())
+        }
+        None => {
+            let doc = sampan_database::mapper::Mapper::read(&text)?;
+            let (_, range) = doc.value(&doc.root, "namespace")?;
+            (range, mapper.rsplit('.').next().unwrap_or(mapper).to_owned())
+        }
+    };
+    Some(Location {
+        path: path.to_string_lossy().into_owned(),
+        library_type: None,
+        span: span_at(&text, range.start, range.len()),
+        title,
+        container: path.file_name()?.to_string_lossy().into_owned(),
     })
 }
 
 /// Where the XML of a mapper has the SQL for one of its methods.
 pub(crate) fn statement_ids(text: &str, mapper: &str, method: &str) -> Vec<Range<usize>> {
-    if !text.contains(&format!("namespace=\"{mapper}\"")) {
+    let Some(doc) = sampan_database::mapper::Mapper::read(text).filter(|m| m.namespace() == mapper) else {
         return Vec::new();
-    }
-    let id = format!("id=\"{method}\"");
-    let ids = text.match_indices(&id).filter(|(i, _)| {
-        let tag = text[..*i].rsplit('<').next().unwrap_or("");
-        let kinds = ["select", "insert", "update", "delete"];
-        kinds.iter().any(|k| tag.starts_with(k))
-    });
-    ids.map(|(i, _)| i + 4..i + 4 + method.len()).collect()
+    };
+    doc.root
+        .elements()
+        .filter(|n| matches!(doc.name(n), "select" | "insert" | "update" | "delete"))
+        .filter_map(|node| doc.value(node, "id"))
+        .filter_map(|(id, range)| (id == method).then_some(range))
+        .collect()
 }
 
 pub(crate) fn span_at(text: &str, offset: usize, length: usize) -> Span {

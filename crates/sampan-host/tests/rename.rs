@@ -444,3 +444,21 @@ fn files_that_were_changed_meanwhile_are_left_alone() {
     assert_eq!(refused.code, ErrorCode::Conflict);
     assert_eq!(read(&w, SQUARE_JAVA), SQUARE, "nothing was written");
 }
+
+#[test]
+fn a_failed_undo_can_be_retried_without_clobbering_the_old_name() {
+    let w = world();
+    let r = Renaming::start(&w, SQUARE_JAVA, "public class |Square");
+    let done = r.to("Box", &["tests"]);
+    let undo = json!({ "undo": done["undo"] });
+    let other = "class Square { int newFile; }";
+    std::fs::write(w.path(SQUARE_JAVA), other).unwrap();
+    assert!(w.call("changes.undo", undo.clone()).is_err());
+    assert_eq!(read(&w, SQUARE_JAVA), other);
+    assert!(read(&w, USER_JAVA).contains("import shop.core.Box;"));
+    assert!(w.root.join("core/src/test/java/shop/core/BoxTest.java").is_file());
+    std::fs::remove_file(w.path(SQUARE_JAVA)).unwrap();
+    w.call("changes.undo", undo).unwrap();
+    assert_eq!(read(&w, SQUARE_JAVA), SQUARE);
+    assert_eq!(read(&w, USER_JAVA), USER);
+}

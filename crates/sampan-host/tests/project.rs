@@ -9,6 +9,67 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[test]
+fn reopens_valid_files_once_without_following_external_paths() {
+    let w = World::open();
+    let file = w.path("pom.xml");
+    let files = w
+        .call(
+            "project.resume",
+            json!({"paths": [file, w.path("gone.java"), file, "/etc/hosts", w.path("../settings.json")]}),
+        )
+        .unwrap();
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert_eq!(files[0]["path"], file);
+}
+
+#[test]
+fn rerun_preserves_maven_module_and_quoted_properties() {
+    let mut w = World::with(&[
+        ("mvnw", "#!/bin/sh\nprintf '<%s>\\n' \"$@\"\n"),
+        ("mvnw.cmd", "@echo %*\r\n"),
+    ]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(w.path("mvnw"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let modules = w.call("maven.modules", json!({})).unwrap();
+    let app = modules
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| {
+            m["pom"]
+                .as_str()
+                .unwrap()
+                .replace('\\', "/")
+                .ends_with("/app/pom.xml")
+        })
+        .unwrap();
+    let original = w
+        .call(
+            "run.maven",
+            json!({"module": app["id"], "goals": "test \"-Dmessage=hello world\""}),
+        )
+        .unwrap();
+    let finish = |w: &mut World, r: &Value| {
+        let id = r["id"].as_u64().unwrap() as u32;
+        w.wait(|e| matches!(e, Event::RunChanged{run} if run.id == id && run.exit_code.is_some()));
+        w.call("run.output", json!({"run":id})).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = finish(&mut w, &original);
+    assert!(
+        first.contains("-pl") && first.contains("app") && first.contains("-Dmessage=hello world"),
+        "{first}"
+    );
+    let again = w.call("run.repeatBuild", json!({"run":original["id"]})).unwrap();
+    assert_eq!(first, finish(&mut w, &again));
+}
+
+#[test]
 fn loads_modules_and_finds_code_across_them() {
     let w = World::open();
     let status = w.call("project.status", json!({})).unwrap();
@@ -249,6 +310,151 @@ fn tests_are_compiled_apart() {
         unreachable!()
     };
     assert_eq!(run.exit_code, Some(0));
+}
+
+#[test]
+fn run_markers_follow_one_buffer_and_use_the_runnable_overload() {
+    let w = World::open();
+    let markers = |path: &str, text: &str| {
+        w.call("run.markers", json!({"path": w.path(path), "text": text}))
+            .unwrap()
+    };
+    assert_eq!(markers(MAIN_JAVA, "class Main {}")["targets"], json!([]));
+    let code = r#"package shop.app;
+@SpringBootApplication class Main {
+    static int main = 0;
+    static void main() {}
+    public static void main(int[] values) {}
+    public static void main(java.lang.String... args) {}
+    static class Nested {
+        public static void main(String args[]) {}
+    }
+}
+class Private { private static void main(String[] args) {} }
+class WrongType { public static void main(MyString[] args) {} }
+class WrongReturn { public static int main(String[] args) { return 0; } }
+class Instance { public void main(String[] args) {} }
+// public static void main(String[] args) {}
+"#;
+    let found = markers(MAIN_JAVA, code);
+    assert_eq!(found["tests"], json!([]));
+    assert_eq!(
+        found["targets"],
+        json!([
+            {"mainClass":"shop.app.Main","name":"Main","module":"app","springBoot":true,"path":w.path(MAIN_JAVA),"line":5,"ambiguous":false},
+            {"mainClass":"shop.app.Main$Nested","name":"Nested","module":"app","springBoot":false,"path":w.path(MAIN_JAVA),"line":7,"ambiguous":false}
+        ])
+    );
+    assert_eq!(markers("pom.xml", code)["targets"], json!([]));
+    assert_eq!(
+        w.call("run.targets", json!({})).unwrap(),
+        markers(MAIN_JAVA, MAIN)["targets"]
+    );
+    assert_eq!(
+        w.call("run.configurations", json!({})).unwrap()["list"],
+        json!([])
+    );
+    assert_eq!(
+        w.call(
+            "run.markers",
+            json!({"path": w.path("../Other.java"), "text": code})
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::Forbidden
+    );
+}
+
+#[test]
+fn a_main_class_in_two_modules_is_selected_by_source_file() {
+    let second = "core/src/main/java/shop/app/Main.java";
+    let other = "package shop.app; public class Main { public static void main(String[] args) { System.out.println(\"from core\"); } }";
+    let mut w = World::with(&[(second, other)]);
+    let main = "shop.app.Main";
+    assert!(w.call("run.select", json!({"mainClass":main})).is_err());
+    let select = |file| w.call("run.select", json!({"mainClass":main,"path":w.path(file)}));
+    assert_eq!(select("../outside.java").unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(select(PRICE_JAVA).unwrap_err().code, ErrorCode::NotFound);
+    let first = select(MAIN_JAVA).unwrap();
+    let both = select(second).unwrap();
+    assert_ne!(first["selected"], both["selected"]);
+    assert_eq!(both["list"][0]["mainFile"], w.path(MAIN_JAVA));
+    assert_eq!(both["list"][1]["mainFile"], w.path(second));
+    assert_eq!(select(MAIN_JAVA).unwrap()["selected"], first["selected"]);
+    if !w.has_jdk() {
+        return;
+    }
+    for (id, expected) in [
+        (&both["selected"], "from core"),
+        (&first["selected"], "你好 Sampan 42 of 10"),
+    ] {
+        let run = w.call("run.start", json!({"id":id})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        w.wait(|e| matches!(e, Event::RunChanged { run: r } if r.id == run && r.state == sampan_host::run::RunState::Exited));
+        let output = w.call("run.output", json!({"run":run})).unwrap();
+        assert_eq!(output["text"].as_str().unwrap().trim(), expected);
+    }
+    assert!(!w.root.join("core/target").exists());
+    assert!(!w.root.join("app/target").exists());
+}
+
+#[test]
+fn a_plain_folder_runs_the_chosen_class_and_its_referenced_sources_only() {
+    let path = "空 格 & src/demo/Example.java";
+    let mut w = World::project(&[
+        (
+            path,
+            r#"package demo;
+            class Other { public static void main(String[] args) { System.out.println("other"); } }
+            public class Example { public static void main(String[] args) { System.out.println(Helper.message()); } }"#,
+        ),
+        (
+            "空 格 & src/demo/Helper.java",
+            r#"package demo; class Helper { static String message() { return "你好"; } }"#,
+        ),
+        (
+            "空 格 & src/demo/Unrelated.java",
+            "package demo; class Unrelated { int n = ; }",
+        ),
+    ]);
+    if !w.has_jdk() {
+        return;
+    }
+    for (class, text) in [("demo.Example", "你好"), ("demo.Other", "other")] {
+        let run = w.call("run.java", json!({"mainClass":class})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        w.wait(|e| matches!(e, Event::RunChanged { run: r } if r.id == run && r.state == sampan_host::run::RunState::Exited));
+        let output = w.call("run.output", json!({"run":run})).unwrap();
+        assert_eq!(output["text"].as_str().unwrap().trim(), text);
+    }
+    assert_eq!(
+        std::fs::read_dir(w.root.join("空 格 & src/demo"))
+            .unwrap()
+            .count(),
+        3
+    );
+    assert_eq!(std::fs::read_dir(&w.root).unwrap().count(), 1);
+}
+
+#[test]
+fn runs_a_main_in_test_sources_with_the_test_classpath() {
+    let path = "app/src/test/java/shop/app/Probe.java";
+    let source = "package shop.app; public class Probe { public static void main(String[] args) { System.out.println(new Main().greet(\"probe\")); } }";
+    let mut w = World::with(&[(path, source)]);
+    if !w.has_jdk() {
+        return;
+    }
+    let run = w
+        .call("run.java", json!({"mainClass": "shop.app.Probe"}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    w.wait(|e| matches!(e, Event::RunChanged { run: r } if r.id == run && r.state == sampan_host::run::RunState::Exited));
+    let output = w.call("run.output", json!({"run": run})).unwrap();
+    assert_eq!(output["text"].as_str().unwrap().trim(), "你好 probe");
+    assert!(!w.root.join("app/target").exists());
 }
 
 #[test]
@@ -532,5 +738,91 @@ fn folders_say_what_they_are_for() {
     assert_eq!(
         facts("core/src/main/java/shop/core"),
         ["Greeter.java null false", "Price.java null false"]
+    );
+}
+
+#[test]
+fn ranks_exact_types_and_recent_uses_without_promoting_names_from_comments() {
+    let w = World::with(&[]);
+    let first = |source: &str| {
+        let offset = source.split_once('|').unwrap().0.encode_utf16().count();
+        let cursor = json!({"path":w.path("app/src/main/java/shop/app/Example.java"),"text":source.replace('|',""),"offset":offset});
+        w.call("java.complete", cursor).unwrap()["items"][0]["label"].clone()
+    };
+    assert_eq!(
+        first("class Example { String f(int readCount, String readText) { return read|; } }"),
+        "readText"
+    );
+    assert_eq!(
+        first(
+            "class Example { String findText(){return null;} int findCount(){return 1;} void f(){ String n = this.find|; } }"
+        ),
+        "findText"
+    );
+    assert_eq!(
+        first(
+            "class Example { void setValue(String v){} void f(int valueA, String valueB) { setValue(value|); } }"
+        ),
+        "valueB"
+    );
+    assert_eq!(
+        first(
+            "class Example { void setValue(String v){} void setValue(int v){} void f(int valueA, String valueB) { setValue(value|); } }"
+        ),
+        "valueA"
+    );
+    assert_eq!(
+        first("class Example { void f(int idA, int idB){ int n=idB; /* idA idA idA */ n = id|; } }"),
+        "idB"
+    );
+    assert_eq!(
+        first("class Example { void f(int id, int idB){ int n=idB; n = id|; } }"),
+        "id"
+    );
+}
+
+#[test]
+fn live_templates_expand_only_at_the_right_place_and_preserve_utf16_offsets() {
+    let w = World::open();
+    let complete = |source: &str, abbr: &str| {
+        let offset = source.split_once('|').unwrap().0.encode_utf16().count();
+        let cursor = json!({"path":w.path("app/src/main/java/shop/app/Example.java"),"text":source.replace('|',""),"offset":offset});
+        w.call("java.complete", cursor).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["label"] == abbr && i["kind"] == "snippet")
+            .cloned()
+            .unwrap_or_default()
+    };
+    let statement = "class Example { void show(String name) { name.sout|; } }";
+    let print = complete(statement, "sout");
+    assert_eq!(print["insert"], "System.out.println(name);");
+    assert_eq!(print["replaceBefore"], 5);
+    assert_eq!(
+        complete("class Example { void f(boolean x){ x.if|; } }", "if")["insert"],
+        "if (x) {\n\t${}\n}"
+    );
+    assert!(complete("class Example { void f(int x){ x.nn|; } }", "nn").is_null());
+    assert!(complete("class Example { void f(String x){ Object a=x.sout|; } }", "sout").is_null());
+    assert!(!complete("class Example { psvm|\n}", "psvm").is_null());
+    let value = json!({"key":"logi","body":"log.info(${message});","statement":true});
+    w.call("settings.templates", json!({"templates":[value]}))
+        .unwrap();
+    assert_eq!(
+        complete("class Example { void f(){ logi|\n} }", "logi")["insert"],
+        value["body"]
+    );
+    assert!(complete("class Example { logi|\n}", "logi").is_null());
+    assert!(complete("class Example { void f(){ //logi|\n} }", "logi").is_null());
+    assert_eq!(
+        w.call("settings.templates", json!({"templates":[value,value]}))
+            .unwrap_err()
+            .code,
+        ErrorCode::Invalid
+    );
+    assert_eq!(
+        complete("class Example { void f(String 科目){ 科目.sout|; } }", "sout")["replaceBefore"],
+        3
     );
 }

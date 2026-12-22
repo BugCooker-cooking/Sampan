@@ -12,7 +12,6 @@ import { languageOf, useT } from "../i18n";
 import { type MenuItem, projectId, report, set, type Tab, useStore } from "../state";
 import { IconButton } from "./common";
 
-export const isProperties = (tab: Tab) => !tab.libraryType && !tab.comparison && tab.path.endsWith(".properties");
 
 /** Host calls about bundles, one after the other, so that each sees what the one before did. */
 let queue: Promise<unknown> = Promise.resolve();

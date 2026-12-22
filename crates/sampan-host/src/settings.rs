@@ -20,6 +20,7 @@ pub enum Plugin {
     Graph,
     Database,
     Deployment,
+    Spring,
     Activity,
 }
 
@@ -43,6 +44,7 @@ pub struct Settings {
     /// The keys of actions that do not have their usual ones, by the id of the
     /// action: combinations such as `Mod+Shift+F`, with a space between them.
     pub keymap: BTreeMap<String, String>,
+    pub templates: Vec<crate::complete::templates::LiveTemplate>,
     pub editor: EditorSettings,
     pub maven: MavenSettings,
     pub gradle: GradleSettings,
@@ -64,6 +66,7 @@ pub struct AgentPrograms {
 pub struct AgentSettings {
     pub programs: AgentPrograms,
     pub start_paused: bool,
+    pub keep_review: bool,
 }
 
 /// How Maven is used, in every project.
@@ -152,6 +155,7 @@ pub struct EditorSettings {
     pub chain_hints: bool,
     /// The class and the method stay in sight while their code is scrolled.
     pub sticky_lines: bool,
+    pub local_history: bool,
 }
 
 impl Default for EditorSettings {
@@ -168,6 +172,7 @@ impl Default for EditorSettings {
             type_hints: true,
             chain_hints: true,
             sticky_lines: true,
+            local_history: true,
         }
     }
 }
