@@ -273,6 +273,25 @@ fn a_terminal_ending_freezes_its_own_session_and_reports_its_exit_code() {
     let first = w.call("activity.start", json!({"kind":"shell"})).unwrap();
     let id = first["terminal"].as_u64().unwrap() as u32;
     fs::write(w.path("out.txt"), "before exit").unwrap();
+    // In the desktop, xterm answers ConPTY's cursor position request before
+    // PowerShell reads the first command. The raw RPC test has no xterm.
+    #[cfg(windows)]
+    {
+        let mut seen = String::new();
+        while !seen.contains("> ") {
+            let Event::TerminalOutput { text, .. } =
+                w.wait(|e| matches!(e, Event::TerminalOutput { terminal, .. } if *terminal == id))
+            else {
+                unreachable!()
+            };
+            seen.push_str(&text);
+            if seen.contains("\x1b[6n") {
+                w.call("terminal.write", json!({"terminal":id,"text":"\x1b[1;1R"}))
+                    .unwrap();
+                seen = seen.replace("\x1b[6n", "");
+            }
+        }
+    }
     w.call("terminal.write", json!({"terminal":id,"text":"exit 7\r"}))
         .unwrap();
     w.wait(|e| matches!(e, Event::TerminalClosed { terminal, code: Some(7) } if *terminal == id));

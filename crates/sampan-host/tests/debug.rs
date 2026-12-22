@@ -282,7 +282,10 @@ fn shows_a_stopped_program_in_its_source() {
     d.at["stop"] = old;
     d.resume();
     assert_eq!(d.wait_for_exit(), Some(0));
-    assert_eq!(d.output(), "price 30\nprice 12\nseen 30\nseen 12\ntotal 6\n");
+    assert_eq!(
+        d.output().replace("\r\n", "\n"),
+        "price 30\nprice 12\nseen 30\nseen 12\ntotal 6\n"
+    );
     assert_eq!(
         d.call("debug.threads", json!({})).unwrap_err().code,
         ErrorCode::Gone

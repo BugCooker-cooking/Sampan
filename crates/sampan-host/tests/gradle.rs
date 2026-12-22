@@ -81,7 +81,8 @@ fn builds_and_runs_the_code_without_gradle() {
 fn runs_tasks_with_the_wrapper_of_the_build() {
     let mut w = open();
     // A stand-in for Gradle that says what it was asked for.
-    std::fs::write(w.root.join("gradlew.bat"), "@echo asked for %*\r\n").unwrap();
+    // Expand the actual arguments, without cmd.exe's quoting of '=' in %*.
+    std::fs::write(w.root.join("gradlew.bat"), "@echo asked for %~1 %~2 %~3 %~4\r\n").unwrap();
     let wrapper = w.root.join("gradlew");
     std::fs::write(&wrapper, "#!/bin/sh\necho \"asked for $*\"\n").unwrap();
     #[cfg(unix)]

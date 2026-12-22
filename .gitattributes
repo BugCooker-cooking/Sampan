@@ -2,3 +2,5 @@
 # ts-rs emits a space before a line break when a field has documentation.
 apps/desktop/src/bindings/*.ts text eol=lf linguist-generated=true whitespace=-blank-at-eol
 *.sh text eol=lf
+# Start each platform with the same examples. Tests create their own CRLF cases.
+fixtures/** text=auto eol=lf

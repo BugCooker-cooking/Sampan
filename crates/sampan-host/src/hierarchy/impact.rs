@@ -305,14 +305,37 @@ impl Project {
     }
 
     fn trace_calls(&self, at: Option<(&Spot, &str)>, edits: &HashMap<PathBuf, ReviewSource>) -> Impact {
+        self.with_current_index(|snapshot| self.trace_snapshot(snapshot, at, edits))
+    }
+
+    /// A delayed watcher batch, even for an unrelated resource, can replace
+    /// the index during the scan. Discard that scan and retry once, including
+    /// all title, source and revision checks. Never mix the two call graphs.
+    fn with_current_index(&self, scan: impl Fn(&Snapshot) -> Impact) -> Impact {
+        let before = self.snapshot();
+        let result = scan(&before);
+        if result.outdated && !self.is_closed() {
+            let current = self.snapshot();
+            if !Arc::ptr_eq(&before.index, &current.index) {
+                return scan(&current);
+            }
+        }
+        result
+    }
+
+    fn trace_snapshot(
+        &self,
+        s: &Snapshot,
+        at: Option<(&Spot, &str)>,
+        edits: &HashMap<PathBuf, ReviewSource>,
+    ) -> Impact {
         let outdated = || Impact {
             outdated: true,
             ..Impact::default()
         };
-        let s = self.snapshot();
         let mut graph = Calls::default();
         if let Some((at, title)) = at {
-            let Some(root) = start(&s, at, title) else {
+            let Some(root) = start(s, at, title) else {
                 return outdated();
             };
             graph.roots.insert(root);
@@ -343,7 +366,7 @@ impl Project {
                 .map(|p| {
                     let text = files::small_text(&self.root, p, MAX_FILE)?;
                     let size = text.len();
-                    Some((size, Calls::scan(&s, p, text, &names, edits.get(p.as_ref()))))
+                    Some((size, Calls::scan(s, p, text, &names, edits.get(p.as_ref()))))
                 })
                 .collect();
             for (path, result) in batch.iter().zip(scanned) {
@@ -371,11 +394,53 @@ impl Project {
                 break;
             }
         }
-        let result = graph.trace(&s);
-        if !Arc::ptr_eq(&s.index, &self.snapshot().index) {
+        let result = graph.trace(s);
+        if self.is_closed() || !Arc::ptr_eq(&s.index, &self.snapshot().index) {
             outdated()
         } else {
             result
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Dirs, Event, Host};
+    use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
+
+    #[test]
+    fn delayed_resource_notification_restarts_once_without_mixing_indexes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("shop");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("App.java"), "class App { void act() {} }").unwrap();
+        std::fs::write(root.join("app.properties"), "stage=test").unwrap();
+        let (ready, loaded) = mpsc::channel();
+        let host = Host::new(
+            Dirs {
+                data: tmp.path().join("data"),
+                cache: tmp.path().join("cache"),
+            },
+            move |e| {
+                if matches!(e, Event::ProjectStatus { status } if !status.loading) {
+                    let _ = ready.send(());
+                }
+            },
+        );
+        let project = host.open_project(root.to_str().unwrap()).unwrap();
+        loaded.recv_timeout(Duration::from_secs(30)).unwrap();
+        for refreshes in [1, 2] {
+            let attempts = Cell::new(0);
+            let result = project.with_current_index(|snapshot| {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() <= refreshes {
+                    project.saved(&project.root.join("app.properties"));
+                }
+                project.trace_snapshot(snapshot, None, &HashMap::new())
+            });
+            assert_eq!(attempts.get(), 2);
+            assert_eq!(result.outdated, refreshes == 2);
+        }
+        host.close_project(project.id);
     }
 }

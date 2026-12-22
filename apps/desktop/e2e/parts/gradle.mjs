@@ -13,7 +13,7 @@ const junit = join(homedir(), ".m2/repository/org/junit/jupiter/junit-jupiter/5.
 export default async function gradle({ app, page, check, file, search, openFile }) {
   // A stand-in for Gradle that says what it was asked for.
   writeFileSync(file("gradlew"), '#!/bin/sh\necho "Gradle was asked for: $*"\necho "BUILD SUCCESSFUL"\n', { mode: 0o755 });
-  writeFileSync(file("gradlew.bat"), "@echo Gradle was asked for: %*\r\n@echo BUILD SUCCESSFUL\r\n");
+  writeFileSync(file("gradlew.bat"), "@echo Gradle was asked for: %~1 %~2 %~3 %~4\r\n@echo BUILD SUCCESSFUL\r\n");
   const panel = page.locator("aside").last();
   const row = (name) => panel.locator(".row", { has: page.locator(".name", { hasText: name }) });
 

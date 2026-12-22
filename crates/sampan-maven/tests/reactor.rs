@@ -402,7 +402,12 @@ fn tests_have_settings_of_their_own() {
     let agent = f
         .tmp
         .path()
-        .join("repo/org/mockito/mockito-core/5/mockito-core-5.jar");
+        .join("repo")
+        .join("org")
+        .join("mockito")
+        .join("mockito-core")
+        .join("5")
+        .join("mockito-core-5.jar");
     assert_eq!(
         m.testing.arg_line,
         format!("-Xmx512m -javaagent:{}", agent.display())

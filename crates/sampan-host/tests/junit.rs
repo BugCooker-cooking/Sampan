@@ -161,7 +161,7 @@ fn run(w: &mut World, path: &str, tests: Value) -> Outcome {
 
 fn output(w: &World, run: u32, node: u32) -> String {
     let text = w.call("run.output", json!({ "run": run, "node": node })).unwrap();
-    text["text"].as_str().unwrap().to_owned()
+    text["text"].as_str().unwrap().replace("\r\n", "\n")
 }
 
 #[test]
@@ -347,7 +347,10 @@ fn a_test_can_be_debugged_and_stopped() {
 
     let request = json!({ "path": w.path(FILE), "tests": [test("shop.core.PriceTest", "waits")] });
     let info = w.call("tests.run", request).unwrap();
-    w.wait(|e| matches!(e, Event::RunOutput { text, .. } if text.contains("waiting")));
+    // println can write its text and the line ending in separate output events.
+    // Stopping at "waiting" can kill the JVM before it emits the newline.
+    let id = info["id"].as_u64().unwrap() as u32;
+    w.wait(|e| matches!(e, Event::RunOutput { run, text, .. } if *run == id && text.contains('\n')));
     w.call("run.stop", json!({ "run": info["id"] })).unwrap();
     let outcome = follow(&mut w, info);
     assert_eq!(

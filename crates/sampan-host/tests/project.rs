@@ -532,9 +532,8 @@ fn runs_and_stops_programs() {
 #[test]
 fn notices_changes_made_by_other_programs() {
     let mut w = World::open();
-    let path = w.root.join("core/src/main/java/shop/core/Agent.java");
-    std::fs::write(&path, "package shop.core; public class Agent {}").unwrap();
-    let expected = path.to_string_lossy().into_owned();
+    let expected = w.path("core/src/main/java/shop/core/Agent.java");
+    std::fs::write(&expected, "package shop.core; public class Agent {}").unwrap();
     w.wait(|e| matches!(e, Event::FilesChanged { paths, .. } if paths.contains(&expected)));
     let hits = w
         .call("search.everywhere", json!({ "query": "Agent", "scope": "types" }))
