@@ -23,6 +23,9 @@ async function hold(page, chunk, open, whileLoading) {
 
 export default async function loading({ app, page, isMac, check, openFile }) {
   const editor = page.locator(".editor .cm-content").first();
+  // CodeMirror mounts more lines as it measures the viewport. Compare the
+  // full document so rendering extra rows cannot look like an edit.
+  const documentText = () => editor.evaluate((el) => (el.cmTile ?? el.cmView).view.state.doc.toString());
   const settings = () => page.keyboard.press(isMac ? "Meta+Comma" : "Control+Alt+s");
   const services = page.locator(".strip [aria-label=服务]");
   await app.open();
@@ -30,7 +33,8 @@ export default async function loading({ app, page, isMac, check, openFile }) {
   await openFile("Order.java");
   await check("keeps input out of the editor while opening a dialog and honours an early Escape", async () => {
     await editor.focus();
-    const before = await editor.innerText();
+    const before = await documentText();
+    assert.match(before, /public class Order\b/);
     await hold(page, "Settings", settings, async () => {
       await page.keyboard.type("x");
       await page.keyboard.press("Escape");
@@ -38,7 +42,8 @@ export default async function loading({ app, page, isMac, check, openFile }) {
     await editor.evaluate((el) => {
       if (!el.matches(":focus")) throw new Error("the editor lost focus after Escape");
     });
-    assert.equal(await editor.innerText(), before);
+    assert.equal(await documentText(), before);
+    assert.equal(await page.locator(".tab.active .dirty").count(), 0);
     assert.equal(await page.locator(".settings").count(), 0);
     await settings();
     await page.locator(".settings").waitFor();

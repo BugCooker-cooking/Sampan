@@ -60,14 +60,14 @@ export default async function mapper({ app, page, check, file, lines, mod, searc
   const list = page.locator(".cm-tooltip-autocomplete li");
   const status = page.locator(".mapper-tables");
   /** Waits until this comes first, and takes it. */
-  const accept = async (label) => {
-    await page.waitForFunction((label) => document.querySelector(".cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel")?.textContent === label, label);
+  const accept = async (...labels) => {
+    await page.waitForFunction((labels) => labels.includes(document.querySelector(".cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel")?.textContent), labels);
     // A list that has just come up does not listen yet.
     await page.waitForTimeout(120);
     await page.keyboard.press("Enter");
     // Accepting a tag can open another list immediately. Observe the selected
     // suggestion changing instead of waiting for the new list to disappear.
-    await page.waitForFunction((label) => document.querySelector(".cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel")?.textContent !== label, label);
+    await page.waitForFunction((labels) => !labels.includes(document.querySelector(".cm-tooltip-autocomplete li[aria-selected] .cm-completionLabel")?.textContent), labels);
   };
   const has = async (text) => {
     for (let i = 0; i < 50 && !(await lines()).includes(text); i++) await page.waitForTimeout(50);
@@ -100,7 +100,7 @@ export default async function mapper({ app, page, check, file, lines, mod, searc
   await check("writes a tag with all that belongs to it", async () => {
     await go("</select>");
     await page.keyboard.type("\n\n<sel");
-    await accept("select");
+    await accept("select", "<select");
     // Only this method has no statement yet. It also says what comes back.
     await accept("search");
     await page.keyboard.press("Tab");
@@ -121,15 +121,17 @@ export default async function mapper({ app, page, check, file, lines, mod, searc
 
   await check("turns what the program gives into conditions", async () => {
     await page.keyboard.type("\n<whe");
-    await accept("where");
+    await accept("where", "<where");
+    // An existing list starts before '<'. A list opened as we type starts
+    // after it. The full XML below must contain only one opening bracket.
     await page.keyboard.type("<if");
-    await accept("if");
+    await accept("if", "<if");
     await accept("status != null");
     await page.keyboard.press("Tab");
     await accept("and o.status = #{status}");
     await go("</if>");
     await page.keyboard.type("\n<if");
-    await accept("if");
+    await accept("if", "<if");
     await page.keyboard.type("us");
     await accept("userIds != null and userIds.size() > 0");
     await page.keyboard.press("Tab");
