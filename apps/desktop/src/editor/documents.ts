@@ -167,12 +167,12 @@ export const kept = (id: string): Kept | undefined => states.get(id);
 
 export const editor = () => (!get().tool && shown === get().active ? view : null);
 
-/** The rows of a table that a dialog was opened from. */
-let rows: HTMLElement | null = null;
+/** A table cell or terminal input that should receive typing after a dialog. */
+let returnFocus: HTMLElement | null = null;
 useStore.subscribe((now, before) => {
   if (!now.dialog || before.dialog) return;
   const focused = document.activeElement;
-  rows = focused instanceof HTMLElement && focused.closest(".grid") ? focused : null;
+  returnFocus = focused instanceof HTMLElement && focused.closest(".grid, .terminal-panel") ? focused : null;
 });
 
 /** Waits for the next frame: until then the editor may still be hidden. */
@@ -180,7 +180,7 @@ function focusSoon(gently = false): void {
   requestAnimationFrame(() => {
     const focused = document.activeElement;
     if (gently && focused && focused !== document.body) return;
-    if (gently && rows?.isConnected && !get().dialog) return rows.focus({ preventScroll: true });
+    if (gently && returnFocus?.isConnected && !get().dialog) return returnFocus.focus({ preventScroll: true });
     // Meanwhile someone may have started to type in the editor's search field.
     if (view && !get().tool && !get().dialog && !view.dom.contains(focused)) view.focus();
   });
@@ -193,7 +193,7 @@ export function closeDialog(): void {
   // Disabling a submit button while the host writes can move focus to
   // <body>. Restore it synchronously so even the first keystroke is handled.
   if (!focused || focused === document.body || (focused.closest(".overlay, .popover") && !view?.dom.contains(focused))) {
-    if (rows?.isConnected) rows.focus({ preventScroll: true });
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     else if (!get().tool) view?.focus();
   }
   set({ dialog: null });

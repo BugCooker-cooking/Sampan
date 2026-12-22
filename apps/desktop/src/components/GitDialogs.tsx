@@ -1,17 +1,13 @@
-// Dialogs for what git needs to know: where to push to, what to clone, and
-// passwords.
-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Spinner, TriangleAlert } from "../icons";
 import type { GitDetails } from "../bindings/GitDetails";
 import type { GitOutgoing } from "../bindings/GitOutgoing";
-import type { GitQuestion } from "../bindings/GitQuestion";
 import type { GitTarget } from "../bindings/GitTarget";
 import { when } from "../dates";
 import { closeDialog } from "../editor/documents";
-import { act, addRemote, answer, cancelWork, checkName, clone, showChange, showPush, useGit } from "../git";
+import { act, addRemote, cancelWork, checkName, clone, showChange, showPush, useGit } from "../git";
 import { call, HostFailure } from "../host/api";
-import { folderOf, homeFolder, isMac, joinPath, pickFolder } from "../host/platform";
+import { folderOf, homeFolder, joinPath, pickFolder } from "../host/platform";
 import { explain, useT } from "../i18n";
 import { get, projectId, report } from "../state";
 import { openProject } from "../sync";
@@ -168,42 +164,6 @@ export function CloneDialog() {
       </div>
       <label className="form-row"><span>{t("git.folderName")}</span><input className="text" value={folder} spellCheck={false} disabled={!!work} onChange={(e) => setName(e.target.value)} /></label>
       {trouble && <pre className="reason bad">{trouble}</pre>}
-    </Modal>
-  );
-}
-
-// ---- questions ------------------------------------------------------------------
-
-/** What git or ssh want to know while they work. Comes before everything else. */
-export function Questions() {
-  const question = useGit((s) => s.questions[0]);
-  return question ? <Question key={question.id} question={question} /> : null;
-}
-
-function Question({ question }: { question: GitQuestion }) {
-  const t = useT();
-  const [text, setText] = useState("");
-  const { kind } = question;
-  const isSecret = kind === "secret";
-  const server = /'(?:https?:\/\/)?(?:[^@'/]*@)?([^'/]+)/.exec(question.text)?.[1] ?? "";
-  const wantsToken = isSecret && /^Password/.test(question.text) && /github|gitlab|gitee|bitbucket/i.test(server);
-  const title = kind === "confirm" ? t("git.askTrust") : isSecret ? (/passphrase/i.test(question.text) ? t("git.askPassphrase") : t("git.askPassword", { server })) : t("git.askUser", { server });
-  const cancel = () => answer(question, null);
-  const accept = () => answer(question, kind === "confirm" ? "yes" : text);
-  return (
-    <Modal
-      title={title} onClose={cancel}
-      footer={<><button type="button" className="button" onClick={cancel}>{t("prompt.cancel")}</button><button type="button" className="button primary" autoFocus={kind === "confirm"} onClick={accept}>{t(kind === "confirm" ? "git.trustServer" : "prompt.ok")}</button></>}
-    >
-      {kind === "confirm" ? <pre className="whole-text mono">{question.text}</pre> : (
-        <>
-          <input
-            className="text" type={isSecret ? "password" : "text"} autoFocus autoComplete="off" value={text} spellCheck={false} aria-label={title}
-            onChange={(e) => setText(e.target.value)}
-          />
-          <p className="hint">{wantsToken ? t("git.tokenHint") : isSecret ? t(isMac ? "git.passwordHintMac" : "git.passwordHint") : question.text}</p>
-        </>
-      )}
     </Modal>
   );
 }

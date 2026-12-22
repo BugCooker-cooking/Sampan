@@ -4,14 +4,14 @@ import { call } from "../host/api";
 import { isMac } from "../host/platform";
 import { useT } from "../i18n";
 import { RotateCcw } from "../icons";
-import { combination } from "../keys";
+import { combination, DoubleModifier, inputMethodKey } from "../keys";
 import { keysOf, shortcut, standardKeys, written } from "../shortcuts";
 import { get, report, set, useStore } from "../state";
 import { IconButton } from "./common";
 
 async function saveKeys(keymap: Record<string, string>) {
   const settings = await call("settings.keymap", { keymap });
-  set({ settings });
+  set((s) => ({ settings: { ...s.settings, keymap: settings.keymap } }));
 }
 
 export function ResetKeymap() {
@@ -27,6 +27,7 @@ export function Binding({ action }: { action: Action }) {
   const [edit, editing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const recording = useRef(false);
+  const taps = useRef<DoubleModifier | null>(null);
   useLayoutEffect(() => {
     if (recording.current && !edit) trigger.current?.focus({ preventScroll: true });
     recording.current = edit;
@@ -36,6 +37,7 @@ export function Binding({ action }: { action: Action }) {
   const { id } = action;
   const customized = useStore((s) => s.settings.keymap[id] !== undefined);
   const start = (initial: string | null = null) => {
+    taps.current = new DoubleModifier();
     change(initial);
     editing(true);
     warn(false);
@@ -57,11 +59,18 @@ export function Binding({ action }: { action: Action }) {
     editing(false);
   };
   const record = (e: KeyboardEvent) => {
+    const double = taps.current?.read(e.nativeEvent);
+    if (inputMethodKey(e.nativeEvent) || (!double && e.type === "keyup")) return;
     if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     e.stopPropagation();
     e.preventDefault();
     if (e.key === "Escape") return editing(false);
-    if (e.repeat || e.nativeEvent.isComposing || /^(Control|Meta|Shift|Alt)/.test(e.code)) return;
+    if (double) {
+      warn(false);
+      change(double);
+      return;
+    }
+    if (e.repeat || /^(Control|Meta|Shift|Alt)/.test(e.code)) return;
     const key = combination(e.nativeEvent);
     const allowed = !reserved.has(key) && /^(?:[a-zA-Z0-9]+\+)*[a-zA-Z0-9]+$/.test(key)
       && (/^F\d+$/.test(e.code) || e.ctrlKey || e.altKey || (isMac && e.metaKey));
@@ -78,8 +87,9 @@ export function Binding({ action }: { action: Action }) {
         {names ? <kbd>{names}</kbd> : t("keymap.noKey")}
       </button>
     </div> : <div className="record-key" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); editing(false); } }}>
-      <button type="button" className="key-capture" autoFocus onKeyDown={record}>
-        {reset ? t("keymap.reset") : draft ? written(draft) : t("keymap.press")}
+      <button type="button" className="key-capture" autoFocus onKeyDown={record} onKeyUp={record}
+        onBlur={() => taps.current?.reset()} onPointerDown={() => taps.current?.reset()}>
+        {reset ? t("keymap.reset") : draft ? written(draft) : t("runAnything.record")}
       </button>
       {(invalid || clashes.length > 0) && <small role="status">{invalid ? t("keymap.blocked") : t("keymap.conflict", {names: clashes.map((a) => t(a.title)).join(", ")})}</small>}
       <div className="tools">

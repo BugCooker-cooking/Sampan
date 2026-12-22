@@ -19,6 +19,7 @@
   --muted: #495b74;
   --faint: #5c6d84;
   --accent: #135fbe;
+  --accent-fill: var(--accent);
   --accent-soft: #6eacfa;
   --on-accent: #fff;
   --ring: rgb(30 112 216 / 22%);
@@ -125,6 +126,7 @@
   --muted: #a8b6cd;
   --faint: #899bb4;
   --accent: #83baff;
+  --accent-fill: var(--accent);
   --accent-soft: #426dab;
   --on-accent: #081a34;
   --ring: rgb(109 172 255 / 25%);
@@ -386,11 +388,11 @@ kbd {
 .strip button::before { content: ""; position: absolute; left: -6px; width: 3px; height: 18px; border-radius: 3px; background: var(--accent); opacity: 0; transform: scaleY(.35); }
 .strip button.active::before { opacity: 1; transform: none; }
 .tool-strip button::before { left: auto; right: -6px; }
-.strip button.focused { background: var(--accent); color: var(--on-accent); }
+.strip button.focused { background: var(--accent-fill); color: var(--on-accent); }
 .space { flex: 1; }
 .mark { position: absolute; top: -2px; right: -3px; min-width: 7px; height: 13px; padding: 0 3px; border: 1.5px solid var(--chrome); border-radius: 8px; box-sizing: content-box; font: 650 9px/13px var(--ui); text-align: center; }
 .mark.bad { background: var(--bad); color: #fff; }
-.mark.calm { background: var(--accent); color: var(--on-accent); }
+.mark.calm { background: var(--accent-fill); color: var(--on-accent); }
 [data-theme="dark"] .mark.bad { color: #240b0c; }
 .mark.on, .mark.warn { top: 3px; right: 3px; min-width: 7px; width: 7px; height: 7px; padding: 0; }
 .mark.on { background: var(--good); }
@@ -508,7 +510,7 @@ kbd {
 .run-issue { display: flex; flex: none; align-items: center; gap: 8px; font-size: 12px; background: var(--well); border-bottom: 1px solid var(--border); padding: 6px 12px; }
 .run-issue svg { color: var(--warn); flex: none; }
 .run-issue .link { flex: none; margin-left: auto; }
-.console-box { flex: 1; min-height: 0; padding: 6px 4px 4px 12px; background: var(--editor); }
+.console-box { flex: 1; min-height: 0; padding: 6px 4px 4px 12px; background: var(--terminal-background, var(--code-background, var(--editor))); }
 .console { width: 100%; height: 100%; }
 .console .xterm-viewport { background: transparent !important; }
 
@@ -1012,7 +1014,7 @@ input[type="checkbox"], input[type="radio"] { margin: 0; accent-color: var(--acc
 .label { flex: 0 1 auto; min-width: 52px; width: fit-content; max-width: 180px; padding: 0 6px; overflow: hidden; border-radius: 4px; font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .label svg { margin-right: 3px; vertical-align: -1px; }
 .label.short { flex-shrink: 0; min-width: 0; }
-.label-current { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.label-current { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
 .label-local { background: var(--is); color: var(--added); }
 .label-remote { background: var(--hover); color: var(--lane-2); }
 .label-tag { background: var(--warn-soft); color: var(--warn); }
@@ -1130,8 +1132,8 @@ select:focus-visible { border-color: var(--accent); outline: none; box-shadow: 0
 
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); color: var(--text); white-space: nowrap; }
 .button:hover:enabled { background: var(--hover); }
-.button.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 500; }
-.button.primary:hover:enabled { background: var(--accent); filter: brightness(1.08); }
+.button.primary { border-color: transparent; background: var(--accent-fill); color: var(--on-accent); font-weight: 500; }
+.button.primary:hover:enabled { background: var(--accent-fill); filter: brightness(1.08); }
 .button.danger { border-color: transparent; background: var(--bad); color: #fff; font-weight: 500; }
 .button.danger:hover:enabled { background: var(--bad); filter: brightness(1.08); }
 [data-theme="dark"] .button.danger { color: #23100f; }
@@ -1574,7 +1576,7 @@ aside > .tool-heading { padding: 12px 14px; border-bottom: 1px solid var(--borde
 .grid.focused .grid-cell.head.changed { background: color-mix(in srgb, var(--modified) 13%, var(--editor)); }
 .grid-go { position: absolute; top: 4px; right: 4px; display: none; width: 18px; height: 18px; border-radius: 4px; background: var(--raised); color: var(--accent); box-shadow: 0 0 0 1px var(--border); place-items: center; }
 .grid-cell:hover .grid-go { display: grid; }
-.grid-go:hover { background: var(--accent); color: var(--on-accent); }
+.grid-go:hover { background: var(--accent-fill); color: var(--on-accent); }
 
 .grid-number { position: sticky; left: 0; z-index: 2; height: 100%; padding-right: 9px; border-right: 1px solid var(--border); background: var(--panel); color: var(--faint); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 .grid-number.chosen { background: var(--hover); color: var(--text); }

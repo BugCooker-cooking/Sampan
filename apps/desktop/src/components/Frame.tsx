@@ -5,7 +5,8 @@ import {
   BranchPlus, ChevronDown, CircleAlert, Coffee, CommitTool, DatabaseTool, DebugTool, FindTool, Gear, GitTool, GradleTool, GraphTool, HierarchyTool, type Icon, MavenTool, OpenFolder, PluginsTool, ProblemsTool, ProjectTool, RunTool, Search,
   ActivityTool, EndpointsTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
 } from "../icons";
-import { showTerminal, toggleBottom, toggleLeft, toggleRight } from "../actions";
+import { toggleBottom, toggleLeft, toggleRight } from "../actions";
+import { focusTerminal } from "../consoles";
 import { useActivity } from "../activity";
 import { shortcut } from "../shortcuts";
 import type { Plugin } from "../bindings/Plugin";
@@ -31,6 +32,8 @@ export function TitleBar() {
   const name = useStore((s) => s.project?.name ?? "");
   const root = useStore((s) => s.project?.root);
   const recent = useStore((s) => s.settings.recent);
+  useStore((s) => s.settings.keymap);
+  const searchKey = shortcut("search");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const others = recent.filter((path) => path !== root).slice(0, 8);
   return (
@@ -49,7 +52,7 @@ export function TitleBar() {
         <Search />
         <span className="full">{t("title.search")}</span>
         <span className="short">{t("actions.searchEverywhere")}</span>
-        <kbd>{shortcut("search")}</kbd>
+        {searchKey && <kbd>{searchKey}</kbd>}
       </button>
       <RunWidget />
       <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
@@ -118,7 +121,7 @@ export function Strip() {
       <ToolButton icon={ProblemsTool} label={t("panel.problems")} keys="problems" panel="problems" active={bottom === "problems"} mark={errors > 0 && { count: errors, tone: "bad" }} onClick={toggleBottom("problems")} />
       <ToolButton icon={FindTool} label={t("panel.find")} keys="find" panel="find" active={bottom === "find"} onClick={toggleBottom("find")} />
       {bottom === "hierarchy" && <ToolButton icon={HierarchyTool} label={t("panel.hierarchy")} keys="hierarchy" panel="hierarchy" active onClick={toggleBottom("hierarchy")} />}
-      <ToolButton icon={TerminalTool} label={t("panel.terminal")} keys="terminal" panel="terminal" active={bottom === "terminal"} onClick={() => void showTerminal().catch(report)} />
+      <ToolButton icon={TerminalTool} label={t("panel.terminal")} keys="terminal" panel="terminal" active={bottom === "terminal"} onClick={() => void focusTerminal("button").catch(report)} />
       <ToolButton icon={GitTool} label={t("panel.git")} keys="gitPanel" panel="git" active={bottom === "git"} onClick={toggleBottom("git")} />
     </nav>
   );

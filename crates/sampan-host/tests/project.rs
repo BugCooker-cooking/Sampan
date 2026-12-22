@@ -9,6 +9,59 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 #[test]
+fn palettes_are_per_mode_and_reject_invalid_changes_atomically() {
+    let w = World::open();
+    let set =
+        |mode: &str, palette: Value| w.call("settings.palette", json!({ "mode": mode, "palette": palette }));
+    let custom = json!({ "accent":"#39768f", "terminalText":"#194a22" });
+    let dark = json!({ "current": {"type":"#bfeef0"}, "custom":custom });
+    let first = set("dark", dark.clone()).unwrap();
+    assert_eq!(first["palettes"]["dark"], dark);
+    let saved = set("light", json!({ "current":custom })).unwrap();
+    assert_eq!(saved["palettes"]["dark"], dark);
+    assert_eq!(saved["palettes"]["light"]["current"], custom);
+    for invalid in [
+        json!({ "current":{"accent":"#ZZ0000"} }),
+        json!({ "current":{"--editor":"#f5f5f5"} }),
+        json!({ "custom":{"keyword":"var(--accent)"} }),
+    ] {
+        assert_eq!(set("dark", invalid).unwrap_err().code, ErrorCode::Invalid);
+    }
+    assert_eq!(set("system", dark).unwrap_err().code, ErrorCode::Invalid);
+    let read = w.call("settings.get", json!({ "system":"en" })).unwrap();
+    assert_eq!(read["palettes"], saved["palettes"]);
+}
+
+#[test]
+fn a_failed_palette_write_does_not_leak_into_the_next_settings_save() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("preferences");
+    // A file blocks directory creation on both platforms, even for an administrator.
+    std::fs::write(&data, "unrelated").unwrap();
+    let dirs = sampan_host::Dirs {
+        data: data.clone(),
+        cache: tmp.path().join("cache"),
+    };
+    let host = sampan_host::Host::new(dirs, |_: Event| {});
+    let before = host.call("settings.get", &json!({})).unwrap();
+    let change = json!({"mode":"light", "palette":{"current":{"accent":"#155480"}}});
+    let failed = host.call("settings.palette", &change).unwrap_err();
+    assert_eq!(failed.code, ErrorCode::Io);
+    assert_eq!(std::fs::read_to_string(&data).unwrap(), "unrelated");
+    assert_eq!(host.call("settings.get", &json!({})).unwrap(), before);
+
+    std::fs::rename(&data, tmp.path().join("other")).unwrap();
+    let appearance = json!({"theme":"dark","language":"en"});
+    let saved = host.call("settings.appearance", &appearance).unwrap();
+    assert_eq!(saved["palettes"], before["palettes"]);
+    let on_disk: Value = serde_json::from_slice(&std::fs::read(data.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(on_disk["palettes"], before["palettes"]);
+    assert_eq!(on_disk["theme"], "dark");
+    let retried = host.call("settings.palette", &change).unwrap();
+    assert_eq!(retried["palettes"]["light"]["current"]["accent"], "#155480");
+}
+
+#[test]
 fn reopens_valid_files_once_without_following_external_paths() {
     let w = World::open();
     let file = w.path("pom.xml");

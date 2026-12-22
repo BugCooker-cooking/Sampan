@@ -1,0 +1,11 @@
+.terminal-find {
+  display: flex; flex: none; align-items: center; gap: 4px; height: 35px; padding: 0 10px 0 15px;
+  border-bottom: 1px solid var(--border); background: var(--panel); color: var(--muted);
+}
+.terminal-find:focus-within { box-shadow: inset 2px 0 var(--accent); }
+.terminal-find input {
+  min-width: 0; flex: 1; padding: 3px 6px; border: none; background: transparent;
+  outline: 0; font: inherit; color: var(--text);
+}
+.terminal-find span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-right: 6px; }
+.terminal-find span.none { color: var(--bad); }

@@ -30,6 +30,7 @@ pub enum Plugin {
 pub struct Settings {
     /// `system`, `light` or `dark`. Empty means `system`.
     pub theme: String,
+    pub palettes: Palettes,
     /// `zh` or `en`. Empty means the language of the system.
     pub language: String,
     /// JDKs outside of the usual places.
@@ -49,6 +50,88 @@ pub struct Settings {
     pub maven: MavenSettings,
     pub gradle: GradleSettings,
     pub agents: AgentSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Palettes {
+    pub light: Palette,
+    pub dark: Palette,
+}
+
+// A malformed colour in a hand-edited settings file must not discard the
+// user's JDKs, run configurations or other colours. RPC writes deserialize
+// the individual Palette directly and reject the entire invalid edit.
+impl<'de> Deserialize<'de> for Palettes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let data = serde_json::Value::deserialize(deserializer)?;
+        let read = |mode: &str| {
+            let colours = |slot: &str| {
+                data[mode][slot]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(key, value)| {
+                        let colour = value.as_str()?;
+                        Palette::valid(key, colour).then(|| (key.clone(), colour.to_owned()))
+                    })
+                    .collect()
+            };
+            Palette {
+                current: colours("current"),
+                custom: colours("custom"),
+            }
+        };
+        Ok(Self {
+            light: read("light"),
+            dark: read("dark"),
+        })
+    }
+}
+
+/// Keep the last custom colours available while trying built-in schemes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct Palette {
+    #[ts(type = "Record<string, string>")]
+    pub current: BTreeMap<String, String>,
+    #[ts(type = "Record<string, string>")]
+    pub custom: BTreeMap<String, String>,
+}
+
+impl Palette {
+    fn valid(key: &str, value: &str) -> bool {
+        const TOKENS: &[&str] = &[
+            "accent",
+            "background",
+            "foreground",
+            "selection",
+            "keyword",
+            "string",
+            "number",
+            "comment",
+            "doc",
+            "annotation",
+            "type",
+            "function",
+            "property",
+            "tag",
+            "terminal",
+            "terminalText",
+        ];
+        TOKENS.contains(&key)
+            && value.len() == 7
+            && value.starts_with('#')
+            && value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.current
+            .iter()
+            .chain(&self.custom)
+            .all(|(k, v)| Self::valid(k, v))
+    }
 }
 
 /// Machine-local paths. Projects can never supply a command or arguments.
@@ -375,6 +458,31 @@ mod tests {
         std::fs::write(&file, "{ not json").unwrap();
         assert_eq!(Settings::load(&file), Settings::default());
         assert!(file.with_extension("damaged.json").exists());
+    }
+
+    #[test]
+    fn keep_known_hex_colours_and_settings_from_older_versions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        std::fs::write(&file, r#"{"theme":"system"}"#).unwrap();
+        assert_eq!(Settings::load(&file).palettes, Palettes::default());
+        std::fs::write(
+            &file,
+            r##"{"theme":"dark","palettes":{
+            "light":{"current":{"background":"#F3f8ff","unknown":"#000000","accent":"#abc","type":42}},
+            "dark":{"current":null,"custom":{"tag":"url(bad)","terminal":"#101010"}}
+        }}"##,
+        )
+        .unwrap();
+        let settings = Settings::load(&file);
+        assert_eq!(settings.theme, "dark");
+        assert_eq!(settings.palettes.light.current.len(), 1);
+        assert_eq!(settings.palettes.light.current["background"], "#F3f8ff");
+        assert_eq!(settings.palettes.dark.custom.len(), 1);
+        assert_eq!(settings.palettes.dark.custom["terminal"], "#101010");
+        assert!(!file.with_extension("damaged.json").exists());
+        settings.save(&file).unwrap();
+        assert_eq!(Settings::load(&file), settings);
     }
 
     #[test]

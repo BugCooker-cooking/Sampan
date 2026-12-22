@@ -36,6 +36,7 @@ pub const METHODS: &[&str] = &[
     "app.info",
     "settings.get",
     "settings.appearance",
+    "settings.palette",
     "settings.plugin",
     "settings.agents",
     "settings.editor",
@@ -422,6 +423,17 @@ impl Host {
                     s.language = language;
                 })?;
                 reply(settings)
+            }
+            "settings.palette" => {
+                let mode = field::<String>(params, "mode")?;
+                let palette = field::<crate::settings::Palette>(params, "palette")?;
+                if !matches!(mode.as_str(), "light" | "dark") || !palette.is_valid() {
+                    return Err(HostError::invalid("invalid colour scheme"));
+                }
+                reply(self.change_settings(|s| match mode.as_str() {
+                    "light" => s.palettes.light = palette,
+                    _ => s.palettes.dark = palette,
+                })?)
             }
             "settings.plugin" => {
                 let plugin = field::<crate::settings::Plugin>(params, "plugin")?;

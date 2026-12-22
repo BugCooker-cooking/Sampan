@@ -42,7 +42,7 @@ export default function Templates({ draft, onChange }: {
       const templates = saved.filter((x) => x.key !== selected);
       if (!remove) templates.push(template);
       const settings = await call("settings.templates", { templates });
-      set({ settings });
+      set((s) => ({ settings: { ...s.settings, templates: settings.templates } }));
       change(undefined);
       select(remove ? original?.key ?? "sout" : template.key);
       keyField.current?.focus({ preventScroll: true });

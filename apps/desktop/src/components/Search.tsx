@@ -1,10 +1,15 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Command, Console, Plus, Search, Table } from "../icons";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Command, Console, Play, Plus, Search, Table } from "../icons";
 import type { Hit } from "../bindings/Hit";
 import type { Location } from "../bindings/Location";
 import type { SearchScope } from "../bindings/SearchScope";
 import { type Action, actions, perform } from "../actions";
 import { shortcut } from "../shortcuts";
+import { inputMethodKey } from "../keys";
+import { focusTerminal } from "../consoles";
+import { runChoices, runFile } from "../runChoices";
+import { runConfiguration, runGradle, runMaven, runTarget } from "../running";
+import { ConfigIcon, kinds } from "./ConfigIcon";
 import { consoleOf, sourceOf } from "../database";
 import { activate, activeTab, closeDialog, open, openLocation, reveal } from "../editor/documents";
 import { call } from "../host/api";
@@ -23,6 +28,7 @@ interface Choice {
   hint?: string;
   depth?: number;
   pick: () => unknown;
+  keepOpen?: boolean;
 }
 
 /** An open tab as a choice. Tables and consoles say which database they belong to. */
@@ -41,7 +47,7 @@ function tabChoice(tab: Tab, root: string): Choice {
 }
 
 /** A list to choose from with the keyboard. */
-function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0, isWaiting = false }: {
+function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0, isWaiting = false, runMode = false }: {
   placeholder: string;
   query: string;
   onQuery: (query: string) => void;
@@ -51,7 +57,9 @@ function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0
   start?: number;
   /** Whether the choices are still those of an earlier query. */
   isWaiting?: boolean;
+  runMode?: boolean;
 }) {
+  const list = useId();
   const [index, setIndex] = useState(start);
   const input = useRef<HTMLInputElement>(null);
   // Enter before the answer means the first of the new choices, not one of the old.
@@ -64,10 +72,11 @@ function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0
   }, []);
   const pick = (choice: Choice | undefined) => {
     if (!choice) return;
-    closeDialog();
+    if (choice.keepOpen) input.current?.focus();
+    else closeDialog();
     Promise.resolve(choice.pick()).catch(report);
   };
-  const selected = Math.min(index, choices.length - 1);
+  const selected = Math.min(Math.max(0, index), choices.length - 1);
   useEffect(() => {
     if (isWaiting || wanted.current !== query) return;
     wanted.current = null;
@@ -76,17 +85,19 @@ function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && closeDialog()}>
       <div
-        className="picker" role="dialog" onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "ArrowDown") setIndex(Math.min(selected + 1, choices.length - 1));
+        className="picker" role="dialog" aria-label={placeholder} onKeyDown={(e) => {
+          if (inputMethodKey(e.nativeEvent)) return;
+          if (runMode && e.key === "Tab") {
+            if (choices.length) setIndex((selected + (e.shiftKey ? -1 : 1) + choices.length) % choices.length);
+          } else if (e.key === "ArrowDown") setIndex(Math.min(selected + 1, choices.length - 1));
           else if (e.key === "ArrowUp") setIndex(Math.max(selected - 1, 0));
           else if (e.key === "PageDown") setIndex(Math.min(selected + 10, choices.length - 1));
           else if (e.key === "PageUp") setIndex(Math.max(selected - 10, 0));
           else if (e.key === "Enter") {
+            if (runMode && (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) return;
             if (isWaiting) wanted.current = query;
             else pick(choices[selected]);
-          }
-          else if (e.key === "Escape") closeDialog();
+          } else if (e.key === "Escape") closeDialog();
           else return;
           e.preventDefault();
           e.stopPropagation();
@@ -95,18 +106,24 @@ function Picker({ placeholder, query, onQuery, choices, header, empty, start = 0
         {header}
         <label className="picker-input">
           <Search />
-          <input ref={input} value={query} onChange={(e) => onQuery(e.target.value)} placeholder={placeholder} spellCheck={false} />
+          <input ref={input} autoComplete="off" value={query} onChange={(e) => onQuery(e.target.value)}
+            aria-label={placeholder} role="combobox" aria-expanded="true" aria-controls={list}
+            aria-activedescendant={selected >= 0 ? list + "-" + selected : undefined}
+            placeholder={placeholder} spellCheck={false} />
         </label>
-        <Rows
-          items={choices} selected={selected} height={28} className="picker-rows" empty={empty}
-          render={(c, i, style) => (
-            <div key={c.key} className={`row ${i === selected ? "selected" : ""}`} style={{ ...style, paddingLeft: 14 + (c.depth ?? 0) * 15 }} onMouseMove={() => i !== selected && setIndex(i)} onClick={() => pick(c)}>
-              {c.icon}<span className="name">{c.label}</span>
-              {c.detail && <span className="detail">{c.detail}</span>}
-              {c.hint && <kbd>{c.hint}</kbd>}
-            </div>
-          )}
-        />
+        <div id={list} role="listbox" aria-label={placeholder} style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+          <Rows
+            items={choices} selected={selected} height={28} className="picker-rows" empty={empty}
+            style={runMode ? { height: `min(44vh, ${12 + 28 * Math.max(choices.length, 3)}px)` } : undefined}
+            render={(c, i, style) => (
+              <div key={c.key} id={list + "-" + i} role="option" aria-selected={i === selected} className={`row ${i === selected ? "selected" : ""}`} style={{ ...style, paddingLeft: 14 + (c.depth ?? 0) * 15 }} onMouseMove={() => i !== selected && setIndex(i)} onClick={() => pick(c)}>
+                {c.icon}<span className="name">{c.label}</span>
+                {c.detail && <span className="detail">{c.detail}</span>}
+                {c.hint && <kbd>{c.hint}</kbd>}
+              </div>
+            )}
+          />
+        </div>
       </div>
     </div>
   );
@@ -123,7 +140,93 @@ let lastQuery = "";
 let searchLibraries = true;
 const positionSuffix = /:(\d+)(?::(\d*))?$/;
 
-export function SearchEverywhere({ scope: initial }: { scope: SearchScope | "actions" }) {
+export function SearchEverywhere({ scope }: { scope: SearchScope | "actions" | "run" }) {
+  // Never carry over search text or a deferred Enter into the run picker.
+  return scope === "run" ? <RunAnything /> : <SearchResults initial={scope} />;
+}
+
+/** Only offer launch targets the run widget knows. Build commands go through
+ * the IDE's Maven and Gradle launchers. No text is ever sent to a shell. */
+function RunAnything() {
+  const t = useT();
+  const project = useStore((s) => s.project);
+  const tab = useStore(runFile);
+  const { targets, configs, target, chosen } = runChoices(useStore((s) => s.configurations), tab);
+  const [query, setQuery] = useState("");
+  const choices: Choice[] = [];
+  const current = t("title.currentFile");
+  const run = t("title.run");
+  const text = query.trim();
+  const command = /^(mvn|maven|gradle)\s+(.+)$/i.exec(text);
+  if (!command) {
+    for (const item of targets) {
+      if (!matches(query, item.mainClass + " " + item.name)) continue;
+      const choice = {
+        key: "file-" + item.mainClass, label: item.name, hint: run,
+        detail: [current, item.ambiguous && item.module, item.mainClass].filter(Boolean).join(" · "),
+        icon: item.springBoot ? <ConfigIcon kind="springBoot" /> : <KindBadge kind="class" />,
+        pick: () => runTarget(item),
+      };
+      if (item === target) choices.unshift(choice);
+      else choices.push(choice);
+    }
+  }
+  // The default name of a saved build is itself a command. Keep its module,
+  // environment and VM options, and offer the plain command as a separate row.
+  const exactNames: Choice[] = [];
+  for (const config of configs) {
+    const kind = t(kinds[config.kind].title);
+    const build = config.kind === "maven" || config.kind === "gradle";
+    const scope = build ? config.module || t("configs.wholeProject") : config.mainClass || config.testClass;
+    const detail = [kind, scope].filter(Boolean).join(" · ");
+    if (!matches(query, command ? config.name : config.name + " " + detail)) continue;
+    const debug = config.kind === "remote";
+    const choice = {
+      key: "config-" + config.id, label: config.name, detail, hint: debug ? t("title.debug") : run,
+      icon: <ConfigIcon kind={config.kind} />, pick: () => runConfiguration(config.id, debug),
+    };
+    const group = config.name === text ? exactNames : choices;
+    if (config === chosen) group.unshift(choice);
+    else group.push(choice);
+  }
+  for (const kind of ["maven", "gradle"] as const) {
+    const gradle = kind === "gradle";
+    if (!project || (gradle ? !project.gradleModules : project.modules <= project.gradleModules)) continue;
+    const icon = <ConfigIcon kind={kind} />;
+    const prefix = gradle ? "gradle" : "mvn";
+    if (command) {
+      if (gradle !== (command[1]!.toLowerCase() === "gradle")) continue;
+      const args = command[2]!;
+      if (/[;&|<>`\r\n]|\$\(/.test(args)) continue;
+      choices.unshift({
+        key: kind, label: text, detail: t("configs.wholeProject") + " · " + project.name, icon, hint: run,
+        pick: () => (gradle ? runGradle : runMaven)(args, null),
+      });
+    } else if (matches(query, prefix) || matches(query, kind)) {
+      const exact = [prefix, kind].includes(text.toLowerCase());
+      choices.splice(exact ? 0 : choices.length, 0, {
+        key: kind, label: t(kinds[kind].title), detail: t(gradle ? "runAnything.gradle" : "runAnything.maven"),
+        icon, hint: t("runAnything.command"), keepOpen: true, pick: () => setQuery(prefix + " "),
+      });
+    }
+  }
+  if (!command && matches(query, t("runAnything.terminal") + " terminal")) {
+    choices.push({
+      key: "terminal", label: t("runAnything.terminal"), icon: <Console className="icon tone-plain" />,
+      hint: shortcut("terminal"), pick: () => focusTerminal(),
+    });
+  }
+  choices.unshift(...exactNames);
+  return <Picker query={query} onQuery={setQuery} choices={choices} runMode placeholder={t("runAnything.placeholder")}
+    header={<div className="picker-tabs">
+      <strong style={{ display: "flex", alignItems: "center", gap: 6, paddingLeft: 6 }}><Play className="icon tone-green" />{t("runAnything.title")}</strong>
+      <span className="picker-libraries"><kbd>{shortcut("runAnything")}</kbd></span>
+    </div>}
+    empty={<p className="empty">{t("runAnything.noMatch")}</p>}
+  />;
+}
+
+function SearchResults({ initial }: { initial: SearchScope | "actions" }) {
   const t = useT();
   const root = useStore((s) => s.project?.root ?? "");
   const filesVersion = useStore((s) => s.filesVersion);
@@ -193,7 +296,7 @@ export function SearchEverywhere({ scope: initial }: { scope: SearchScope | "act
   return (
     <div
       onKeyDownCapture={(e) => {
-        if (e.key !== "Tab") return;
+        if (e.key !== "Tab" || inputMethodKey(e.nativeEvent)) return;
         e.preventDefault();
         const at = scopes.findIndex((s) => s.scope === scope);
         setScope(scopes[(at + (e.shiftKey ? scopes.length - 1 : 1)) % scopes.length]?.scope ?? "all");

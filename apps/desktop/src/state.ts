@@ -139,7 +139,7 @@ export interface Choice {
 }
 
 export type Dialog =
-  | { kind: "search"; scope: SearchScope | "actions" }
+  | { kind: "search"; scope: SearchScope | "actions" | "run" }
   | { kind: "settings"; section?: "plugins" | "jdk" | "editor" | "keymap" | "templates" | "maven" | "gradle" }
   | { kind: "packages"; module?: number | null }
   | { kind: "recentFiles" }
@@ -233,6 +233,7 @@ export interface State {
 
 const emptySettings: Settings = {
   theme: "", language: "", disabledPlugins: [], keymap: {}, templates: [], jdks: [], recent: [], projects: {},
+  palettes: { light: { current: {}, custom: {} }, dark: { current: {}, custom: {} } },
   agents: { programs: { codex: null, claude: null }, startPaused: false, keepReview: false },
   editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true, localHistory: true },
   maven: { userSettings: null, localRepository: null, offline: false, updateSnapshots: false, skipTests: false, threads: "", vmOptions: "" },

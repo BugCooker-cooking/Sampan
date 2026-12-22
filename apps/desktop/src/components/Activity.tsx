@@ -74,7 +74,7 @@ function Agent({ state }: { state: Activity }) {
           {state.running ? <CircleDot size={13} /> : <CircleCheck size={13} />}
           {t(state.running ? state.connected ? "activity.connected" : "activity.running" : "activity.ended")}
         </span>
-        {available && <IconButton icon={Console} label={t("activity.showTerminal")} onClick={() => set({ activeTerminal: terminal, bottom: "terminal" })} />}
+        {available && <IconButton icon={Console} label={t("activity.showTerminal")} onClick={() => set({ activeTerminal: terminal, bottom: "terminal", focused: "terminal" })} />}
       </div>
       {latest && <div className="activity-progress" aria-live="polite">
         <div>

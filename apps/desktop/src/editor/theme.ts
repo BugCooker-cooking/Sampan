@@ -48,15 +48,15 @@ export const floating = EditorView.theme({
 });
 
 const view = EditorView.theme({
-  "&": { height: "100%", fontSize: "var(--code-size, 13px)", color: "var(--text)", backgroundColor: "var(--editor)" },
+  "&": { height: "100%", fontSize: "var(--code-size, 13px)", color: "var(--code-foreground, var(--text))", backgroundColor: "var(--code-background, var(--editor))" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--code-font, var(--mono))", lineHeight: "var(--code-line, 1.6)", fontVariantLigatures: "var(--code-ligatures, none)" },
-  ".cm-content": { caretColor: "var(--accent)", padding: "6px 0 40vh" },
-  ".cm-cursor": { borderLeftColor: "var(--accent)", borderLeftWidth: "2px" },
-  ".cm-gutters": { backgroundColor: "var(--editor)", color: "var(--faint)", border: "none" },
+  ".cm-content": { caretColor: "var(--code-accent, var(--accent))", padding: "6px 0 40vh" },
+  ".cm-cursor": { borderLeftColor: "var(--code-accent, var(--accent))", borderLeftWidth: "2px" },
+  ".cm-gutters": { backgroundColor: "var(--code-background, var(--editor))", color: "var(--faint)", border: "none" },
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "34px", padding: "0 10px 0 6px" },
   ".cm-activeLine": { backgroundColor: "var(--line)" },
-  ".cm-activeLineGutter": { backgroundColor: "var(--line)", color: "var(--accent)", fontWeight: "600" },
+  ".cm-activeLineGutter": { backgroundColor: "var(--line)", color: "var(--code-accent, var(--accent))", fontWeight: "600" },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": {
     backgroundColor: "var(--selection)",
   },
@@ -144,7 +144,7 @@ const view = EditorView.theme({
   ".cm-collapsedLines:before, .cm-collapsedLines:after": { content: "'⋯'", color: "var(--faint)" },
   ".cm-chunkButtons button.take-over": { padding: "1px 8px", border: "1px solid var(--border-strong)", borderRadius: "5px", background: "var(--raised)", color: "var(--text)", fontFamily: "var(--ui)", fontSize: "12px" },
   // SQL within a string is no string, and what the program puts into it is no SQL.
-  ".cm-sql": { color: "var(--text)" },
+  ".cm-sql": { color: "var(--code-foreground, var(--text))" },
   ".cm-place": { color: "var(--code-property)" },
   // The statement that would be run.
   ".cm-line.cm-statement": { boxShadow: "inset 2px 0 0 var(--accent-soft)" },
@@ -163,7 +163,7 @@ const view = EditorView.theme({
   ".cm-hint.type": { margin: "0 2px 0 4px" },
   ".cm-hint.chain": { margin: "0 0 0 14px", backgroundColor: "transparent", color: "var(--faint)" },
   // The headers that stay. They are above the gutters, and below what floats.
-  ".cm-sticky": { position: "absolute", left: "0", zIndex: "210", overflow: "hidden", backgroundColor: "var(--editor)", boxShadow: "0 1px 0 var(--border), 0 6px 12px -8px rgb(0 0 0 / 30%)" },
+  ".cm-sticky": { position: "absolute", left: "0", zIndex: "210", overflow: "hidden", backgroundColor: "var(--code-background, var(--editor))", boxShadow: "0 1px 0 var(--border), 0 6px 12px -8px rgb(0 0 0 / 30%)" },
   ".cm-sticky:empty": { display: "none" },
   ".cm-sticky > div": { display: "flex", fontFamily: "var(--code-font, var(--mono))", fontVariantLigatures: "var(--code-ligatures, none)", whiteSpace: "pre", cursor: "pointer" },
   ".cm-sticky > div:hover": { backgroundColor: "var(--hover)" },

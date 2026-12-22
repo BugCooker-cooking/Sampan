@@ -4,11 +4,12 @@ import { Splitter, useSize } from "./components/common";
 import { Dialogs } from "./components/Dialogs";
 import { Editor } from "./components/Editor";
 import { StatusBar, Strip, TitleBar, ToolStrip } from "./components/Frame";
-import { Questions } from "./components/GitDialogs";
+import { Questions } from "./components/GitQuestions";
 import { ProjectTree } from "./components/ProjectTree";
 import { Structure } from "./components/Structure";
 import { Welcome } from "./components/Welcome";
 import { recolour, refont } from "./consoles";
+import { applyPalette, effectiveMode } from "./palette";
 import { applyLook } from "./editor/look";
 import { inDesktopApp } from "./host/api";
 import { isMac, nameMenu } from "./host/platform";
@@ -28,18 +29,21 @@ const menuWords = ["about", "hide", "hideOthers", "showAll", "quit", "edit", "cu
 /** Applies the theme and the language to the page, and follows the system if asked to. */
 function useTheme(): void {
   const theme = useStore((s) => s.settings.theme);
+  const palettes = useStore((s) => s.settings.palettes);
   const language = useStore((s) => s.settings.language);
   useLayoutEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
+    let reset: (() => void) | undefined;
     const apply = () => {
-      const dark = theme === "dark" || (theme !== "light" && system.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      const mode = effectiveMode(theme, system.matches);
+      reset?.();
+      reset = applyPalette(document.documentElement, mode, palettes?.[mode].current);
       recolour();
     };
     apply();
     system.addEventListener("change", apply);
-    return () => system.removeEventListener("change", apply);
-  }, [theme]);
+    return () => { system.removeEventListener("change", apply); reset?.(); };
+  }, [theme, palettes]);
   useEffect(() => {
     document.documentElement.lang = languageOf(language) === "zh" ? "zh-CN" : "en";
     nameMenu(Object.fromEntries(menuWords.map((word) => [word, t(`menu.${word}`)]))).catch(report);

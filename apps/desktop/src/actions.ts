@@ -1,7 +1,7 @@
 // Everything that has a shortcut. The keys are those of IntelliJ IDEA.
 
 import { extract, generate, inEditor, inline, optimizeImports, refactorThis, reformat, showActions, surround } from "./coding";
-import { newTerminal } from "./consoles";
+import { focusTerminal } from "./consoles";
 import { currentLocation, shareLocation, startActivity, useActivity } from "./activity";
 import { toggleBlame } from "./editor/blame";
 import { compareActive, nextDifference, rollbackHere } from "./editor/changes";
@@ -20,7 +20,7 @@ import { askAbout } from "./editor/ask";
 import { currentRepository, newBranch, rollbackSelected, run as runGit, showCommit, showHistory, showPush, startRepository, stash, update, useGit } from "./git";
 import { isMac } from "./host/platform";
 import { type Key, t } from "./i18n";
-import { combination } from "./keys";
+import { combination, DoubleModifier, inputMethodKey, terminalShortcut, watchModifiers } from "./keys";
 import { previewable, previewMapper } from "./mappers";
 import { build, runSelected, stopCurrent } from "./running";
 import { submit } from "./sheets";
@@ -83,13 +83,6 @@ export const toggleLeft = (panel: LeftPanel) => () => set((s) => ({ left: s.left
 export const toggleRight = (panel: RightPanel) => () => set((s) => ({ right: s.right === panel ? null : panel }));
 export const toggleBottom = (panel: BottomPanel) => () => set((s) => ({ bottom: s.bottom === panel ? null : panel }));
 
-export async function showTerminal(): Promise<void> {
-  const { project, terminals, bottom } = get();
-  if (bottom === "terminal") set({ bottom: null });
-  else if (terminals.length > 0) set({ bottom: "terminal" });
-  else if (project) await newTerminal(project.root);
-}
-
 const inFile = (act: (path: string) => unknown) => () => {
   const tab = activeTab();
   if (tab && !tab.libraryType && !tab.table) return act(tab.path);
@@ -127,7 +120,8 @@ const rollBack = () => (document.activeElement?.closest(".commit") ? rollbackSel
 
 export const actions: Action[] = [
   { id: "localHistory", title: "history.name", run: () => set({ dialog: { kind: "history" } }) },
-  { id: "search", title: "actions.searchEverywhere", run: () => set({ dialog: { kind: "search", scope: "all" } }) },
+  { id: "search", title: "actions.searchEverywhere", mac: "DoubleShift", other: "DoubleShift", run: () => set({ dialog: { kind: "search", scope: "all" } }) },
+  { id: "runAnything", title: "runAnything.title", mac: "DoubleCtrl", other: "DoubleCtrl", run: () => set({ dialog: { kind: "search", scope: "run" } }) },
   { id: "class", title: "actions.goClass", mac: "Mod+O", other: "Mod+N", run: () => set({ dialog: { kind: "search", scope: "types" } }) },
   { id: "file", title: "actions.goFile", mac: "Mod+Shift+O", other: "Mod+Shift+N", run: () => set({ dialog: { kind: "search", scope: "files" } }) },
   { id: "symbol", title: "actions.goSymbol", mac: "Mod+Alt+O", other: "Mod+Alt+Shift+N", run: () => set({ dialog: { kind: "search", scope: "members" } }) },
@@ -247,7 +241,7 @@ export const actions: Action[] = [
   { id: "runPanel", title: "actions.toggleRun", mac: "Mod+4", other: "Alt+4", run: toggleBottom("run") },
   { id: "debugPanel", title: "actions.toggleDebug", mac: "Mod+5", other: "Alt+5", run: toggleBottom("debug") },
   { id: "problems", title: "actions.toggleProblems", mac: "Mod+6", other: "Alt+6", run: toggleBottom("problems") },
-  { id: "terminal", title: "actions.terminal", mac: "Alt+F12", other: "Alt+F12", run: showTerminal },
+  { id: "terminal", title: "actions.terminal", mac: "Alt+F12", other: "Alt+F12", run: () => focusTerminal("shortcut") },
   { id: "services", title: "panel.services", run: toggleBottom("services") },
   { id: "hierarchy", title: "actions.toggleHierarchy", mac: "Mod+8", other: "Alt+8", run: toggleBottom("hierarchy") },
   { id: "gitPanel", title: "actions.toggleGit", mac: "Mod+9", other: "Alt+9", run: toggleBottom("git") },
@@ -278,39 +272,45 @@ export function perform(action: Action): void {
 
 /** Listens for shortcuts before the editor or a terminal sees them. */
 export function startShortcuts(): void {
-  let lastShift = 0;
-  const dialogTakesKeys = (e: KeyboardEvent) => {
-    const dialog = get().dialog;
-    return dialog && (dialog.kind === "settings" || e.target instanceof Element && e.target.classList.contains("view-opening"));
+  const taps = new DoubleModifier();
+  watchModifiers(taps);
+  // Build once per keymap, not once per keystroke. Several editor actions
+  // can share a binding and need their focus conditions checked at dispatch.
+  const bindings = new Map<string, Action[]>();
+  let keymap: Record<string, string> | undefined;
+  const handle = (e: KeyboardEvent) => {
+    const { project, dialog, settings } = get();
+    if (!project || e.defaultPrevented || inputMethodKey(e) || (dialog && dialog.kind !== "search")) {
+      taps.reset();
+      return;
+    }
+    const double = taps.read(e);
+    if (!double && (e.type === "keyup" || /^(Control|Meta|Shift|Alt)/.test(e.code))) return;
+    if (settings.keymap !== keymap) {
+      bindings.clear();
+      keymap = settings.keymap;
+      for (const action of actions) {
+        for (const key of keysOf(action.id)) {
+          const group = bindings.get(key);
+          if (group) group.push(action);
+          else bindings.set(key, [action]);
+        }
+      }
+    }
+    const pressed = double ?? combination(e);
+    const action = bindings.get(pressed)?.find((a) => a.when?.() ?? true);
+    if (!action) return;
+    const target = e.target instanceof Element ? e.target : undefined;
+    const terminal = target?.closest(".terminal-panel");
+    // Keep the program console's existing Ctrl shortcuts on Windows.
+    if (!terminal && !isMac && target?.closest(".console") && e.ctrlKey && !e.shiftKey && !/F\d+$/.test(e.code)) return;
+    if (terminal && !terminalShortcut(action.id, pressed)) return;
+    if (dialog && !["search", "runAnything", "actions", "class", "file", "symbol"].includes(action.id)) return;
+    if (e.repeat && ["terminal", "search", "runAnything"].includes(action.id)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    perform(action);
   };
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.key !== "Shift") lastShift = 0;
-      if (!get().project || e.isComposing || dialogTakesKeys(e)) return;
-      const pressed = combination(e);
-      const action = actions.find((a) => keysOf(a.id).includes(pressed) && (a.when?.() ?? true));
-      // Ctrl+R (history) and Ctrl+D (EOF) also bind Run/Debug on macOS.
-      const inConsole = e.target instanceof Element && e.target.closest(".console") !== null;
-      const passCtrl = inConsole && (!isMac || get().bottom === "terminal");
-      if (!action || (passCtrl && e.ctrlKey && !e.metaKey && !e.shiftKey && !/F\d+$/.test(e.code))) return;
-      e.preventDefault();
-      e.stopPropagation();
-      perform(action);
-    },
-    true,
-  );
-  window.addEventListener(
-    "keyup",
-    (e) => {
-      if (e.key !== "Shift" || !get().project || dialogTakesKeys(e) || get().settings.keymap.search !== undefined) return;
-      const now = performance.now();
-      if (lastShift > 0 && now - lastShift < 320) {
-        lastShift = 0;
-        set({ dialog: { kind: "search", scope: "all" } });
-      } else lastShift = now;
-    },
-    true,
-  );
-  window.addEventListener("mousedown", () => (lastShift = 0), true);
+  window.addEventListener("keydown", handle, true);
+  window.addEventListener("keyup", handle, true);
 }

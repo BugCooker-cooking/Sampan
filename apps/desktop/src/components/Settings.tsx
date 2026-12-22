@@ -8,12 +8,10 @@ import { EditorView } from "@codemirror/view";
 import { ArrowRight, ClassNode, CodePage, Coffee, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, TextSize, Trash } from "../icons";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EditorSettings } from "../bindings/EditorSettings";
-import type { GradleSettings } from "../bindings/GradleSettings";
 import type { GradleTools } from "../bindings/GradleTools";
 import type { Jdk } from "../bindings/Jdk";
 import type { JdkOrigin } from "../bindings/JdkOrigin";
 import type { MavenDefaults } from "../bindings/MavenDefaults";
-import type { MavenSettings } from "../bindings/MavenSettings";
 import type { MavenTool } from "../bindings/MavenTool";
 import type { Profile } from "../bindings/Profile";
 import type { ProjectSettings } from "../bindings/ProjectSettings";
@@ -33,6 +31,8 @@ import { enablePlugin, pluginIds } from "../tools";
 import { shortPath } from "./Dialogs";
 import { IconButton } from "./common";
 import { Binding, ResetKeymap } from "./Keymap";
+import { appearance, changeGradle, changeLook, changeMaven } from "./settingChanges";
+import { ColourScheme, colourWords } from "./ColourScheme";
 import { Modal, Segments } from "./Modal";
 import Templates, { type TemplateDraft } from "./Templates";
 import "./templates.css";
@@ -68,13 +68,8 @@ public record Order(long id, String customer, List<Item> items, Instant placedAt
 
 const THEME_SAMPLE = `public record Order(int id, String customer) {
     // #42 · Sampan
-    public String label() {
-        return "#" + id + " · " + customer;
-    }
-
-    public boolean isNew() {
-        return id == 0;
-    }
+    String label() { return "#" + id + " · " + customer; }
+    boolean isNew() { return id == 0; }
 }`;
 
 /** The look of code, as it will be in the editor. */
@@ -222,29 +217,12 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
   const userSettings = settings.maven.userSettings;
   useEffect(() => void call("maven.defaults", { userSettings }).then(setDefaults, report), [userSettings]);
 
-  const appearance = async (theme: string, language: string) => set({ settings: await call("settings.appearance", { theme, language }) });
-  const changeLook = (change: Partial<EditorSettings>) => {
-    const editor = { ...look, ...change };
-    // At once on the screen, and kept when the host has it.
-    set({ settings: { ...settings, editor } });
-    void call("settings.editor", { editor }).then((s) => set({ settings: s }), report);
-  };
   const configure = async (change: Partial<ProjectTools>) => {
     if (id === undefined || !chosen) return;
     const next = { ...chosen, ...change };
     setChosen(next);
     const { jdk, maven, mavenProfiles, gradle, gradleJdk } = next;
     await call("project.configure", { project: id, jdk, maven, mavenProfiles, gradle, gradleJdk });
-  };
-  const changeMaven = (change: Partial<MavenSettings>) => {
-    const maven = { ...settings.maven, ...change };
-    set({ settings: { ...settings, maven } });
-    void call("settings.maven", { maven }).then((s) => set({ settings: s }), report);
-  };
-  const changeGradle = (change: Partial<GradleSettings>) => {
-    const gradle = { ...settings.gradle, ...change };
-    set({ settings: { ...settings, gradle } });
-    void call("settings.gradle", { gradle }).then((s) => set({ settings: s }), report);
   };
   const removeJdk = async (home: string) => {
     setJdks(await call("jdk.remove", { home }));
@@ -297,8 +275,9 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
     {
       id: "appearance", title: t("settings.appearance"), icon: Palette,
       rows: [
-        row("theme", t("settings.theme"), <ThemeChoice value={settings.theme || "system"} onChange={(v) => void appearance(v, settings.language).catch(report)} />, `${t("settings.light")} ${t("settings.dark")}`),
-        row("language", t("settings.language"), <Segments label={t("settings.language")} value={languageOf(settings.language)} choices={[["zh", "简体中文"], ["en", "English"]]} onChange={(v) => void appearance(settings.theme, v).catch(report)} />, "简体中文 English"),
+        row("theme", t("settings.theme"), <ThemeChoice value={settings.theme || "system"} onChange={(theme) => appearance({ theme })} />, `${t("settings.light")} ${t("settings.dark")}`),
+        { key: "palette", words: [t("palette.palette"), ...colourWords.map((key) => t(`palette.${key}`)), "hex"].join(" "), node: <ColourScheme key="palette" /> },
+        row("language", t("settings.language"), <Segments label={t("settings.language")} value={languageOf(settings.language)} choices={[["zh", "简体中文"], ["en", "English"]]} onChange={(language) => appearance({ language })} />, "简体中文 English"),
       ],
     },
     {
@@ -554,6 +533,7 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
                     <button type="button" className="settings-restore" onClick={() => choose("editor")}>{t("settings.editor")} <ArrowRight size={14} /></button>
                   </div>
                   <Preview sample={THEME_SAMPLE} />
+                  <div className="scheme-terminal" aria-label={t("panel.terminal")}><span aria-hidden="true">❯</span> java Order.java <span>·</span> #42 · Sampan</div>
                 </div>
               )}
             </>

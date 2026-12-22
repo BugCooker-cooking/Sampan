@@ -122,8 +122,11 @@ impl Shared {
         let mut settings = self.settings.lock();
         let before = settings.clone();
         let result = change(&mut settings);
-        if *settings != before {
-            settings.save(&self.dirs.settings())?;
+        if *settings != before
+            && let Err(error) = settings.save(&self.dirs.settings())
+        {
+            *settings = before;
+            return Err(error.into());
         }
         Ok(result)
     }

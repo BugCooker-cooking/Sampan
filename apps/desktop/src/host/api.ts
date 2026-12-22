@@ -189,6 +189,7 @@ export interface Methods {
   /** `system`: the language of the system, for what the host has to say. */
   "settings.get": [{ system: string }, Settings];
   "settings.appearance": [{ theme: string; language: string }, Settings];
+  "settings.palette": [{ mode: "light" | "dark"; palette: Settings["palettes"]["light"] }, Settings];
   "settings.plugin": [{ plugin: Plugin; enabled: boolean }, Settings];
   "settings.agents": [{ agents: AgentSettings }, Settings];
   "settings.editor": [{ editor: EditorSettings }, Settings];

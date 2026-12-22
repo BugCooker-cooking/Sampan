@@ -10,10 +10,7 @@ import { useT } from "../i18n";
 import { type Answers, type Choice, type Field, get, type MenuItem, report, useStore } from "../state";
 import { CodeView } from "./CodeView";
 import { IconButton, Menu } from "./common";
-import { CloneDialog, PushDialog } from "./GitDialogs";
-import { Members } from "./Members";
 import { Modal } from "./Modal";
-import { Peek } from "./Peek";
 import { PickPopup } from "./Pick";
 import { Rename } from "./Rename";
 import { Locations, RecentFiles, SearchEverywhere, StructurePicker } from "./Search";
@@ -40,6 +37,10 @@ function dialogView<P extends object>(load: LoadView<P>) {
   return onDemand(load, { fallback: () => <OpeningDialog />, onFailure: closeDialog });
 }
 
+const CloneDialog = dialogView(() => import("./GitDialogs").then((m) => ({ default: m.CloneDialog })));
+const PushDialog = dialogView(() => import("./GitDialogs").then((m) => ({ default: m.PushDialog })));
+const Members = dialogView(() => import("./Members").then((m) => ({ default: m.Members })));
+const Peek = dialogView(() => import("./Peek").then((m) => ({ default: m.Peek })));
 const AttachDialog = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.AttachDialog })));
 const BreakpointPopover = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.BreakpointPopover })));
 const BreakpointsDialog = dialogView(() => import("./Breakpoints").then((m) => ({ default: m.BreakpointsDialog })));
