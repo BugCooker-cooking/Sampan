@@ -175,9 +175,24 @@ useStore.subscribe((now, before) => {
   returnFocus = focused instanceof HTMLElement && focused.closest(".grid, .terminal-panel") ? focused : null;
 });
 
+// A source link can still be resolving, or waiting for the editor to become
+// visible, when the user resumes work in the terminal.
+let terminalInput = 0;
+export function resumeTerminalInput() {
+  terminalInput++;
+}
+
+export function pendingSourceLink() {
+  const input = terminalInput;
+  const project = get().project?.id;
+  return () => input === terminalInput && project === get().project?.id;
+}
+
 /** Waits for the next frame: until then the editor may still be hidden. */
 function focusSoon(gently = false): void {
+  const input = terminalInput;
   requestAnimationFrame(() => {
+    if (input !== terminalInput) return;
     const focused = document.activeElement;
     if (gently && focused && focused !== document.body) return;
     if (gently && returnFocus?.isConnected && !get().dialog) return returnFocus.focus({ preventScroll: true });

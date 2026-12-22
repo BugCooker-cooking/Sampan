@@ -4,7 +4,7 @@ import type { RunInfo } from "./bindings/RunInfo";
 import type { RunTarget } from "./bindings/RunTarget";
 import { dropRun } from "./consoles";
 import { attach, debug, dropSession, showRun, swapEverywhere } from "./debugging";
-import { openLocation, open, saveBeforeLaunch } from "./editor/documents";
+import { open, pendingSourceLink, saveBeforeLaunch } from "./editor/documents";
 import { call } from "./host/api";
 import { runChoices, runFile } from "./runChoices";
 import { t } from "./i18n";
@@ -194,12 +194,12 @@ export const build = async () => {
 
 /** Opens the line a stack trace mentions, in the project or in a library. */
 export async function openStackFrame(className: string, line: number): Promise<void> {
+  const wanted = pendingSourceLink();
   const type = className.replace(/\$.*$/, "");
   const simple = type.split(".").pop() ?? type;
   const hits = await call("search.everywhere", { project: projectId(), query: simple, scope: "types" });
   const hit = hits.find((h) => `${h.container}.${h.name}` === type);
-  if (!hit) return;
+  if (!hit || !wanted()) return;
   const span = { line: line - 1, column: 0, endColumn: 0 };
-  if (hit.libraryType) await openLocation({ path: hit.path, libraryType: hit.libraryType, span, title: "", container: "" });
-  else await open({ path: hit.path, libraryType: null, span });
+  await open({ path: hit.path, libraryType: hit.libraryType, span }, { wanted });
 }

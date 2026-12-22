@@ -6,7 +6,7 @@ import type { RunInfo } from "../bindings/RunInfo";
 import type { TextMatch } from "../bindings/TextMatch";
 import { closeTerminal, mount, newTerminal, terminalConsole } from "../consoles";
 import { startActivity, useActivity } from "../activity";
-import { open } from "../editor/documents";
+import { open, resumeTerminalInput } from "../editor/documents";
 import { call } from "../host/api";
 import { baseName, folderOf, relativePath } from "../host/platform";
 import { useT } from "../i18n";
@@ -117,7 +117,10 @@ function Terminals() {
     if (session && box.current) return mount(session, box.current, tools.finding || get().focused !== "terminal");
   }, [session]);
   return (
-    <section className="panel terminal-panel" onKeyDownCapture={tools.onKeyDownCapture}>
+    <section className="panel terminal-panel"
+      onPointerDownCapture={resumeTerminalInput} onFocusCapture={resumeTerminalInput}
+      onPasteCapture={resumeTerminalInput} onCompositionStartCapture={resumeTerminalInput}
+      onKeyDownCapture={(e) => { resumeTerminalInput(); tools.onKeyDownCapture(e); }}>
       <header className="panel-header">
         <h2>{t("panel.terminal")}</h2>
         <Subtabs active={active}>

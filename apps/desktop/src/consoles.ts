@@ -8,7 +8,7 @@ import { pauseForEditor } from "./activity";
 import { codeFonts, lookOf } from "./editor/look";
 import { call } from "./host/api";
 import { get, projectId, report, set } from "./state";
-import { editor, open } from "./editor/documents";
+import { editor, open, pendingSourceLink } from "./editor/documents";
 import { t } from "./i18n";
 import { openStackFrame } from "./running";
 import { isInside } from "./testing";
@@ -112,7 +112,8 @@ function addSourceLinks(terminal: Terminal, dir?: string): void {
           pauseForEditor();
           if ("className" in target) return openStackFrame(target.className, line);
           const column = target.column - 1;
-          await open({ path: target.path, libraryType: null, span: { line: line - 1, column, endColumn: column } });
+          await open({ path: target.path, libraryType: null, span: { line: line - 1, column, endColumn: column } },
+            { wanted: pendingSourceLink() });
         };
         links.push({ text: text.slice(link.start, link.end), range: cells, activate: () => void jump().catch(report) });
       }
