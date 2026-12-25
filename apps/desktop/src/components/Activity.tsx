@@ -3,6 +3,9 @@ import { useState } from "react";
 import {
   markReviewed, reviewNext, setFollowing, shareable, shareLocation, showLocation, startActivity, stopActivity, useActivity, useAgentPrograms,
 } from "../activity";
+import { type DesktopApp, chooseDesktop, chooseProjects, connectDesktop, desktopClients, layout, useCompanion, useCustomApp, windowsDesktop } from "../companion";
+import { terminalCompanion } from "../consoles";
+import { PanelRight, Plus, Window, TerminalTool } from "../icons";
 import { build } from "../running";
 import { showReviewImpact } from "../hierarchy";
 import { call } from "../host/api";
@@ -26,30 +29,71 @@ import "./Activity.css";
 
 const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
 
+async function accompany(app?: DesktopApp) {
+  const project = projectId();
+  const roots = app ? await chooseProjects() : [];
+  if (!roots || !project || projectId() !== project) return;
+  if (!useActivity.getState().current) await startActivity("watch");
+  const state = useActivity.getState().current;
+  if (!project || projectId() !== project || state?.kind !== "watch" || !state.running) return;
+  const previous = useActivity.getState().following;
+  setFollowing(false);
+  const opened = app ? await connectDesktop(app, state.session, roots) : await layout("side");
+  if (!opened && previous && useActivity.getState().current?.session === state.session) setFollowing(true);
+}
+
+async function pickAndConnect() {
+  if (await chooseDesktop()) await accompany("custom");
+}
+
 function Launcher() {
   const t = useT();
   const pending = useActivity((s) => s.pending);
   const projectEdits = useActivity((s) => s.projectEdits);
   const loading = useStore((s) => s.project?.loading);
   const programs = useAgentPrograms();
+  const pins = useStore(s => s.settings.agents.programs);
+  const custom = useCustomApp();
   const settings = () => set({ dialog: { kind: "settings", section: "plugins" } });
   if (pending || loading) return <Empty icon={Spinner} spin>{t(pending ? "activity.starting" : "status.loading")}</Empty>;
   return (
     <div className="activity-launch">
       <p>{t("activity.intro")}</p>
+      {desktopClients.map(app => <button key={app} type="button" className="sc-local-launch" onClick={() => void accompany(app).catch(report)}>
+        <Window size={18} className="tone-accent" />
+        <span>{t("local.launch", { app })}<small>{t("local.guide")}</small></span>
+        <ChevronRight />
+      </button>)}
+      {custom && <button type="button" className="sc-local-launch" onClick={() => void accompany("custom").catch(report)}>
+        <Window size={18} /><span>{t("local.launch", { app: custom })}<small>{t("local.custom")}</small></span><ChevronRight />
+      </button>}
+      {windowsDesktop && <button type="button" className="sc-choose" onClick={() => void pickAndConnect().catch(report)}>
+        <Plus /><span>{t(custom ? "local.replace" : "local.choose")}</span><ChevronRight />
+      </button>}
       <Segments label={t("activity.permissions")} value={projectEdits ? "edit" : "inherit"}
         choices={[["edit", t("activity.editProject")], ["inherit", t("activity.inherit")]]}
         onChange={(mode) => useActivity.setState({ projectEdits: mode === "edit" })} />
       {starts.map(([kind, Icon]) => {
         const path = kind === "codex" || kind === "claude" ? programs?.[kind] : undefined;
+        const source = kind === "codex" || kind === "claude" ? t(pins[kind] ? "activity.pinned" : "activity.path") : "";
         const hint = projectEdits && (kind === "codex" || kind === "claude") ? t(`activity.edit.${kind}`) : t(`activity.hint.${kind}`);
-        return <button key={kind} type="button" data-launch={kind} title={path ?? undefined}
+        return <button key={kind} type="button" data-launch={kind} title={path ? `${source} · ${path}` : undefined}
           onClick={() => path === null ? settings() : void startActivity(kind)}>
           <Icon className={kind === "claude" ? "tone-orange" : "tone-accent"} size={18} />
-          <span>{t(`activity.${kind}`)}<small>{path === null ? t("activity.chooseProgram") : hint}</small></span>
+          <span>{t(`activity.${kind}`)}<small>{path === null ? t("activity.chooseProgram") : hint}</small>{path && <small className="program-source">{source}</small>}</span>
           <ChevronRight />
         </button>;
       })}
+      <button type="button" onClick={() => void terminalCompanion().catch(report)}>
+        <TerminalTool size={18} className="tone-accent" />
+        <span>{t("companion.terminal")}<small>{t("companion.terminalHelp")}</small></span>
+        <ChevronRight />
+      </button>
+      <button type="button" className="sc-launch" onClick={() => void accompany().catch(report)}>
+        <PanelRight size={18} className="tone-accent" />
+        <span>{t("companion.launch")}<small>{t("companion.guide")}</small></span>
+        <ChevronRight />
+      </button>
       <p>{t("activity.privacy")} <button type="button" className="link" onClick={settings}>{t("activity.programs")}</button></p>
     </div>
   );
@@ -74,7 +118,7 @@ function Agent({ state }: { state: Activity }) {
           {state.running ? <CircleDot size={13} /> : <CircleCheck size={13} />}
           {t(state.running ? state.connected ? "activity.connected" : "activity.running" : "activity.ended")}
         </span>
-        {available && <IconButton icon={Console} label={t("activity.showTerminal")} onClick={() => set({ activeTerminal: terminal, bottom: "terminal" })} />}
+        {available && <IconButton icon={Console} label={t("activity.showTerminal")} onClick={() => set({ activeTerminal: terminal, bottom: "terminal", focused: "terminal" })} />}
       </div>
       {latest && <div className="activity-progress" aria-live="polite">
         <div>
@@ -189,6 +233,8 @@ function Files({ state }: { state: Activity }) {
 export default function ChangeTracker() {
   const t = useT();
   const { current, pending, following } = useActivity();
+  const custom = useCustomApp();
+  const { mode, busy } = useCompanion();
   return (
     <section className="panel activity">
       <PanelHeader title={t("tools.activity")}>
@@ -201,6 +247,14 @@ export default function ChangeTracker() {
       </PanelHeader>
       {!current ? <Launcher /> : <>
         <Agent key={current.session} state={current} />
+        {current.kind === "watch" && current.running && mode === "normal" && <div className="sc-modes">
+          {desktopClients.map(app => <button type="button" key={app} className="sc-dock" disabled={busy || pending}
+            onClick={() => void accompany(app).catch(report)}><Window />{app}</button>)}
+          {custom && <button type="button" className="sc-dock" disabled={busy || pending} onClick={() => void accompany("custom").catch(report)}><Window /><span>{custom}</span></button>}
+          {windowsDesktop && <button type="button" className="sc-dock" disabled={busy || pending} onClick={() => void pickAndConnect().catch(report)}><Plus />{t(custom ? "local.replace" : "local.choose")}</button>}
+          <button type="button" className="sc-dock" disabled={busy || pending}
+            onClick={() => void accompany().catch(report)}><PanelRight />{t("companion.compact")}</button>
+        </div>}
         {current.running && !following && <button type="button" className="activity-resume" onClick={() => setFollowing(true)}><EyeOff size={14} />{t("activity.paused")}<span>{t("activity.resume")}</span></button>}
         <Files key={`files-${current.session}`} state={current} />
         {!current.running && <div className="activity-restart"><button type="button" className="button small" disabled={pending} onClick={() => void stopActivity(true)}>{t("activity.new")}</button></div>}

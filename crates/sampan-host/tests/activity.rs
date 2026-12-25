@@ -297,11 +297,24 @@ fn a_terminal_ending_freezes_its_own_session_and_reports_its_exit_code() {
     w.wait(|e| matches!(e, Event::TerminalClosed { terminal, code: Some(7) } if *terminal == id));
     assert_eq!(status(&w)["running"], false);
     assert_eq!(diff(&w, "out.txt")["after"], "before exit");
+    let resize = |id: u32| w.call("terminal.resize", json!({"terminal":id,"columns":102,"rows":31}));
+    let ended = |id: u32| {
+        assert_eq!(resize(id).unwrap(), Value::Null);
+        let write = w.call("terminal.write", json!({"terminal":id,"text":"never delivered"}));
+        assert_eq!(write.unwrap_err().code, ErrorCode::NotFound);
+    };
+    ended(id);
+    assert_eq!(resize(0).unwrap_err().code, ErrorCode::NotFound);
+    assert_eq!(resize(id + 1).unwrap_err().code, ErrorCode::NotFound);
     let second = w.call("activity.start", json!({"kind":"shell"})).unwrap();
+    let active = second["terminal"].as_u64().unwrap() as u32;
+    ended(id);
+    resize(active).unwrap();
     w.call("terminal.close", json!({"terminal":second["terminal"]}))
         .unwrap();
     assert_eq!(status(&w)["running"], false);
     assert_eq!(status(&w)["session"], second["session"]);
+    ended(active);
 }
 
 #[test]
@@ -519,4 +532,75 @@ fn successive_hunk_undo_uses_the_bytes_written_by_the_first_decision() {
         fs::read_to_string(w.path("sample.txt")).unwrap(),
         "a\r\nb\r\nc\r\n"
     );
+}
+
+#[test]
+fn desktop_apps_only_belong_to_a_live_native_watch() {
+    let mut w = World::open();
+    let session = start(&w)["session"].as_u64().unwrap();
+    let apps = |w: &World, id: u64| w.call("activity.desktopApps", json!({"session": id})).unwrap();
+    assert_eq!(apps(&w, session), json!([]));
+    assert!(
+        w.call(
+            "activity.chooseDesktop",
+            json!({"clear":false,"title":"choose", "path":"C:/app.exe"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        w.call(
+            "activity.localChat",
+            json!({"session":session,"action":"attach","app":"custom"})
+        )
+        .unwrap(),
+        "unsupported"
+    );
+    w.host = w.host.clone().with_desktop_companion();
+    assert_eq!(apps(&w, session + 1), json!([]));
+    let allowed = apps(&w, session);
+    assert!(allowed.as_array().unwrap().iter().all(|name| {
+        cfg!(any(windows, target_os = "macos"))
+            && matches!(name.as_str(), Some("ChatGPT" | "Claude" | "DeepSeek Harness"))
+    }));
+    for name in [
+        "unknown",
+        "--help",
+        "/Applications/ChatGPT.app",
+        "Claude --args",
+        "",
+    ] {
+        assert_eq!(
+            w.call("activity.openDesktop", json!({"session":session, "app":name}))
+                .unwrap(),
+            json!(false)
+        );
+    }
+    w.call("activity.stop", json!({"session":session})).unwrap();
+    assert_eq!(apps(&w, session), json!([]));
+}
+
+#[test]
+fn local_chat_is_limited_to_desktop_and_the_matching_watch() {
+    let mut w = World::open();
+    let session = start(&w)["session"].as_u64().unwrap();
+    let run = |w: &World, id: u64, action: &str| {
+        w.call("activity.localChat", json!({"session":id,"action":action}))
+    };
+    // The HTTP host never probes, starts or manipulates a local application.
+    for action in ["probe", "authorize", "attach", "check", "cover", "detach"] {
+        assert_eq!(run(&w, session, action).unwrap(), "unsupported");
+    }
+    assert_eq!(run(&w, session, "openURL").unwrap_err().code, ErrorCode::Invalid);
+    w.host = w.host.clone().with_desktop_companion();
+    let inactive = if cfg!(any(windows, target_os = "macos")) {
+        "detached"
+    } else {
+        "unsupported"
+    };
+    for action in ["attach", "check", "cover", "authorize"] {
+        assert_eq!(run(&w, session + 1, action).unwrap(), inactive);
+        assert_eq!(run(&w, 0, action).unwrap(), inactive);
+    }
+    w.call("activity.stop", json!({"session":session})).unwrap();
+    assert_eq!(run(&w, session, "attach").unwrap(), inactive);
 }

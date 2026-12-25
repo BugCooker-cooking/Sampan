@@ -82,6 +82,7 @@ impl Session {
             },
             texts,
             bridge: None,
+            companions: vec![],
         })
     }
 }

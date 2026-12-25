@@ -168,7 +168,7 @@ export function Diff({ tab }: { tab: Tab }) {
     if (snapshot && tab.path.endsWith(".java")) setRanges(changedLines(chunks, Text.of(left.split("\n")), state.doc));
     const giveBack = lend(tab.id, view);
     // One wants to see the first difference, not the start of the file.
-    const target = snapshot?.kind === "activity" ? view.state.doc.line(Math.min(snapshot.line, view.state.doc.lines)).from : 0;
+    const target = snapshot && "line" in snapshot ? view.state.doc.line(Math.min(snapshot.line, view.state.doc.lines)).from : 0;
     const first = chunks.find((chunk) => chunk.endB >= target) ?? chunks.at(-1);
     if (first && state.selection.main.head === 0) {
       const at = Math.min(first.fromB, view.state.doc.length);
@@ -186,7 +186,7 @@ export function Diff({ tab }: { tab: Tab }) {
   const next = (dir: 1 | -1) => void (tracked ? reviewNext(tab.path, dir) : showNextChange(dir)).catch(report);
   const openFile = () => {
     if (snapshot?.kind === "conflict" && get().tabs.some((other) => other.id === snapshot.source)) return activate(snapshot.source);
-    const line = snapshot?.kind === "activity" ? snapshot.line - 1 : undefined;
+    const line = snapshot && "line" in snapshot ? snapshot.line - 1 : undefined;
     void open({ path: tab.path, libraryType: null, span: line === undefined ? undefined : { line, column: 0, endColumn: 0 } }).catch(report);
   };
   return (

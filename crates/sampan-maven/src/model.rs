@@ -238,8 +238,68 @@ impl Repository {
             .max()
     }
 
-    /// The newest downloaded version inside a range.
+    /// RELEASE and LATEST refer to repository metadata, not necessarily the
+    /// highest folder on disk. Never substitute an older jar for a missing one.
+    fn marker(&self, group: &str, artifact: &str, marker: &str) -> Option<String> {
+        let entries = std::fs::read_dir(self.dir(group, artifact)).ok()?;
+        let mut best = None;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("maven-metadata-")
+                || !name.ends_with(".xml")
+                || !entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                continue;
+            }
+            let Ok(xml) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(doc) = roxmltree::Document::parse(&xml) else {
+                continue;
+            };
+            let root = doc.root_element();
+            if !root.has_tag_name("metadata") {
+                continue;
+            }
+            let Some(info) = root.children().find(|n| n.has_tag_name("versioning")) else {
+                continue;
+            };
+            let value = |tag: &str| {
+                info.children()
+                    .find(|n| n.has_tag_name(tag))
+                    .and_then(|n| n.text())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            };
+            let date = value("lastUpdated").unwrap_or("");
+            for tag in ["release", "latest"] {
+                if tag == "latest" && marker != "LATEST" {
+                    continue;
+                }
+                let Some(v) = value(tag) else { continue };
+                if matches!(v, "." | ".." | "RELEASE" | "LATEST")
+                    || v.contains(['/', '\\', ':'])
+                    || (tag == "release" && v.ends_with("-SNAPSHOT"))
+                {
+                    continue;
+                }
+                // Prefer an explicit latest to the release fallback, then the
+                // freshest mirror. Equal timestamps must not depend on readdir.
+                let key = (tag == "latest", date.to_owned(), v.to_owned());
+                if best.as_ref().is_none_or(|old| key > *old) {
+                    best = Some(key);
+                }
+            }
+        }
+        best.map(|(_, _, version)| version)
+    }
+
+    /// The version named by cached metadata, or the newest downloaded version inside a range.
     pub fn newest_in(&self, group: &str, artifact: &str, range: &str) -> Option<String> {
+        if matches!(range, "RELEASE" | "LATEST") {
+            return self.marker(group, artifact, range);
+        }
         self.versions(group, artifact)
             .into_iter()
             .find(|v| version::in_range(range, v))

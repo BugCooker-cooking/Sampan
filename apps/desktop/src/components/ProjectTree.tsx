@@ -261,6 +261,7 @@ export function ProjectTree() {
                   setMenu({ x: e.clientX, y: e.clientY, entry });
                 }}
               >
+                {depth > 0 && <span className="tree-guides" aria-hidden="true" style={{ width: depth * 15 }} />}
                 <span className="chevron">{entry.isDir && (isOpen ? <ChevronDown /> : <ChevronRight />)}</span>
                 <EntryIcon entry={entry} open={isOpen} isPackage={isPackage} />
                 <span className={`name mark-${mark ?? "none"}`}>{isPackage ? entry.name.replace(/\//g, ".") : entry.name}</span>

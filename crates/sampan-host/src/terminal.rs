@@ -149,9 +149,15 @@ impl Terminals {
 
     pub fn resize(&self, id: u32, columns: u16, rows: u16) -> Result<()> {
         let open = self.open.lock();
-        let terminal = open
-            .get(&id)
-            .ok_or_else(|| HostError::not_found("the terminal"))?;
+        let Some(terminal) = open.get(&id) else {
+            // The PTY is removed before the last bytes drain and the UI
+            // learns about the exit. A queued layout update is then a no-op.
+            // IDs are issued consecutively under this lock, starting at one.
+            if id != 0 && id <= self.next.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            return Err(HostError::not_found("the terminal"));
+        };
         let size = PtySize {
             rows: rows.max(2),
             cols: columns.max(10),
@@ -190,12 +196,21 @@ impl Terminals {
 pub(crate) fn shell(shared: &Shared) -> CommandBuilder {
     let mut command = if cfg!(windows) {
         let machine = shared.machine();
-        let installed = |name: &str| machine.path_dirs().iter().any(|d| d.join(name).is_file());
-        CommandBuilder::new(if installed("pwsh.exe") {
-            "pwsh.exe"
-        } else {
-            "powershell.exe"
-        })
+        // Do not let CreateProcess search the terminal's working directory.
+        let pwsh = machine
+            .path_dirs()
+            .into_iter()
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("pwsh.exe"))
+            .find(|p| p.is_file());
+        let path = pwsh.unwrap_or_else(|| {
+            machine
+                .var_path("SystemRoot")
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| r"C:\Windows".into())
+                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
+        });
+        CommandBuilder::new(path)
     } else {
         let shell = shared.machine().var("SHELL").unwrap_or("/bin/sh").to_owned();
         let mut command = CommandBuilder::new(shell);
@@ -214,4 +229,13 @@ pub(crate) fn shell(shared: &Shared) -> CommandBuilder {
         command.env_remove(name);
     }
     command
+}
+
+/// Only interactive shells get the session setup. Agent shims supply their own command.
+pub(crate) fn interactive(shared: &Shared) -> CommandBuilder {
+    let mut cmd = shell(shared);
+    if cfg!(windows) {
+        cmd.args(["-NoLogo", "-NoExit", "-Command", include_str!("terminal.ps1")]);
+    }
+    cmd
 }

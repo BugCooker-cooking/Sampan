@@ -1,10 +1,12 @@
 //! Navigation: where something is declared, implemented and used.
 
+pub(crate) mod overrides;
+
 use crate::error::{HostError, Result};
 use crate::files::{Nature, byte_offset, decode};
 use crate::index::{nature_of, source_path};
 use crate::project::{Project, Snapshot, View};
-use crate::refactor::thing::{Thing, Wanted, each_identifier, family, names_of_field, symbol_at};
+use crate::refactor::thing::{Thing, Wanted, each_identifier, linked_methods, names_of_field};
 use crate::search::TextMatch;
 use rayon::prelude::*;
 use sampan_java::decl::*;
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
-use tree_sitter::Tree;
+use tree_sitter::{Node, Tree};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -131,6 +133,17 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
+    /// For cross-file navigation only. Linked source declarations are keyed
+    /// by byte offset, which can change even just by normalizing CRLF to LF.
+    /// All callers must resolve against the same version as the editor.
+    fn navigation_snapshot(&self, at: &Cursor) -> Snapshot {
+        let mut snapshot = self.view.snapshot.clone();
+        if at.library_type.is_none() {
+            crate::index::Index::with_editor(&mut snapshot.index, Path::new(&at.path), &self.unit);
+        }
+        snapshot
+    }
+
     pub fn new(snapshot: &'a Snapshot, path: &Path, text: String, unsaved: bool) -> Self {
         let tree = syntax::parse(&text);
         let mut unit = syntax::read_tree(&text, &tree);
@@ -169,6 +182,48 @@ impl<'a> Document<'a> {
     }
 }
 
+/// Unlike a call, a single static import may refer to several overloads.
+/// Avoid allocating a list for ordinary identifiers in a references scan.
+pub(crate) fn identifier_symbols<'a>(
+    snapshot: &Snapshot,
+    analysis: &Analysis<'a>,
+    node: Node<'a>,
+) -> impl Iterator<Item = Symbol> {
+    let normal = match node.parent() {
+        Some(p) if p.kind() == "method_reference" && node.prev_sibling().is_some() => {
+            crate::complete::reference_target(snapshot, analysis, p, node)
+        }
+        _ => analysis.symbol(node),
+    };
+    let imported = crate::complete::imported_symbols(analysis, node, normal.as_ref());
+    normal
+        .filter(|_| imported.is_none())
+        .into_iter()
+        .chain(imported.into_iter().flatten())
+}
+
+pub(crate) fn symbols_at(
+    snapshot: &Snapshot,
+    analysis: &Analysis,
+    offset: usize,
+) -> Option<(Span, Vec<Symbol>)> {
+    if let Some(node) = analysis.identifier_at(offset) {
+        let symbols: Vec<_> = identifier_symbols(snapshot, analysis, node).collect();
+        return (!symbols.is_empty()).then(|| (syntax::span_of(node, analysis.text), symbols));
+    }
+    analysis
+        .doc_reference_at(offset)
+        .map(|(span, symbol)| (span, vec![symbol]))
+}
+
+fn single_symbol(snapshot: &Snapshot, analysis: &Analysis, offset: usize) -> Option<(Span, Symbol)> {
+    let (span, mut symbols) = symbols_at(snapshot, analysis, offset)?;
+    if symbols.len() != 1 {
+        return None;
+    }
+    Some((span, symbols.pop()?))
+}
+
 impl Project {
     pub(crate) fn document<'a>(&self, snapshot: &'a Snapshot, at: &Cursor) -> Document<'a> {
         Document::new(
@@ -195,30 +250,33 @@ impl Project {
         }
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
-        let Some((_, symbol)) = symbol_at(&analysis, offset) else {
+        let Some((_, symbols)) = symbols_at(&snapshot, &analysis, offset) else {
             return self.statement_definition(at).into_iter().collect();
         };
-        match symbol {
-            Symbol::Local {
-                name,
-                span,
-                ty: container,
-            }
-            | Symbol::TypeParam {
-                name,
-                span,
-                bound: container,
-            } => vec![Location {
-                path: at.path.clone(),
-                library_type: at.library_type.clone(),
-                span,
-                title: name,
-                container: container.display(),
-            }],
-            Symbol::Type(entry) => vec![self.locate_type(&entry)],
-            Symbol::Member(found) => vec![self.locate_member(&found)],
-            Symbol::Package(_) => Vec::new(),
-        }
+        symbols
+            .into_iter()
+            .filter_map(|symbol| match symbol {
+                Symbol::Local {
+                    name,
+                    span,
+                    ty: container,
+                }
+                | Symbol::TypeParam {
+                    name,
+                    span,
+                    bound: container,
+                } => Some(Location {
+                    path: at.path.clone(),
+                    library_type: at.library_type.clone(),
+                    span,
+                    title: name,
+                    container: container.display(),
+                }),
+                Symbol::Type(entry) => Some(self.locate_type(&entry)),
+                Symbol::Member(found) => Some(self.locate_member(&found)),
+                Symbol::Package(_) => None,
+            })
+            .collect()
     }
 
     pub(crate) fn locate_type(&self, entry: &TypeEntry) -> Location {
@@ -321,35 +379,50 @@ impl Project {
         let snapshot = self.snapshot();
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
-        let symbol = symbol_at(&analysis, byte_offset(&at.text, at.offset));
+        let symbol = single_symbol(&snapshot, &analysis, byte_offset(&at.text, at.offset));
         let (owner, method) = match symbol {
             Some((_, Symbol::Type(entry))) => (entry, None),
             Some((_, Symbol::Member(f))) if f.member().kind == MemberKind::Method => {
-                (f.owner.clone(), Some(f.member().clone()))
+                (f.owner.clone(), Some(f))
             }
             _ => return Vec::new(),
         };
-        let mut found: Vec<Location> = subtypes(&snapshot, &owner.decl.name)
-            .into_iter()
-            .filter_map(|t| match &method {
-                None => Some(self.locate_type(&t)),
-                Some(m) => {
-                    let same =
-                        |o: &Member| o.name == m.name && o.kind == m.kind && o.params.len() == m.params.len();
-                    let index = t.decl.members.iter().position(same)?;
-                    Some(self.locate_member(&Found {
-                        owner: t,
-                        index,
-                        generics: Default::default(),
-                    }))
-                }
-            })
-            .collect();
-        found.sort_by(|a, b| (&a.path, a.span.line).cmp(&(&b.path, b.span.line)));
+        let snapshot = document.navigation_snapshot(at);
+        let mut found: Vec<Location> = if let Some(target) = &method {
+            let m = target.member();
+            let candidates: Vec<_> = snapshot
+                .index
+                .types()
+                .filter(|t| {
+                    let inherited = owner.decl.is_interface()
+                        && t.decl.superclass.is_some()
+                        && !t.decl.interfaces.is_empty();
+                    t.decl.name != owner.decl.name
+                        && (inherited
+                            || t.decl.members.iter().any(|o| {
+                                o.kind == MemberKind::Method
+                                    && o.name == m.name
+                                    && o.params.len() == m.params.len()
+                            }))
+                })
+                .collect();
+            candidates
+                .into_par_iter()
+                .filter_map(|t| overrides::implementation(&snapshot, t, target))
+                .map(|f| self.locate_member(&f))
+                .collect()
+        } else {
+            subtypes(&snapshot, &owner.decl.name)
+                .iter()
+                .map(|t| self.locate_type(t))
+                .collect()
+        };
+        found.sort_by(|a, b| (&a.path, a.span.offset).cmp(&(&b.path, b.span.offset)));
+        found.dedup_by(|a, b| a.path == b.path && a.span.offset == b.span.offset);
         found.extend(mapper_statement(
             self,
             &owner.decl.name,
-            method.as_ref().map(|m| m.name.as_str()),
+            method.as_ref().map(|f| f.member().name.as_str()),
         ));
         found
     }
@@ -367,11 +440,11 @@ impl Project {
         let snapshot = self.snapshot();
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
-        let (_, symbol) = symbol_at(&analysis, byte_offset(&at.text, at.offset))
-            .filter(|(_, s)| !matches!(s, Symbol::Package(_)))
+        let (_, symbols) = symbols_at(&snapshot, &analysis, byte_offset(&at.text, at.offset))
+            .filter(|(_, s)| !matches!(s.first(), Some(Symbol::Package(_))))
             .ok_or_else(|| HostError::invalid("there is no name here"))?;
-
-        if let Symbol::Local { name, span, .. } | Symbol::TypeParam { name, span, .. } = &symbol {
+        let symbol = &symbols[0];
+        if let Symbol::Local { name, span, .. } | Symbol::TypeParam { name, span, .. } = symbol {
             let mut matches = Vec::new();
             each_identifier(document.tree.root_node(), &document.text, name, &mut |n| {
                 let declared = match analysis.symbol(n) {
@@ -387,11 +460,24 @@ impl Project {
                 matches,
             });
         }
-        // What is in the editor may not have been saved, but what the files
-        // refer to has.
-        let (title, wanted) = wanted(&snapshot, &symbol);
+        let snapshot = document.navigation_snapshot(at);
+        let (title, wanted) = if let Symbol::Member(f) = symbol
+            && symbols.len() > 1
+        {
+            let path: Arc<Path> = Arc::from(Path::new(&at.path));
+            let things = symbols.iter().map(|s| Thing::of(s, &path)).collect();
+            let name = &f.member().name;
+            let title = format!("{}.{name}", f.owner.decl.simple_name());
+            (title, Wanted::new(things, [name.clone()]))
+        } else {
+            wanted(&snapshot, symbol)
+        };
+        let editor = at
+            .library_type
+            .is_none()
+            .then_some((Path::new(&at.path), &document));
         let matches = wanted
-            .find(&snapshot)
+            .find_with_editor(&snapshot, editor)
             .into_par_iter()
             .flat_map_iter(|f| {
                 let path = f.path.to_string_lossy().into_owned();
@@ -421,7 +507,8 @@ impl Project {
         let snapshot = self.snapshot();
         let document = self.document(&snapshot, at);
         let analysis = document.analysis();
-        let Some((span, symbol)) = symbol_at(&analysis, byte_offset(&at.text, at.offset)) else {
+        let Some((span, symbol)) = single_symbol(&snapshot, &analysis, byte_offset(&at.text, at.offset))
+        else {
             return self.statement_hover(at);
         };
         let (signature, container, entry, member) = match symbol {
@@ -456,6 +543,17 @@ impl Project {
                 let m = f.member();
                 let signature = match m.kind {
                     MemberKind::Constructor | MemberKind::EnumConstant => m.signature(),
+                    MemberKind::Method => {
+                        let parameters: Vec<_> = crate::insight::parameters(analysis.graph, &f)
+                            .map(|(_, text)| text)
+                            .collect();
+                        format!(
+                            "{} {}({})",
+                            crate::insight::display_type(analysis.graph, &f, &m.ty).display(),
+                            m.name,
+                            parameters.join(", ")
+                        )
+                    }
                     _ => format!(
                         "{} {}",
                         analysis.graph.member_type(&f, &m.ty).display(),
@@ -470,7 +568,13 @@ impl Project {
                 )
             }
         };
-        let doc = self.javadoc(&entry, member.as_ref()).unwrap_or_default();
+        let doc = if at.library_type.is_none() && source_path(&entry) == Some(Path::new(&at.path)) {
+            let offset = member.as_ref().map_or(entry.decl.span, |m| m.span).offset;
+            javadoc_at(&document.text, &document.tree, offset as usize)
+        } else {
+            self.javadoc(&entry, member.as_ref())
+        }
+        .unwrap_or_default();
         Some(Hover {
             signature,
             container,
@@ -593,7 +697,7 @@ pub(crate) fn wanted(snapshot: &Snapshot, symbol: &Symbol) -> (String, Wanted) {
                     ..Wanted::new([Thing::of_type(&f.owner)].into(), [m.name.clone()])
                 },
                 MemberKind::Constructor => Wanted::new([Thing::of_type(&f.owner)].into(), [m.name.clone()]),
-                MemberKind::Method => Wanted::new(family(snapshot, f).members, names_of_field(f)),
+                MemberKind::Method => Wanted::new(linked_methods(snapshot, f), names_of_field(f)),
                 _ => Wanted::new([Thing::of_member(f)].into(), names_of_field(f)),
             };
             (title, wanted)

@@ -110,15 +110,31 @@ fn main() {
             }
         }
         classes += files.len();
-        for chunk in files.chunks(300) {
+        // Windows has a 32K UTF-16 command line limit. Pass paths relative to
+        // the output directory; javap prints absolute /C:/... paths on Windows.
+        for chunk in files.chunks(if cfg!(windows) { 64 } else { 300 }) {
             let out = Command::new(jdk.home.join("bin/javap"))
-                .args(["-c", "-p", "-v"])
-                .args(chunk)
+                .current_dir(&dir)
+                .args([
+                    "-J-Duser.language=en",
+                    "-J-Dfile.encoding=UTF-8",
+                    "-c",
+                    "-p",
+                    "-v",
+                ])
+                .args(chunk.iter().map(|path| path.strip_prefix(&dir).unwrap()))
                 .output()
                 .unwrap();
+            assert!(
+                out.status.success(),
+                "javap: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
             let text = String::from_utf8_lossy(&out.stdout);
             for class in text.split("Classfile ").skip(1) {
                 let file = class.lines().next().unwrap_or("");
+                #[cfg(windows)]
+                let file = file.strip_prefix('/').unwrap_or(file);
                 let source = class
                     .rsplit("SourceFile: \"")
                     .next()
@@ -159,6 +175,10 @@ fn main() {
         .map(|(p, _)| p.clone())
         .filter(|p| refs.contains_key(&p.to_path_buf()))
         .collect();
+    assert!(
+        classes == 0 || !files.is_empty(),
+        "no javap output matched the indexed sources"
+    );
     let checked: Vec<(usize, usize, Vec<String>)> = files
         .par_iter()
         .map(|path| {

@@ -34,8 +34,16 @@ use ts_rs::TS;
 /// types, and a test compares the two.
 pub const METHODS: &[&str] = &[
     "app.info",
+    "window.new",
+    "window.projects",
+    "companion.join",
+    "companion.projects",
+    "companion.list",
+    "companion.reviewed",
+    "companion.show",
     "settings.get",
     "settings.appearance",
+    "settings.palette",
     "settings.plugin",
     "settings.agents",
     "settings.editor",
@@ -239,6 +247,10 @@ pub const METHODS: &[&str] = &[
     "mapper.inspect",
     "mapper.preview",
     "activity.clients",
+    "activity.desktopApps",
+    "activity.chooseDesktop",
+    "activity.openDesktop",
+    "activity.localChat", // Includes cover/check for dialogs over an existing desktop lease.
     "activity.start",
     "activity.status",
     "activity.reviewed",
@@ -251,6 +263,7 @@ pub const METHODS: &[&str] = &[
     "activity.clear",
     "terminal.open",
     "terminal.write",
+    // A resize in flight may arrive after a PTY has exited.
     "terminal.resize",
     "terminal.close",
 ];
@@ -354,8 +367,28 @@ impl Host {
     /// Runs a method. It may take a while, so call it on a thread that is
     /// allowed to block.
     pub fn call(&self, method: &str, params: &Value) -> Result<Value> {
+        self.call_in(method, params, None)
+    }
+
+    pub(crate) fn call_in(
+        &self,
+        method: &str,
+        params: &Value,
+        window: Option<&crate::windows::WindowCall<'_>>,
+    ) -> Result<Value> {
         let shared = &self.shared;
+        let desktop = || window.ok_or_else(|| HostError::invalid("desktop window unavailable"));
+        let projects = || match window {
+            Some(w) => w.projects(),
+            None => self.projects.read().values().cloned().collect(),
+        };
         let project = || self.project(field(params, "project")?);
+        let companion = || {
+            desktop()?;
+            project()?
+                .activity
+                .companion(field(params, "session")?, field(params, "target")?)
+        };
         let path = || -> Result<(Arc<Project>, PathBuf)> {
             let project = project()?;
             let path = files::resolve(&project.root, &field::<String>(params, "path")?)?;
@@ -400,6 +433,37 @@ impl Host {
             Ok((project, at))
         };
         match method {
+            "window.new" => reply(desktop()?.new_window()?),
+            "window.projects" => reply(desktop()?.other_roots()),
+            "companion.join" => reply(project()?.activity.join(
+                field(params, "session")?,
+                field(params, "roots")?,
+                desktop()?.projects(),
+            )?),
+            "companion.projects" => {
+                desktop()?;
+                reply(
+                    project()?
+                        .activity
+                        .companions(field(params, "session")?, field(params, "known")?)?,
+                )
+            }
+            "companion.list" => {
+                let target = companion()?.project;
+                let dir = files::resolve(&target.root, &field::<String>(params, "path")?)?;
+                let snapshot = target.snapshot();
+                reply(files::list(&dir, |p| snapshot.facts(p))?)
+            }
+            "companion.reviewed" => reply(companion()?.reviewed(
+                field(params, "path")?,
+                field(params, "revision")?,
+                field(params, "reviewed")?,
+            )?),
+            "companion.show" => {
+                let tab = companion()?;
+                tab.show(field(params, "destination")?)?;
+                reply(desktop()?.focus_project(tab.project.id)?)
+            }
             "app.info" => reply(AppInfo {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 os: std::env::consts::OS.to_owned(),
@@ -423,6 +487,17 @@ impl Host {
                 })?;
                 reply(settings)
             }
+            "settings.palette" => {
+                let mode = field::<String>(params, "mode")?;
+                let palette = field::<crate::settings::Palette>(params, "palette")?;
+                if !matches!(mode.as_str(), "light" | "dark") || !palette.is_valid() {
+                    return Err(HostError::invalid("invalid colour scheme"));
+                }
+                reply(self.change_settings(|s| match mode.as_str() {
+                    "light" => s.palettes.light = palette,
+                    _ => s.palettes.dark = palette,
+                })?)
+            }
             "settings.plugin" => {
                 let plugin = field::<crate::settings::Plugin>(params, "plugin")?;
                 let enabled = field::<bool>(params, "enabled")?;
@@ -433,7 +508,7 @@ impl Host {
                     }
                 })?;
                 if !enabled && plugin == crate::settings::Plugin::Activity {
-                    for project in self.projects.read().values() {
+                    for project in projects() {
                         project.clear_activity(None)?;
                     }
                 }
@@ -482,7 +557,7 @@ impl Host {
                 let changed = read_by_import != (&before.user_settings, &before.local_repository);
                 let settings = self.change_settings(|s| s.maven = maven)?;
                 if changed {
-                    self.import_all();
+                    Self::import_all(projects());
                 }
                 reply(settings)
             }
@@ -491,7 +566,7 @@ impl Host {
                 let changed = shared.settings.lock().gradle.user_home != gradle.user_home;
                 let settings = self.change_settings(|s| s.gradle = gradle)?;
                 if changed {
-                    self.import_all();
+                    Self::import_all(projects());
                 }
                 reply(settings)
             }
@@ -533,9 +608,20 @@ impl Host {
                 *shared.jdks.write() = None;
                 reply(shared.jdks())
             }
-            "project.open" => reply(self.open_project(&field::<String>(params, "path")?)?.status()),
+            "project.open" => {
+                let path = field::<String>(params, "path")?;
+                match window {
+                    Some(w) => reply(w.open(&path)?),
+                    None => reply(self.open_project(&path)?.status()),
+                }
+            }
             "project.close" => {
-                self.close_project(field(params, "project")?);
+                let id = field(params, "project")?;
+                if let Some(w) = window {
+                    w.close(id)?;
+                } else {
+                    self.close_project(id);
+                }
                 reply(())
             }
             "project.status" => reply(project()?.status()),
@@ -1037,6 +1123,40 @@ impl Host {
             }
 
             "activity.clients" => reply(project()?.agent_programs()),
+            "activity.chooseDesktop" => {
+                let project = project()?;
+                let selection = shared.chatgpt.choose(
+                    self.desktop_companion,
+                    &project,
+                    field(params, "clear")?,
+                    &field::<String>(params, "title")?,
+                )?;
+                // Cancelling the chooser must neither forget nor start the old selection.
+                if let Some(path) = &selection {
+                    shared.change_settings(|s| s.desktop_app.clone_from(path))?;
+                }
+                reply(selection.flatten())
+            }
+            "activity.localChat" => reply(
+                self.shared.chatgpt.execute(
+                    self.desktop_companion,
+                    project()?.as_ref(),
+                    field(params, "session")?,
+                    field(params, "action")?,
+                    field::<Option<String>>(params, "app")?
+                        .as_deref()
+                        .unwrap_or("ChatGPT"),
+                ),
+            ),
+            "activity.desktopApps" => {
+                let watch = project()?.activity.watching(field(params, "session")?);
+                reply(crate::desktop::available(self.desktop_companion && watch))
+            }
+            "activity.openDesktop" => {
+                let watch = project()?.activity.watching(field(params, "session")?);
+                let name = field::<String>(params, "app")?;
+                reply(crate::desktop::activate(self.desktop_companion && watch, &name))
+            }
             "activity.start" => reply(project()?.start_activity(
                 field(params, "kind")?,
                 field::<Option<bool>>(params, "projectEdits")?.unwrap_or(false),
@@ -1089,7 +1209,7 @@ impl Host {
                     &dir,
                     field(params, "columns")?,
                     field(params, "rows")?,
-                    crate::terminal::shell(shared),
+                    crate::terminal::interactive(shared),
                 )?)
             }
             "terminal.write" => reply(
@@ -1111,8 +1231,7 @@ impl Host {
     }
 
     /// After a change that the import reads.
-    fn import_all(&self) {
-        let projects: Vec<Arc<Project>> = self.projects.read().values().cloned().collect();
+    fn import_all(projects: Vec<Arc<Project>>) {
         for project in projects {
             std::thread::spawn(move || project.import());
         }

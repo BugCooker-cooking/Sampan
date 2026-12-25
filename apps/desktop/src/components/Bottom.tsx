@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ChevronDown, CircleAlert, CircleCheck, CircleDot, Console, Eye, Hammer, MatchCase, OctagonX, Play, Plus, Regex, Rerun, Sparkles, Spinner, Stop, TriangleAlert, WholeWord, X,
+  Maximize, ChevronDown, CircleAlert, CircleCheck, CircleDot, Console, Eye, Hammer, MatchCase, OctagonX, Play, Plus, Regex, Rerun, Sparkles, Spinner, Stop, TriangleAlert, WholeWord, X,
 } from "../icons";
 import type { RunInfo } from "../bindings/RunInfo";
 import type { TextMatch } from "../bindings/TextMatch";
-import { closeTerminal, mount, newTerminal, terminalConsole } from "../consoles";
+import { closeTerminal, terminalCompanion, mount, newTerminal, terminalConsole } from "../consoles";
 import { startActivity, useActivity } from "../activity";
-import { open } from "../editor/documents";
+import { open, resumeTerminalInput } from "../editor/documents";
 import { call } from "../host/api";
 import { baseName, folderOf, relativePath } from "../host/platform";
 import { useT } from "../i18n";
@@ -18,6 +18,7 @@ import { Git } from "./Git";
 import { Hide } from "./Hide";
 import { Hierarchy } from "./Hierarchy";
 import { RunOutput } from "./RunOutput";
+import { useTerminalTools } from "./TerminalTools";
 import { FailedAgain, TestRunIcon, Tests } from "./Tests";
 
 export function Bottom() {
@@ -102,23 +103,30 @@ function AgentMenu() {
   </>;
 }
 
-function Terminals() {
+export function Terminals({ expanded = false }: { expanded?: boolean }) {
   const t = useT();
   const terminals = useStore((s) => s.terminals);
   const active = useStore((s) => s.activeTerminal);
   const exit = terminals.find((t) => t.id === active)?.exit;
   const box = useRef<HTMLDivElement>(null);
+  const session = active === null ? undefined : terminalConsole(active);
+  const tools = useTerminalTools(session?.terminal);
   useEffect(() => {
-    const console = active === null ? undefined : terminalConsole(active);
-    if (console && box.current) return mount(console, box.current);
-  }, [active]);
+    // A shell can exit while the user types in another panel. Switching the
+    // mounted xterm in that case must not redirect those keystrokes.
+    if (session && box.current) return mount(session, box.current, tools.finding || get().focused !== "terminal");
+  }, [session]);
   return (
-    <section className="panel">
+    <section className="panel terminal-panel"
+      onPointerDownCapture={resumeTerminalInput} onFocusCapture={resumeTerminalInput}
+      onPasteCapture={resumeTerminalInput} onCompositionStartCapture={resumeTerminalInput}
+      onKeyDownCapture={(e) => { resumeTerminalInput(); tools.onKeyDownCapture(e); }}>
       <header className="panel-header">
-        <h2>{t("panel.terminal")}</h2>
+        <h2><Console size={16} />{t("panel.terminal")}</h2>
         <Subtabs active={active}>
           {terminals.map((x) => (
-            <div key={x.id} className={`subtab ${x.id === active ? "active" : ""}`} onClick={() => set({ activeTerminal: x.id })}>
+            <div key={x.id} className={`subtab ${x.id === active ? "active" : ""}`} data-running={x.exit === undefined} title={t("terminal.cycle") + "  Ctrl+Tab"}
+              onClick={() => x.id === active ? tools.focus() : set({ activeTerminal: x.id })}>
               <span>{x.title}</span>
               <button type="button" aria-label={t("actions.closeTab")} onClick={(e) => { e.stopPropagation(); closeTerminal(x.id); }}><X size={14} /></button>
             </div>
@@ -127,10 +135,15 @@ function Terminals() {
         </Subtabs>
         <div className="tools">
           {exit !== undefined && <span className="run-status">{exit === null ? t("run.exited") : t("run.exitCode", { code: exit })}</span>}
-          <AgentMenu /><Hide />
+          {!expanded && <AgentMenu />}{tools.buttons}
+          {!expanded && <>
+            <IconButton icon={Maximize} label={t("companion.terminal")} onClick={() => void terminalCompanion().catch(report)} />
+            <Hide />
+          </>}
         </div>
       </header>
-      <div className="console-box" ref={box} />
+      {tools.controls}
+      <div className="console-box" ref={box} onContextMenuCapture={tools.onContextMenuCapture} />
     </section>
   );
 }

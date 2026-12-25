@@ -4,42 +4,101 @@
 // No console window next to the app on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use parking_lot::Mutex;
-use sampan_host::{Dirs, ErrorCode, Event, Host, HostError};
+use sampan_host::windows::{DesktopWindows, WindowAction};
+use sampan_host::{Dirs, ErrorCode, Event, HostError};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::path::PathBuf;
 use tauri::ipc::Channel;
 use tauri::menu::{AboutMetadata, Menu, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, RunEvent, State, Wry};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 
-type Listener = Arc<Mutex<Option<Channel<Event>>>>;
-
-#[tauri::command]
-async fn call(host: State<'_, Host>, method: String, params: Value) -> Result<Value, HostError> {
-    let host = host.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || host.call(&method, &params))
-        .await
-        .map_err(|e| HostError {
-            code: ErrorCode::Io,
-            message: e.to_string(),
-            why: None,
-        })?
+fn io(error: impl std::fmt::Display) -> HostError {
+    HostError::new(ErrorCode::Io, error.to_string())
 }
 
-/// The page sends a new channel whenever it is loaded.
-#[tauri::command]
-fn subscribe(listener: State<'_, Listener>, channel: Channel<Event>) {
-    *listener.lock() = Some(channel);
+fn create_window(app: &AppHandle, label: String) -> Result<(), HostError> {
+    // Reuse the platform-specific frame, minimum size and drag/drop policy.
+    let mut config = app.config().app.windows[0].clone();
+    config.label = label;
+    let builder = WebviewWindowBuilder::from_config(app, &config).map_err(io)?;
+    #[cfg(windows)]
+    let connect = app.state::<DesktopWindows>().prepare_window(&config.label)?;
+    let built = builder.build().map_err(io);
+    #[cfg(windows)]
+    {
+        let hwnd = built.as_ref().ok().map(|w| w.hwnd()).transpose();
+        // Restore the UI thread's DPI hosting mode even on a failed build.
+        connect(
+            hwnd.as_ref()
+                .ok()
+                .and_then(|h| h.as_ref())
+                .map_or(0, |h| h.0 as isize),
+        );
+        hwnd.map_err(io)?;
+    }
+    built.map(drop)
 }
 
-/// `sampan .` opens the current folder.
+fn present(app: &AppHandle, action: WindowAction) -> Result<(), HostError> {
+    match action {
+        WindowAction::Focus(label) => {
+            // A second click can arrive while creation is still queued. The new
+            // window will be focused by the system as soon as it appears.
+            if let Some(target) = app.get_webview_window(&label) {
+                if target.is_minimized().map_err(io)? {
+                    target.unminimize().map_err(io)?;
+                }
+                target.set_focus().map_err(io)?;
+            }
+            Ok(())
+        }
+        WindowAction::Create(label) => {
+            // This runs from the async command's worker, never from a synchronous
+            // WebView2 callback. Bracket native creation on the UI thread itself.
+            let (send, receive) = std::sync::mpsc::channel();
+            let ui = app.clone();
+            app.run_on_main_thread(move || {
+                let _ = send.send(create_window(&ui, label));
+            })
+            .map_err(io)?;
+            receive.recv().map_err(io)?
+        }
+    }
+}
+
 #[tauri::command]
-fn startup_folder() -> Option<String> {
-    let folder = std::env::args().skip(1).find(|a| !a.starts_with('-'))?;
-    std::fs::canonicalize(folder)
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
+async fn call(
+    window: WebviewWindow,
+    windows: State<'_, DesktopWindows>,
+    method: String,
+    params: Value,
+) -> Result<Value, HostError> {
+    let windows = windows.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        windows.call(window.label(), &method, &params, |action| {
+            present(window.app_handle(), action)
+        })
+    })
+    .await
+    .map_err(io)?
+}
+
+/// A reload only replaces the channel belonging to the calling window.
+#[tauri::command]
+fn subscribe(
+    window: WebviewWindow,
+    windows: State<'_, DesktopWindows>,
+    channel: Channel<Event>,
+) -> Result<(), HostError> {
+    windows.subscribe(window.label(), move |event| {
+        let _ = channel.send(event);
+    })
+}
+
+#[tauri::command]
+fn startup_folder(window: WebviewWindow, windows: State<'_, DesktopWindows>) -> Option<PathBuf> {
+    windows.startup_folder(window.label())
 }
 
 /// What the menu says, in the language of the page.
@@ -100,35 +159,42 @@ fn main() {
     if sampan_host::answered() {
         return;
     }
-    let listener = Listener::default();
-    let events = listener.clone();
-    let host = Host::new(Dirs::for_user(), move |event: Event| {
-        if let Some(channel) = &*events.lock() {
-            let _ = channel.send(event);
-        }
-    });
-    host.keep_passwords();
-
+    let startup = std::env::args().skip(1).find(|a| !a.starts_with('-'));
+    let windows = DesktopWindows::new(Dirs::for_user(), startup);
+    #[cfg(windows)]
+    let connect_window = windows.prepare_window("main").expect("main window");
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(host)
-        .manage(listener)
+        .manage(windows)
         .invoke_handler(tauri::generate_handler![
             call,
             subscribe,
             startup_folder,
             name_menu
         ]);
+    #[cfg(windows)]
+    {
+        builder = builder.setup(move |app| {
+            let main = app.get_webview_window("main").expect("main window");
+            connect_window(main.hwnd()?.0 as isize);
+            Ok(())
+        });
+    }
     if cfg!(target_os = "macos") {
         builder = builder.menu(|app| menu(app, &Words::new()));
     }
     let app = builder
         .build(tauri::generate_context!())
         .expect("the app can be started");
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            // Servers that were started must not outlive the IDE.
-            app.state::<Host>().shut_down();
+    app.run(|app, event| match event {
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } => {
+            app.state::<DesktopWindows>().remove(&label);
         }
+        RunEvent::Exit => app.state::<DesktopWindows>().shut_down(),
+        _ => {}
     });
 }

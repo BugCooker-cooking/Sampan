@@ -5,10 +5,11 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { ILink, ITheme, Terminal } from "@xterm/xterm";
 import type { EditorSettings } from "./bindings/EditorSettings";
 import { pauseForEditor } from "./activity";
+import { compactMode, layout, useCompanion } from "./companion";
 import { codeFonts, lookOf } from "./editor/look";
 import { call } from "./host/api";
 import { get, projectId, report, set } from "./state";
-import { open } from "./editor/documents";
+import { editor, open, pendingSourceLink } from "./editor/documents";
 import { t } from "./i18n";
 import { openStackFrame } from "./running";
 import { isInside } from "./testing";
@@ -42,13 +43,16 @@ function colours(): ITheme {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string) => style.getPropertyValue(name).trim();
   return {
-    background: read("--editor"), foreground: read("--text"), cursor: read("--accent"),
+    background: read("--terminal-background") || read("--code-background") || read("--editor"),
+    foreground: read("--terminal-foreground") || read("--code-foreground") || read("--text"),
+    cursor: read("--terminal-accent") || read("--code-accent") || read("--accent"),
+    cursorAccent: read("--terminal-background") || read("--code-background") || read("--editor"),
     selectionBackground: read("--selection"),
     black: read("--ansi-black"), red: read("--ansi-red"), green: read("--ansi-green"), yellow: read("--ansi-yellow"),
     blue: read("--ansi-blue"), magenta: read("--ansi-magenta"), cyan: read("--ansi-cyan"), white: read("--ansi-white"),
-    brightBlack: read("--ansi-bright-black"), brightRed: read("--ansi-red"), brightGreen: read("--ansi-green"),
-    brightYellow: read("--ansi-yellow"), brightBlue: read("--ansi-blue"), brightMagenta: read("--ansi-magenta"),
-    brightCyan: read("--ansi-cyan"), brightWhite: read("--ansi-bright-white"),
+    brightBlack: read("--ansi-bright-black"), brightRed: read("--ansi-bright-red"), brightGreen: read("--ansi-bright-green"),
+    brightYellow: read("--ansi-bright-yellow"), brightBlue: read("--ansi-bright-blue"), brightMagenta: read("--ansi-bright-magenta"),
+    brightCyan: read("--ansi-bright-cyan"), brightWhite: read("--ansi-bright-white"),
   };
 }
 
@@ -75,7 +79,11 @@ async function create(key: string, output: boolean, dir?: string): Promise<Conso
   const terminal = new Terminal({
     fontFamily: codeFonts(),
     fontSize: terminalSize(lookOf()),
-    lineHeight: 1.25,
+    lineHeight: 1.28,
+    minimumContrastRatio: 4.5,
+    fontWeightBold: 700,
+    drawBoldTextInBrightColors: true,
+    rightClickSelectsWord: false,
     scrollback: 20000,
     tabStopWidth: output ? 4 : 8,
     convertEol: output,
@@ -106,10 +114,14 @@ function addSourceLinks(terminal: Terminal, dir?: string): void {
         if (row < cells.start.y || row > cells.end.y) continue;
         const { target, line } = link;
         const jump = async () => {
+          const wanted = pendingSourceLink();
+          const { mode } = useCompanion.getState();
+          if (compactMode(mode) && (!await layout(mode === "terminal" ? "normal" : "wide") || !wanted())) return;
           pauseForEditor();
           if ("className" in target) return openStackFrame(target.className, line);
           const column = target.column - 1;
-          await open({ path: target.path, libraryType: null, span: { line: line - 1, column, endColumn: column } });
+          await open({ path: target.path, libraryType: null, span: { line: line - 1, column, endColumn: column } },
+            { wanted });
         };
         links.push({ text: text.slice(link.start, link.end), range: cells, activate: () => void jump().catch(report) });
       }
@@ -178,13 +190,74 @@ export function printTerminal(id: number, text: string): void {
   else if (starting && early.get(id)?.exit === undefined) early.set(id, { text: ((early.get(id)?.text ?? "") + text).slice(-1024 * 1024) });
 }
 
-export async function newTerminal(path: string): Promise<void> {
+export async function newTerminal(path: string, command?: string): Promise<void> {
+  if (command !== undefined && (!command.trim() || /[\x00-\x1f\x7f\u2028\u2029]/.test(command))) return;
   const project = projectId();
-  await launchTerminal(() => call("terminal.open", { project, path, columns: 100, rows: 20 }), undefined, path);
+  await launchTerminal(async () => {
+    const id = await call("terminal.open", { project, path, columns: 100, rows: 20 });
+    // Run Anything owns a fresh PTY: never type into an existing agent, editor or shell.
+    if (command && project === projectId()) {
+      try { await call("terminal.write", { terminal: id, text: command + "\r" }); }
+      catch (error) {
+        await call("terminal.close", { terminal: id }).catch(() => {});
+        throw error;
+      }
+    }
+    return id;
+  }, undefined, path);
+}
+
+let opening: { project: number; ready: Promise<void> } | undefined;
+
+/** Enlarge the current PTY, retaining its scrollback, tabs and process. */
+export async function terminalCompanion() {
+  if (useCompanion.getState().mode === "terminal") { await layout("normal"); return; }
+  const project = projectId();
+  if (!project || useCompanion.getState().busy) return;
+  await focusTerminal();
+  if (project === projectId() && get().activeTerminal !== null && !get().dialog) await layout("terminal");
+}
+
+/** Repeated Alt+F12 while the first shell starts shares one open request.
+ * Explicitly creating a tab still starts a distinct shell. */
+export async function focusTerminal(via: "command" | "shortcut" | "button" = "command"): Promise<void> {
+  const { project, bottom, activeTerminal, terminals } = get();
+  if (!project) return;
+  if (via === "shortcut" && useCompanion.getState().mode === "terminal") {
+    await layout("normal");
+    return;
+  }
+  // A button click has already moved focus out of the panel in WebView2.
+  // The keyboard shortcut focuses the open shell first if we were editing.
+  if (bottom === "terminal" && (via === "button" || via === "shortcut" && document.activeElement?.closest(".terminal-panel"))) {
+    set({ bottom: null, focused: "editor" });
+    editor()?.focus();
+    return;
+  }
+  if (terminals.length) {
+    const id = activeTerminal ?? terminals[0]!.id;
+    set({ bottom: "terminal", activeTerminal: id, focused: "terminal" });
+    if (bottom === "terminal") terminalConsole(id)?.terminal.focus();
+    return;
+  }
+  if (opening?.project === project.id) return opening.ready;
+  const ready = newTerminal(project.root);
+  opening = { project: project.id, ready };
+  try { await ready; }
+  finally { if (opening?.ready === ready) opening = undefined; }
 }
 
 export async function launchTerminal(start: () => Promise<number>, title?: string, dir?: string): Promise<void> {
   const project = projectId();
+  // An RPC or the lazy xterm import may finish after the user has resumed
+  // editing. Keep that session available without taking their focus back.
+  let background = false;
+  const leave = () => { background = true; };
+  const typed = (event: KeyboardEvent) => {
+    if (!["F12", "Alt", "Shift", "Meta", "Control"].includes(event.key)) leave();
+  };
+  window.addEventListener("pointerdown", leave, true);
+  window.addEventListener("keydown", typed, true);
   starting++;
   try {
     const id = await start();
@@ -201,16 +274,22 @@ export async function launchTerminal(start: () => Promise<number>, title?: strin
       }).catch(() => {});
     });
     console.terminal.onResize(({ cols, rows }) => {
-      if (!console.terminal.options.disableStdin) void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {});
+      if (terminalConsole(id) === console && !console.terminal.options.disableStdin) {
+        void call("terminal.resize", { terminal: id, columns: cols, rows }).catch(() => {});
+      }
     });
     if (first?.text) console.terminal.write(first.text);
     set((s) => {
       const used = s.terminals.map((other) => Number(other.title) || 0);
       const name = title ?? String(Math.max(0, ...used) + 1);
-      return { terminals: [...s.terminals, { id, title: name, keepOnExit: !!title }], activeTerminal: id, bottom: "terminal" };
+      const terminals = [...s.terminals, { id, title: name, keepOnExit: !!title }];
+      if (background || s.dialog) return { terminals, activeTerminal: s.activeTerminal ?? id };
+      return { terminals, activeTerminal: id, bottom: "terminal", focused: "terminal" };
     });
     if (first?.exit !== undefined) terminalEnded(id, first.exit);
   } finally {
+    window.removeEventListener("pointerdown", leave, true);
+    window.removeEventListener("keydown", typed, true);
     if (--starting === 0) early.clear();
   }
 }
@@ -234,6 +313,9 @@ export function closeTerminal(id: number): void {
 }
 
 function dropTerminal(id: number): void {
+  // Capture focus before xterm removes its textarea. A background exit must
+  // leave an open dialog or another tool window alone.
+  const restore = get().bottom === "terminal" && !get().dialog && document.activeElement?.closest(".terminal-panel");
   drop(terminalKey(id));
   const terminals = get().terminals.filter((other) => other.id !== id);
   if (terminals.length === get().terminals.length) return;
@@ -242,6 +324,7 @@ function dropTerminal(id: number): void {
     activeTerminal: s.activeTerminal === id ? (terminals.at(-1)?.id ?? null) : s.activeTerminal,
     bottom: terminals.length === 0 && s.bottom === "terminal" ? null : s.bottom,
   }));
+  if (!terminals.length && restore) editor()?.focus();
 }
 
 export const dropRun = (id: number) => drop(runKey(id));
@@ -269,7 +352,9 @@ export function mount(console: Console, into: HTMLElement, calm = false): () => 
   const observer = new ResizeObserver(resize);
   observer.observe(into);
   resize();
-  if (!calm) console.terminal.focus();
+  // Run output and xterm may arrive after the next command picker has
+  // already taken focus. Never redirect those first keystrokes to a console.
+  if (!calm && !get().dialog) console.terminal.focus();
   return () => {
     observer.disconnect();
     console.element.remove();

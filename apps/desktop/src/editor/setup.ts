@@ -19,7 +19,7 @@ import { reviewGutter } from "./reviewGutter";
 import { changeBars } from "./changes";
 import { conflictSupport } from "./conflicts";
 import { debugSupport } from "./debug";
-import { changed, isFromDisk, isRewriting } from "./documents";
+import { editor, isFromDisk, isRewriting, syncViews } from "./documents";
 import { configSupport, isConfig } from "./config";
 import { escapedCharacters } from "./escapes";
 import { javaSupport } from "./java";
@@ -44,9 +44,9 @@ export function followCursor(state: EditorState): void {
 
 function follow(tab: Tab): Extension {
   return EditorView.updateListener.of((update) => {
-    if (update.docChanged && !update.transactions.every(isFromDisk)) changed(tab.id);
+    if (update.docChanged) syncViews(tab.id, update);
     // A hidden editor can still finish parsing after a comparison is shown.
-    if (tab.id === get().active && (update.docChanged || update.selectionSet)) followCursor(update.state);
+    if (update.view === editor() && (update.docChanged || update.selectionSet)) followCursor(update.state);
   });
 }
 

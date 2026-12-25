@@ -129,7 +129,9 @@ export default async function appearance({ app, page, check, openFile, search })
     const tabs = page.locator(".tabs");
     await page.locator(".tabs[data-more-left]").waitFor();
     await tabs.hover();
-    await page.mouse.wheel(0, -600);
+    // Send one wheel event large enough to reach the start at the test DPI,
+    // even when the split actions leave less room for tabs at minimum width.
+    await page.mouse.wheel(0, -await tabs.evaluate(el => el.scrollWidth * devicePixelRatio));
     await page.locator(".tabs[data-more-right]:not([data-more-left])").waitFor();
     await page.setViewportSize({ width: 1360, height: 860 });
     await page.locator(".tabs:not([data-more-right], [data-more-left])").waitFor();
@@ -152,5 +154,29 @@ export default async function appearance({ app, page, check, openFile, search })
     await page.locator(".welcome-recent .recent").first().waitFor();
     await page.locator(".welcome-side nav .active").click();
     await page.locator(".welcome-bar input:focus").waitFor();
+  });
+
+  await check("opens either command from the title bar at minimum width and follows the keyboard selection", async () => {
+    await page.keyboard.press("Enter");
+    await page.locator(".title-bar").waitFor();
+    const commands = page.locator(".command-bar");
+    const input = page.locator(".picker-input input:focus");
+    const position = page.locator(".picker-position");
+    const fits = (selector) => page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight);
+    assert.ok(await fits(".title-bar"));
+    assert.ok(await fits(".title-bar .chooser.project strong"));
+    await commands.locator(".command-run").click();
+    await input.fill("mvn ");
+    await page.locator(".picker .row.selected", { hasText: "mvn test" }).waitFor();
+    assert.match(await position.innerText(), /^1 \/ /);
+    await page.keyboard.press("ArrowDown");
+    assert.match(await position.innerText(), /^2 \/ /);
+    assert.ok(await fits(".picker-keys"));
+    await escape(".picker");
+    await commands.locator(".search-box").click();
+    await input.fill("Order");
+    await page.locator(".picker .row.selected", { hasText: "Order" }).waitFor();
+    await page.locator(".picker-keys kbd", { hasText: "Tab" }).waitFor();
+    assert.ok(await fits(".picker"));
   });
 }

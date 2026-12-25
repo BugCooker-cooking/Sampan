@@ -9,6 +9,7 @@ import { ProjectTree } from "./components/ProjectTree";
 import { Structure } from "./components/Structure";
 import { Welcome } from "./components/Welcome";
 import { recolour, refont } from "./consoles";
+import { applyPalette, effectiveMode } from "./palette";
 import { applyLook } from "./editor/look";
 import { inDesktopApp } from "./host/api";
 import { isMac, nameMenu } from "./host/platform";
@@ -23,23 +24,30 @@ const Maven = onDemand(() => import("./components/Maven").then((m) => ({ default
 const Databases = onDemand(() => import("./components/Databases"));
 const Activity = onDemand(() => import("./components/Activity"));
 
+import { WindowControls } from "./components/WindowControls";
+import { compactMode, layout, useCompanion, windowsDesktop } from "./companion";
+const Companion = onDemand(() => import("./components/Companion"), { onFailure: () => { void layout("normal"); } });
+
 const menuWords = ["about", "hide", "hideOthers", "showAll", "quit", "edit", "cut", "copy", "paste", "selectAll", "window", "minimize", "fullscreen"] as const;
 
 /** Applies the theme and the language to the page, and follows the system if asked to. */
 function useTheme(): void {
   const theme = useStore((s) => s.settings.theme);
+  const palettes = useStore((s) => s.settings.palettes);
   const language = useStore((s) => s.settings.language);
   useLayoutEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
+    let reset: (() => void) | undefined;
     const apply = () => {
-      const dark = theme === "dark" || (theme !== "light" && system.matches);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      const mode = effectiveMode(theme, system.matches);
+      reset?.();
+      reset = applyPalette(document.documentElement, mode, palettes?.[mode].current);
       recolour();
     };
     apply();
     system.addEventListener("change", apply);
-    return () => system.removeEventListener("change", apply);
-  }, [theme]);
+    return () => { system.removeEventListener("change", apply); reset?.(); };
+  }, [theme, palettes]);
   useEffect(() => {
     document.documentElement.lang = languageOf(language) === "zh" ? "zh-CN" : "en";
     nameMenu(Object.fromEntries(menuWords.map((word) => [word, t(`menu.${word}`)]))).catch(report);
@@ -84,6 +92,7 @@ function Island({ part, side, className = "", style, children }: { part: string;
 }
 
 function Workbench() {
+  const compact = useCompanion(s => compactMode(s.mode));
   const left = useStore((s) => s.left);
   const bottom = useStore((s) => s.bottom);
   const right = useStore((s) => s.right);
@@ -113,7 +122,7 @@ function Workbench() {
               </>
             )}
           </div>
-          {bottom && (
+          {bottom && !compact && (
             <>
               <Splitter vertical reversed size={bottomSize} min={110} max={760} reset={270} onChange={setBottomSize} />
               <Island part={bottom} className="bottom" style={{ height: bottomSize }}>
@@ -134,9 +143,12 @@ export function App() {
   useLook();
   const open = useStore((s) => s.project !== null);
   const toasts = useStore((s) => s.toasts);
+  const companion = useCompanion(s => s.mode !== "normal");
   return (
-    <div className={`app ${inDesktopApp && isMac ? "inset" : ""}`}>
+    <div className={`app ${windowsDesktop ? "windows" : inDesktopApp && isMac ? "inset" : ""}`}>
+      {windowsDesktop && <WindowControls welcome={!open} />}
       {open ? <Workbench /> : <Welcome />}
+      {companion && <Companion />}
       <Dialogs />
       <Questions />
       <div className="toasts" role="status">

@@ -1,4 +1,4 @@
-# Follow a command-line agent in Sampan
+# Follow desktop and command-line agents in Sampan
 
 [简体中文](agents.md) · [Back to the README](../README.en.md)
 
@@ -8,11 +8,38 @@ Open **Change Tracker** on the right. You can also press Option+F12 on macOS or 
 
 | Choose | When to use it |
 |---|---|
+| Use local DeepSeek Harness / ChatGPT | Operate the installed Windows desktop client beside one or more project reviews. |
+| Terminal Companion | Expand the project terminal with files, changes and run tools on the right. |
 | Codex or Claude Code | Launch an installed CLI at the project root with a temporary MCP server named `sampan`. |
 | Agent Terminal | Start another CLI, supply your own arguments or use a script. This terminal receives the three environment variables below. |
 | Track Edits Only | Follow a running command or an external editor. This opens no network port and starts no process. |
 
-Install and sign in to your preferred CLI first. The presets check `PATH` and `.local/bin` under your home directory. They also look in the Windows npm directory and for Codex bundled with macOS apps. Hover over a launch button to see the path.
+## Desktop clients
+
+On Windows, **Choose Desktop App…** lets you select a local main `.exe` outside the project. Change or forget the saved selection in **Settings → Plugins**. Launchers, elevated programs and applications that reject reparenting may not embed. Sampan starts the client only on an explicit connection and passes no project path.
+
+In the right-hand Change Tracker, select **Use local DeepSeek Harness** or **Use local ChatGPT**. Windows reuses the installed client’s main window or starts the client if needed. This is the client’s own window, not an embedded chat website. Sampan does not read conversations or credentials or send commands to the client. On macOS, Accessibility lets Sampan position the native ChatGPT window next to the review panel.
+
+With several projects open, choose **Current Project Only** or **Include All Projects** before attaching. Use the project tabs at the top to switch the panel; the numbers count files awaiting review. Switching tabs neither restarts the client nor changes its conversation. Each project keeps its own window, editors and terminals. Other projects’ files, read-only diffs, Run panels and terminals open in their own windows, so commands do not run against the wrong project.
+
+Existing sessions in other windows keep running. Their review marks are independent of the companion. **Restore Window** or stopping this watch ends the temporary tracking of the other projects without clearing their own reviews.
+
+- Select the same project folder in the client. The review includes all disk changes since tracking began, including your own and those of other tools. It cannot attribute edits to a particular author.
+- Switch between Changes and Files. Clicking a file or diff expands the IDE; use the client button at the top to return. The bottom of the panel lets you select a main or a saved configuration, run the project or open a terminal.
+- **Back to IDE** releases the client window without ending the watch. **Restore Window** also restores the IDE’s original size and position. Stopping the watch or quitting does not ask the client to quit.
+- Windows checks standard installations under `AppData\Local\Programs` and `Program Files`, plus Microsoft Store ChatGPT. Run both apps as the same non-elevated user. If attaching fails, show the client’s main window, dismiss dialogs and retry, or use the side panel alone.
+
+## Terminal Companion
+
+Choose **Terminal Companion** in the terminal toolbar or the Change Tracker launcher. Existing terminal processes, scrollback and tabs are preserved. Without a tracking session, the panel opens on Files; choose **Changes → Track Edits Only** to start recording. Click **Back to IDE** or press Alt+F12 (Option+F12 on macOS) to return. Closing the last terminal also restores the workbench.
+
+## Shortcuts in companion mode
+
+With focus in a Sampan terminal or the connected desktop app’s primary project review panel, press Shift twice for Search Everywhere or Ctrl twice for Run Anything. Press Esc or click outside the picker to dismiss it without leaving companion mode. Shell commands open in a new terminal tab. Choosing a file or code location takes you back to the editor. The desktop client keeps its own shortcuts while it has focus.
+
+## Command-line tools
+
+Install and sign in to your preferred CLI first. The presets check `PATH` and `.local/bin` under your home directory. They also look in the Windows npm directory and for Codex bundled with macOS apps. Hover over a launch button to see the path. A pinned executable takes precedence over `PATH`. After switching Node versions or CLI installations, choose **Use Automatic Detection** in **Settings → Plugins**. Restart Sampan if the environment has changed.
 
 If a command is missing, choose **Agent CLI Settings** or open **Settings → Plugins**. Enter the absolute path of a trusted executable outside your project. Spaces are fine and quotes are unnecessary. Clear the field to restore automatic detection. For a shell alias or a version manager, start the tool yourself in an Agent Terminal. When you start a CLI manually, configure its MCP connection if you want it to call IDE tools.
 

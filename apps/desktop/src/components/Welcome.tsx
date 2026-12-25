@@ -1,21 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, BranchPlus, GearTool, type Icon, OpenFolder, PluginsTool, ProjectTool, Search, X } from "../icons";
 import { call } from "../host/api";
-import { folderOf, pickFolder } from "../host/platform";
+import { folderOf } from "../host/platform";
 import { useT } from "../i18n";
 import { report, set, useStore } from "../state";
-import { openProject } from "../sync";
+import { chooseProject, openProject } from "../sync";
 import { Empty, IconButton, Logo, Monogram } from "./common";
 import { projectName, shortPath } from "./Dialogs";
 import { onDemand } from "./onDemand";
 
 const Harbor = onDemand(() => import("./Harbor"));
-
-export async function chooseProject(title: string): Promise<void> {
-  const path = await pickFolder(title);
-  if (path) await openProject(path);
-  else if (path === undefined) set({ dialog: { kind: "folder", title, done: (chosen) => void openProject(chosen).catch(report) } });
-}
 
 /** A large button for the first steps, with what it does. */
 function FirstStep({ icon: Icon, title, hint, onClick }: { icon: Icon; title: string; hint: string; onClick: () => void }) {
@@ -55,9 +49,11 @@ function Recent({ paths }: { paths: string[] }) {
   return (
     <>
       <header className="welcome-bar" data-tauri-drag-region>
-        <h2>{t("app.recent")}</h2>
+        <h2>{t("app.recent")}<span>{shown.length}</span></h2>
+        <button type="button" className="button primary" onClick={() => void chooseProject(t("app.choose")).catch(report)}><OpenFolder /> {t("app.open")}</button>
+        <button type="button" className="button" onClick={() => set({ dialog: { kind: "clone" } })}><BranchPlus /> {t("git.cloneDots")}</button>
         <label className="field">
-          <Search />
+          <Search size={17} />
           <input
             autoFocus aria-label={t("welcome.search")} value={query} placeholder={t("welcome.search")} spellCheck={false} onKeyDown={keyDown}
             onChange={(e) => {
@@ -65,9 +61,8 @@ function Recent({ paths }: { paths: string[] }) {
               setChosen(0);
             }}
           />
+          {shown.length > 0 && <span className="welcome-keys"><kbd>↑</kbd><kbd>↓</kbd>{t("search.move")}<kbd>↵</kbd>{t("welcome.enter")}</span>}
         </label>
-        <button type="button" className="button primary" onClick={() => void chooseProject(t("app.choose")).catch(report)}><OpenFolder /> {t("app.open")}</button>
-        <button type="button" className="button" onClick={() => set({ dialog: { kind: "clone" } })}><BranchPlus /> {t("git.cloneDots")}</button>
       </header>
       <ul ref={list} className="welcome-recent">
         {shown.map((path, i) => (
@@ -75,6 +70,7 @@ function Recent({ paths }: { paths: string[] }) {
             <button type="button" className="recent" aria-current={i === at || undefined} title={path} onClick={() => start(path)}>
               <Monogram name={projectName(path)} />
               <span className="recent-text"><strong>{projectName(path)}</strong><small>{shortPath(folderOf(path))}</small></span>
+              <ArrowRight className="step-arrow" size={17} />
             </button>
             <IconButton icon={X} label={t("app.remove")} onClick={() => void call("settings.forgetRecent", { path }).then((settings) => set({ settings }), report)} />
           </li>
@@ -97,7 +93,7 @@ export function Welcome() {
     <main className="welcome">
       <aside className="welcome-side" data-tauri-drag-region>
         <div className="welcome-brand">
-          <Logo size={48} />
+          <Logo size={40} />
           <div><h1>Sampan</h1>{version && <small>{version}</small>}</div>
         </div>
         <nav>
@@ -110,8 +106,11 @@ export function Welcome() {
       <section className="welcome-main" ref={main}>
         {recent.length > 0 ? <Recent paths={recent} /> : (
           <div className="welcome-first" data-tauri-drag-region>
-            <div className="harbor" aria-hidden="true"><Harbor /></div>
-            <h2>{t("app.tagline")}</h2>
+            <div className="welcome-intro">
+              <div className="harbor" aria-hidden="true"><Harbor /></div>
+              <h2>{t("welcome.title")}</h2>
+              <p>{t("app.tagline")}</p>
+            </div>
             <div className="welcome-actions">
               <FirstStep icon={OpenFolder} title={t("app.open")} hint={t("welcome.openHint")} onClick={() => void chooseProject(t("app.choose")).catch(report)} />
               <FirstStep icon={BranchPlus} title={t("git.cloneDots")} hint={t("welcome.cloneHint")} onClick={() => set({ dialog: { kind: "clone" } })} />

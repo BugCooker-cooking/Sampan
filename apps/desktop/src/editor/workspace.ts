@@ -1,7 +1,7 @@
 // Only UI positions belong here. Reopening a workspace never replays commands,
 // starts a terminal, reconnects to a database or restores source from the webview.
 import { get, projectId, set, type State, useStore } from "../state";
-import { rememberTab, resumeTabs, splitTab } from "./documents";
+import { rememberTab, resumeTabs, resumeSplit } from "./documents";
 
 type Session = Pick<State, "left" | "right" | "bottom" | "active" | "recentTabs" | "split"> & {
   tabs: NonNullable<ReturnType<typeof rememberTab>>[];
@@ -69,7 +69,7 @@ export function restoreWorkspace() {
         const panes = place.split;
         if (project.id !== projectId() || !panes || get().active !== place.active || get().split) return;
         if (get().tabs.some((t) => t.id === panes.first) && get().tabs.some((t) => t.id === panes.second)) {
-          splitTab(panes.second, panes.axis === "down" ? "down" : "right", panes.first, place.active ?? panes.first);
+          resumeSplit(panes, place.tabs);
         }
       }).catch(() => {}).finally(() => { if (resuming === project.id) resuming = 0; });
   });

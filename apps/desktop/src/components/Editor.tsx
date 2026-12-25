@@ -7,7 +7,8 @@ import { pauseForEditor } from "../activity";
 import { hasBlame, toggleBlame } from "../editor/blame";
 import { compareActive } from "../editor/changes";
 import { consoleOf, sourceOf, useDatabase } from "../database";
-import { activate, activeTab, attach, attachSide, canSplit, close, compareConflict, detach, editor, keepTab, save, splitTab, unsplit, useTheirs } from "../editor/documents";
+import { activate, activeTab, attach, attachSide, canSplit, close, compareConflict, detach, editor, keepTab, save, splitTab, transferTab, unsplit, useTheirs } from "../editor/documents";
+import { opposite, type Pane } from "../editor/panes";
 import { markOf, repositoryOf, showHistory, useGit } from "../git";
 import { t as translate, useT } from "../i18n";
 import { useOutlines } from "../outline";
@@ -25,11 +26,12 @@ const startActions: [string, Icon][] = [["search", Search], ["class", ClassNode]
 
 function StartActions() {
   const t = useT();
+  const project = useStore((s) => s.project?.name);
   useStore((s) => s.settings.keymap);
   return (
     <div className="no-file">
       <div className="start-actions">
-        <Logo size={56} />
+        <div className="start-project"><Logo size={44} /><strong title={project}>{project}</strong></div>
         <p>{t("editor.empty")}</p>
         {startActions.map(([id, Sign]) => {
           const action = actions.find((a) => a.id === id);
@@ -54,22 +56,32 @@ const loading = { fallback: () => <p className="empty">{translate("view.loading"
 const toolViews = { graph: onDemand(() => import("./ClassGraph"), loading), spring: onDemand(() => import("./Spring"), loading) };
 const TableView = onDemand(() => import("./TableView"), { fallback: () => <div className="table-view" /> });
 
-function tabMenu(tab: Tab, t: ReturnType<typeof useT>): MenuItem[] {
+function tabMenu(tab: Tab, t: ReturnType<typeof useT>, pane?: Pane): MenuItem[] {
+  const split = get().split;
+  const group = pane && split?.groups[pane];
   const closeAll = async (wanted: (other: Tab) => boolean) => {
     // One after the other: some of them may have to ask first.
-    for (const other of get().tabs.filter(wanted)) if (!(await close(other.id))) return;
+    for (const other of get().tabs.filter(wanted)) {
+      if (group && !group.includes(other.id)) continue;
+      if (!(await close(other.id, pane))) return;
+    }
   };
   const items: MenuItem[] = [
-    { label: t("actions.closeTab"), hint: closeHint, run: () => void close(tab.id).catch(report) },
+    { label: t("actions.closeTab"), hint: closeHint, run: () => void close(tab.id, pane).catch(report) },
     { label: t("editor.closeOthers"), run: () => void closeAll((other) => other.id !== tab.id).catch(report) },
     { label: t("editor.closeAll"), run: () => void closeAll(() => true).catch(report) },
   ];
-  const eligible = canSplit(tab) && get().tabs.some((other) => other !== tab && canSplit(other));
-  if (eligible) items.push(
+  if (canSplit(tab) && !split) items.push(
     { label: t("split.right"), icon: <SplitRight />, separated: true, run: () => splitTab(tab.id, "right") },
     { label: t("split.down"), icon: <SplitDown />, run: () => splitTab(tab.id, "down") },
+    { label: t("split.duplicate"), icon: <SplitRight />, run: () => splitTab(tab.id, "right", true) },
+    { label: t("split.duplicateDown"), icon: <SplitDown />, run: () => splitTab(tab.id, "down", true) },
   );
-  if (get().split) items.push({ label: t("split.close"), run: () => unsplit() });
+  if (split && pane && canSplit(tab)) items.push(
+    { label: t("split.copy"), separated: true, run: () => transferTab(tab.id, pane, opposite(pane), true) },
+    { label: t("split.move"), run: () => transferTab(tab.id, pane, opposite(pane)) },
+  );
+  if (split) items.push({ label: t("split.close"), run: () => unsplit() });
   if (tab.preview) items.push({ label: t("editor.keepOpen"), run: () => keepTab(tab.id) });
   if (tab.libraryType) return items;
   if (tab.table) return [...items, { label: t("database.copyName"), separated: true, run: () => void navigator.clipboard.writeText(tab.title) }];
@@ -108,49 +120,74 @@ function titleOf({ table, libraryType, path }: Tab): string {
 
 const tabType = "application/x-sampan-tab";
 
-function moveTab(event: DragEvent, to: string) {
-  const from = event.dataTransfer.getData(tabType);
-  const { tabs } = get();
-  const before = tabs.findIndex((tab) => tab.id === from);
-  const next = tabs.findIndex((tab) => tab.id === to);
-  if (before < 0 || next < 0 || before === next) return;
-  const all = tabs.slice();
-  all.splice(next, 0, ...all.splice(before, 1));
-  set({ tabs: all });
-}
+const paneType = "application/x-sampan-pane";
+const sourcePane = (e: DragEvent): Pane => e.dataTransfer.getData(paneType) === "second" ? "second" : "first";
+const copying = (e: DragEvent) => e.ctrlKey || e.altKey;
 
-function Tabs() {
+function Tabs({ pane }: { pane?: Pane }) {
   const t = useT();
   const consoles = useDatabase((s) => s.consoles);
-  const tabs = useStore((s) => s.tabs);
+  const all = useStore((s) => s.tabs);
+  const split = useStore(s => s.split);
   const state = useGit((s) => s.state);
   const tool = useStore((s) => s.tool);
-  const toolTabs = useStore((s) => s.toolTabs);
-  const active = useStore((s) => s.tool ? null : s.active);
+  const tools = useStore((s) => s.toolTabs);
+  const current = useStore((s) => s.active);
+  const toolTabs = pane === "second" ? [] : tools;
+  const group = pane && split?.groups[pane];
+  const byId = new Map(all.map(tab => [tab.id, tab]));
+  const tabs = group ? group.flatMap(id => byId.get(id) ?? []) : all;
+  const active = tool ? null : pane && split ? split[pane] : current;
   const bar = useTabScroll(tool ?? active, tabs.length + toolTabs.length);
+  const [hover, mark] = useState<string | null>(null);
+  const target = (e: DragEvent) => {
+    const tab = (e.target as Element).closest<HTMLElement>("[data-tab-id]");
+    if (!tab) return "";
+    const rect = tab.getBoundingClientRect();
+    return (e.clientX > rect.x + rect.width / 2 ? (tab.nextElementSibling as HTMLElement | null) : tab)?.dataset.tabId ?? "";
+  };
+  const normal = !pane && !tool && active && all.some(tab => tab.id === active && canSplit(tab));
+  if (!tabs.length && !toolTabs.length) return null;
   return (
-    <div className="tabs" role="tablist" ref={bar}>
+    <div className={`pane-tabs${pane && pane !== split?.focus ? " inactive" : ""}${hover !== null ? " dropping" : ""}`}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes(tabType)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = copying(e) ? "copy" : "move";
+        mark(target(e));
+      }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) mark(null); }}
+      onDragEnd={() => mark(null)}
+      onDrop={e => {
+        if (!e.dataTransfer.types.includes(tabType)) return;
+        e.preventDefault();
+        mark(null);
+        transferTab(e.dataTransfer.getData(tabType), sourcePane(e), pane ?? "first", copying(e), target(e) || undefined);
+      }}>
+    <div className="tabs" role="tablist" aria-label={pane ? t(pane === "first" ? "split.primary" : "split.secondary") : undefined} ref={bar}>
       {tabs.map((tab) => (
         <div
-          key={tab.id} role="tab" aria-selected={tab.id === active} className={`tab ${tab.id === active ? "active" : ""} ${tab.trouble ?? ""} ${tab.preview ? "preview" : ""}`} title={titleOf(tab)}
+          key={tab.id} data-tab-id={tab.id} data-drop={hover === tab.id || undefined} role="tab" aria-selected={tab.id === active} className={`tab ${tab.id === active ? "active" : ""} ${tab.trouble ?? ""} ${tab.preview ? "preview" : ""}`} title={titleOf(tab)}
           onMouseDown={(e) => {
-            if (e.button === 0) activate(tab.id);
-            if (e.button === 1) void close(tab.id).catch(report);
+            if (e.button === 0) activate(tab.id, false, pane);
+            if (e.button === 1) void close(tab.id, pane).catch(report);
           }}
           draggable
-          onDragStart={(e) => { e.dataTransfer.setData(tabType, tab.id); e.dataTransfer.effectAllowed = "move"; }}
-          onDragOver={(e) => { if (e.dataTransfer.types.includes(tabType)) e.preventDefault(); }}
-          onDrop={(e) => { e.preventDefault(); moveTab(e, tab.id); }}
+          onDragStart={(e) => {
+            e.dataTransfer.setData(tabType, tab.id);
+            e.dataTransfer.setData(paneType, pane ?? "first");
+            e.dataTransfer.effectAllowed = "copyMove";
+          }}
           onDoubleClick={() => tab.preview && keepTab(tab.id)}
           onContextMenu={(e) => {
             e.preventDefault();
-            set({ dialog: { kind: "menu", x: e.clientX, y: e.clientY, items: tabMenu(tab, t) } });
+            set({ dialog: { kind: "menu", x: e.clientX, y: e.clientY, items: tabMenu(tab, t, pane) } });
           }}
         >
           <TabIcon tab={tab} isConsole={consoles.some((c) => c.path === tab.path)} />
           <span className={`tab-title mark-${(!tab.libraryType && !tab.comparison && !tab.table && markOf(state, tab.path)) || "none"}`}>{consoleOf(tab.path)?.name ?? tab.title}</span>
           {tab.libraryType && <Lock size={12} />}
-          <button type="button" className={tab.dirty ? "dirty" : ""} title={`${t("actions.closeTab")} ${closeHint}`} aria-label={t("actions.closeTab")} onMouseDown={(e) => e.stopPropagation()} onClick={() => void close(tab.id).catch(report)}><X /></button>
+          <button type="button" className={tab.dirty ? "dirty" : ""} title={`${t("actions.closeTab")} ${closeHint}`} aria-label={t("actions.closeTab")} onMouseDown={(e) => e.stopPropagation()} onClick={() => void close(tab.id, pane).catch(report)}><X /></button>
         </div>
       ))}
       {toolTabs.map((id) => {
@@ -162,6 +199,15 @@ function Tabs() {
           <button type="button" onMouseDown={(e) => e.stopPropagation()} onClick={() => closeTool(id)} aria-label={t("actions.closeTab")}><X /></button>
         </div>;
       })}
+    </div>
+    {normal && <div className="pane-actions">
+      <IconButton icon={SplitRight} label={t("split.duplicate")} onClick={() => splitTab(active, "right", true)} />
+      <IconButton icon={SplitDown} label={t("split.duplicateDown")} onClick={() => splitTab(active, "down", true)} />
+    </div>}
+    {pane === "second" && split && <div className="pane-actions">
+      <IconButton icon={split.axis === "right" ? SplitDown : SplitRight} label={t(split.axis === "right" ? "split.down" : "split.right")} onClick={() => set({ split: { ...split, axis: split.axis === "right" ? "down" : "right" } })} />
+      <IconButton icon={X} label={t("split.close")} onClick={() => unsplit()} />
+    </div>}
     </div>
   );
 }
@@ -183,9 +229,9 @@ function Trouble({ tab }: { tab: Tab }) {
 /** The text of the code, not its gutters or panels. */
 const inCode = (target: EventTarget) => target instanceof Element && target.closest(".cm-content, .cm-line") !== null;
 
-function paneEvents(tab?: Tab) {
+function paneEvents(tab?: Tab, pane: Pane = "first") {
   const focus = () => {
-    if (tab && get().active !== tab.id && get().split) activate(tab.id, true);
+    if (tab && get().split && get().split?.focus !== pane) activate(tab.id, true, pane);
   };
   return { onMouseDownCapture: (e: React.MouseEvent) => {
     focus();
@@ -206,25 +252,10 @@ function Peer({ tab }: { tab: Tab }) {
   useLayoutEffect(() => {
     if (!box.current) return;
     const editor = new EditorView({ parent: box.current });
-    const cleanup = attachSide(tab.id, editor);
+    const cleanup = attachSide(editor);
     return () => { cleanup(); editor.destroy(); };
-  }, [tab.id]);
-  return <div className="editor-box" ref={box} {...paneEvents(tab)} />;
-}
-
-function PaneLabel({ tab, second = false }: { tab: Tab; second?: boolean }) {
-  const t = useT();
-  const split = useStore((s) => s.split);
-  const active = useStore((s) => s.active === tab.id);
-  if (!split) return null;
-  const across = split.axis === "right";
-  return <div className={`pane-label${active ? " current" : ""}`}>
-    <button className="pane-name" type="button" title={tab.path} onClick={() => activate(tab.id)}><FileIcon name={tab.title} /><span>{tab.title}</span>{tab.dirty && <i />}</button>
-    {second && <>
-      <IconButton icon={across ? SplitDown : SplitRight} label={t(across ? "split.down" : "split.right")} onClick={() => set({ split: { ...split, axis: across ? "down" : "right" } })} />
-      <IconButton icon={X} label={t("split.close")} onClick={() => unsplit()} />
-    </>}
-  </div>;
+  }, []);
+  return <div className="editor-box" ref={box} {...paneEvents(tab, "second")} />;
 }
 
 function Panes({ current, box }: { current?: Tab; box: React.RefObject<HTMLDivElement | null> }) {
@@ -232,7 +263,7 @@ function Panes({ current, box }: { current?: Tab; box: React.RefObject<HTMLDivEl
   const first = useStore((s) => s.tabs.find((tab) => tab.id === split?.first)) ?? current;
   const second = useStore((s) => s.tabs.find((tab) => tab.id === split?.second));
   const root = useRef<HTMLDivElement>(null);
-  const [over, drag] = useState<"right" | "down" | null>(null);
+  const [over, drag] = useState<"right" | "down" | Pane | null>(null);
   const project = useStore((s) => s.project?.root);
   const down = split?.axis === "down";
   const [preferred, resize] = useSize(`splitPercent.${down ? "down" : "right"}.${project}`, 50);
@@ -246,6 +277,7 @@ function Panes({ current, box }: { current?: Tab; box: React.RefObject<HTMLDivEl
     return () => observer.disconnect();
   }, [down, !!split]);
   const target = (e: DragEvent) => {
+    if (split) return (e.target as Element).closest(".secondary") ? "second" : "first";
     const r = e.currentTarget.getBoundingClientRect();
     return e.clientY - r.top > r.height * 0.72 ? "down" : "right";
   };
@@ -253,31 +285,43 @@ function Panes({ current, box }: { current?: Tab; box: React.RefObject<HTMLDivEl
   return <div className={`editor-panes${down ? " stacked" : ""}`} ref={root} hidden={!current || !!current.comparison || !!current.bundle || !!current.table}
     onDragOverCapture={(e) => {
       if (!e.dataTransfer.types.includes(tabType)) return;
+      if ((e.target as Element).closest(".pane-tabs")) { drag(null); return; }
       e.preventDefault();
       e.stopPropagation();
+      e.dataTransfer.dropEffect = copying(e) ? "copy" : "move";
       drag(target(e));
     }}
     onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) drag(null); }}
+    onDragEnd={() => drag(null)}
     onDropCapture={(e) => {
-      if (!e.dataTransfer.types.includes(tabType)) return;
+      if (!e.dataTransfer.types.includes(tabType) || (e.target as Element).closest(".pane-tabs")) return;
       e.preventDefault();
       e.stopPropagation();
       drag(null);
-      splitTab(e.dataTransfer.getData(tabType), target(e));
+      const to = target(e), id = e.dataTransfer.getData(tabType);
+      if (to === "first" || to === "second") {
+        if (to !== sourcePane(e)) transferTab(id, sourcePane(e), to, copying(e));
+      } else splitTab(id, to, copying(e));
     }}>
     <div className="editor-pane" style={second ? {flex: `0 0 ${percent}%`} : undefined}>
-      {first && second && <PaneLabel tab={first} />}
+      {first && second && <Tabs pane="first" />}
+      {over === "first" && <div className="split-target" />}
       <div className="editor-box" ref={box} {...paneEvents(first)} />
     </div>
     {second && <>
       <Splitter vertical={down} min={length * 0.2} max={length * 0.8} size={size} reset={length / 2} onChange={(v) => resize(Math.round(v * 100 / length))} />
-      <div className="editor-pane secondary"><PaneLabel tab={second} second /><Peer key={second.id} tab={second} /></div>
+      <div className="editor-pane secondary">
+        <Tabs pane="second" />
+        {over === "second" && <div className="split-target" />}
+        <Peer tab={second} />
+      </div>
     </>}
-    {over && <div className={`split-target ${over}`} />}
+    {(over === "down" || over === "right") && <div className={`split-target ${over}`} />}
   </div>;
 }
 
 export function Editor() {
+  const split = useStore(s => s.split);
   const tab = useStore((s) => s.tabs.find((x) => x.id === s.active));
   const tool = useStore((s) => s.tool);
   const toolTabs = useStore((s) => s.toolTabs);
@@ -293,7 +337,7 @@ export function Editor() {
   }, []);
   return (
     <section className="editor" data-tool={tool ?? undefined} onPointerDownCapture={pauseForEditor} onKeyDownCapture={pauseForEditor}>
-      <Tabs />
+      {(!split || tool) && <Tabs />}
       {toolTabs.map((id) => {
         if (id !== "graph" && id !== "spring") return null;
         const View = toolViews[id];

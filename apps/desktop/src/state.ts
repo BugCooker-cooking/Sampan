@@ -24,6 +24,7 @@ import type { RenameStart } from "./bindings/RenameStart";
 import type { RunInfo } from "./bindings/RunInfo";
 import type { RunKind } from "./bindings/RunKind";
 import type { RunTarget } from "./bindings/RunTarget";
+import type { Pane, Split } from "./editor/panes";
 import type { SearchScope } from "./bindings/SearchScope";
 import type { Settings } from "./bindings/Settings";
 import type { SyntaxIssue } from "./bindings/SyntaxIssue";
@@ -40,7 +41,7 @@ export interface Comparison {
   left: Version;
   right: Version;
   /** Both sides are fixed for a review. Never save them back to the project. */
-  snapshot?: { kind: "activity"; session: number; revision: number; line: number } | { kind: "conflict"; source: string; revision: number; merging: boolean };
+  snapshot?: { kind: "activity"; session: number; revision: number; line: number } | { kind: "companion"; preview: number; line: number } | { kind: "conflict"; source: string; revision: number; merging: boolean };
 }
 
 /** A table of a database. */
@@ -88,6 +89,8 @@ export interface Terminal {
 
 export interface MenuItem {
   label: string;
+  /** A secondary line, e.g. the path disambiguating two projects. */
+  detail?: string;
   /** Before the label. */
   icon?: ReactNode;
   /** Marks the one that is chosen now. */
@@ -139,7 +142,7 @@ export interface Choice {
 }
 
 export type Dialog =
-  | { kind: "search"; scope: SearchScope | "actions" }
+  | { kind: "search"; scope: SearchScope | "actions" | "run"; pane?: Pane }
   | { kind: "settings"; section?: "plugins" | "jdk" | "editor" | "keymap" | "templates" | "maven" | "gradle" }
   | { kind: "packages"; module?: number | null }
   | { kind: "recentFiles" }
@@ -204,7 +207,7 @@ export interface State {
   toolTabs: Plugin[];
   springFocus?: import("./spring").SpringFocus;
   tabs: Tab[];
-  split: { first: string; second: string; axis: "right" | "down" } | null;
+  split: Split | null;
   active: string | null;
   /** The tabs in the order they were used, newest first. */
   recentTabs: string[];
@@ -232,7 +235,9 @@ export interface State {
 }
 
 const emptySettings: Settings = {
+  desktopApp: null,
   theme: "", language: "", disabledPlugins: [], keymap: {}, templates: [], jdks: [], recent: [], projects: {},
+  palettes: { light: { current: {}, custom: {} }, dark: { current: {}, custom: {} } },
   agents: { programs: { codex: null, claude: null }, startPaused: false, keepReview: false },
   editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true, localHistory: true },
   maven: { userSettings: null, localRepository: null, offline: false, updateSnapshots: false, skipTests: false, threads: "", vmOptions: "" },

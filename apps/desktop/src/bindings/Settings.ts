@@ -4,6 +4,7 @@ import type { EditorSettings } from "./EditorSettings";
 import type { GradleSettings } from "./GradleSettings";
 import type { LiveTemplate } from "./LiveTemplate";
 import type { MavenSettings } from "./MavenSettings";
+import type { Palettes } from "./Palettes";
 import type { Plugin } from "./Plugin";
 import type { ProjectSettings } from "./ProjectSettings";
 
@@ -11,7 +12,7 @@ export type Settings = {
 /**
  * `system`, `light` or `dark`. Empty means `system`.
  */
-theme: string, 
+theme: string, palettes: Palettes, 
 /**
  * `zh` or `en`. Empty means the language of the system.
  */
@@ -32,4 +33,8 @@ projects: { [key in string]: ProjectSettings }, disabledPlugins: Array<Plugin>,
  * The keys of actions that do not have their usual ones, by the id of the
  * action: combinations such as `Mod+Shift+F`, with a space between them.
  */
-keymap: { [key in string]: string }, templates: Array<LiveTemplate>, editor: EditorSettings, maven: MavenSettings, gradle: GradleSettings, agents: AgentSettings, };
+keymap: { [key in string]: string }, templates: Array<LiveTemplate>, editor: EditorSettings, maven: MavenSettings, gradle: GradleSettings, agents: AgentSettings, 
+/**
+ * Only a native user selection may set this, never a project or a supplied RPC path.
+ */
+desktopApp: string | null, };

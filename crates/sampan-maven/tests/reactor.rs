@@ -484,3 +484,61 @@ fn the_repository_named_in_a_chosen_settings_file() {
         chosen
     );
 }
+
+#[test]
+fn maven_markers_use_cached_metadata_and_still_report_missing_artifacts() {
+    let f = Fixture::new();
+    f.publish("org.jetbrains:annotations:26.1.0", &deps(&["g:child:1"]));
+    f.publish("g:child:1", "");
+    f.publish("g:lib:3-SNAPSHOT", "");
+    f.publish("g:unavailable:1", "");
+    f.publish("g:literal:4.2.3.RELEASE", "");
+    f.publish("g:fallback:2.1", "");
+    f.write(
+        "repo/g/fallback/maven-metadata-local.xml",
+        "<metadata><versioning><release>2.1</release></versioning></metadata>",
+    );
+    for (dir, name, date, release) in [
+        ("org/jetbrains/annotations", "central", "20260218142720", "26.1.0"),
+        ("org/jetbrains/annotations", "mirror", "20250101000000", "25.0"),
+        ("g/lib", "central", "20260101000000", "2"),
+        ("g/unavailable", "central", "20260101000000", "2"),
+    ] {
+        f.write(&format!("repo/{dir}/maven-metadata-{name}.xml"), &format!(
+            "<metadata><versioning><latest>3-SNAPSHOT</latest><release>{release}</release><lastUpdated>{date}</lastUpdated></versioning></metadata>"));
+    }
+    f.write(
+        "repo/org/jetbrains/annotations/maven-metadata-broken.xml",
+        "<metadata",
+    );
+    f.write(
+        "app/pom.xml",
+        &format!(
+            "<project>{APP}{}</project>",
+            deps(&[
+                "org.jetbrains:annotations:RELEASE",
+                "g:lib:LATEST",
+                "g:literal:4.2.3.RELEASE",
+                "g:fallback:LATEST",
+                "g:unavailable:RELEASE",
+                "g:unknown:RELEASE",
+            ])
+        ),
+    );
+    let reactor = f.load();
+    let cp = classpath(&reactor, "app", ClasspathKind::Compile);
+    assert_eq!(
+        &cp[..5],
+        [
+            "org.jetbrains:annotations:26.1.0",
+            "g:child:1",
+            "g:lib:3-SNAPSHOT",
+            "g:literal:4.2.3.RELEASE",
+            "g:fallback:2.1"
+        ]
+    );
+    assert_eq!(
+        reactor.missing().into_iter().collect::<Vec<_>>(),
+        ["g:unavailable:2", "g:unknown:RELEASE"]
+    );
+}

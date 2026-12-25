@@ -86,9 +86,12 @@ pub fn is_range(version: &str) -> bool {
     version.starts_with(['[', '('])
 }
 
-/// A range, or what Gradle also asks for: `1.+`, `+` and `latest.release`.
+/// A Maven version marker, a range, or what Gradle also asks for: `1.+`, `+` and `latest.release`.
 pub fn is_dynamic(version: &str) -> bool {
-    is_range(version) || version.ends_with('+') || version.starts_with("latest.")
+    matches!(version, "RELEASE" | "LATEST")
+        || is_range(version)
+        || version.ends_with('+')
+        || version.starts_with("latest.")
 }
 
 /// Checks `version` against a range such as `[1.0,2.0)` or `[1.5],[2.0,)`,

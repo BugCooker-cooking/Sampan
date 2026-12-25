@@ -250,13 +250,14 @@ export function Menu({ x, y, items, above, initialFocus, onClose }: {
         <button
           key={`${i}:${item.label}`} type="button" role={item.checked === undefined ? "menuitem" : "menuitemradio"} aria-checked={item.checked}
           className={`${item.separated ? "separated" : ""} ${item.checked ? "checked" : ""}`} disabled={item.disabled}
+          title={item.detail}
           onClick={() => {
             onClose();
             item.run();
           }}
         >
           {hasIcons && <span className="menu-icon">{item.icon}</span>}
-          <span className="menu-label">{item.label}</span>
+          <span className="menu-label">{item.label}{item.detail && <small className="menu-detail" dir="rtl"><bdi dir="ltr">{item.detail}</bdi></small>}</span>
           {item.hint && <kbd>{item.hint}</kbd>}
         </button>
       ))}
@@ -346,5 +347,12 @@ export function Splitter({ vertical, size, reversed, min, max, reset, onChange }
 }
 
 export function Logo({ size = 24 }: { size?: number }) {
-  return <img className="logo" src="/icon.svg" decoding="async" alt="" width={size} height={size} draggable={false} />;
+  // A folded sail without an app-icon tile, legible even on a narrow tool rail.
+  return <svg className="logo" aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" fill="currentColor">
+    <circle cx="10" cy="11" r="4.5" fill="var(--i-orange)" />
+    <path d="M7 23 25 3l-5 21z" />
+    <path d="M25 3 32 20l-12 4z" fill="var(--i-teal)" />
+    <path d="m1 23 19 4 18-6-11 13H13z" />
+    <path d="m1 23 19 4-7 7z" fill="var(--i-teal)" />
+  </svg>;
 }

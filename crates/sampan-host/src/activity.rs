@@ -5,6 +5,7 @@
 mod archive;
 pub(crate) use archive::clear_archives;
 mod bridge;
+pub(crate) mod companion;
 mod launch;
 mod review;
 mod routes;
@@ -112,6 +113,7 @@ struct Session {
     state: Activity,
     texts: Snapshot,
     bridge: Option<bridge::Bridge>,
+    companions: Vec<companion::Member>,
 }
 
 impl Session {
@@ -131,6 +133,7 @@ impl Session {
         if !self.state.running {
             return;
         }
+        self.companions.clear();
         self.bridge = None;
         self.state.skipped = self.texts.finish(&project.root, &mut self.state.revision);
         self.state.running = false;
@@ -149,6 +152,7 @@ struct Book {
     next: u32,
     closed: bool,
     current: Option<Session>,
+    observers: Vec<std::sync::Weak<Mutex<companion::Mirror>>>,
 }
 
 fn gone() -> HostError {
@@ -165,6 +169,12 @@ impl Book {
 }
 
 impl Tracker {
+    pub(crate) fn watching(&self, session: u32) -> bool {
+        self.0.lock().current.as_ref().is_some_and(|s| {
+            s.state.running && s.state.kind == ActivityKind::Watch && s.state.session == session
+        })
+    }
+
     pub(crate) fn diff(&self, session: u32, path: &Path) -> Result<ActivityDiff> {
         let mut diff = self
             .0
@@ -234,6 +244,7 @@ impl Project {
             state: state.clone(),
             texts,
             bridge,
+            companions: vec![],
         };
         tracking.publish(self);
         book.current = Some(tracking);
@@ -244,7 +255,10 @@ impl Project {
         let mut book = self.activity.0.lock();
         let tracking = book.session(session)?;
         tracking.finish(self);
-        Ok(tracking.state.clone())
+        let result = tracking.state.clone();
+        drop(book);
+        self.shared.chatgpt.dismiss(self.id, session);
+        Ok(result)
     }
 
     pub(crate) fn terminal_ended(&self, terminal: u32) {
@@ -261,7 +275,10 @@ impl Project {
             book.session(id)?;
         }
         crate::workspace::remove(&self.private_file("reviews"))?;
-        if let Some(old) = book.current.take() {
+        let current = book.current.take();
+        drop(book);
+        if let Some(old) = current {
+            self.shared.chatgpt.dismiss(self.id, old.state.session);
             self.shared.sink.send(Event::Activity {
                 project: self.id,
                 session: old.state.session,
@@ -289,8 +306,17 @@ impl Project {
         Ok(tracking.state.clone())
     }
 
-    fn update_activity(&self, update: impl FnOnce(&mut Snapshot, &mut u32)) {
+    fn update_activity(&self, update: impl Fn(&mut Snapshot, &mut u32)) {
         let mut book = self.activity.0.lock();
+        book.observers.retain(|weak| {
+            let Some(observer) = weak.upgrade() else {
+                return false;
+            };
+            let mut mirror = observer.lock();
+            let companion::Mirror { texts, revision } = &mut *mirror;
+            update(texts, revision);
+            true
+        });
         if let Some(tracking) = book.current.as_mut().filter(|s| s.state.running) {
             let before = tracking.state.revision;
             update(&mut tracking.texts, &mut tracking.state.revision);

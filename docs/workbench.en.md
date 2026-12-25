@@ -4,9 +4,27 @@
 
 Find an action by name with ⌘⇧A on macOS or Ctrl+Shift+A on Windows. In Settings → Keymap, click a binding to change it. The editor shows conflicts and lets you restore individual defaults.
 
+## Work on multiple projects
+
+In the desktop app, click the project name in the top left and choose **Open Project in New Window…** or a recent project. **New Window** opens a separate welcome screen where you can select a folder or clone a repository. Both commands are available in Find Action and can be assigned shortcuts.
+
+Open projects appear above recent ones, marked **Switch Window**. Opening the same folder again focuses its window, even if several folders have the same name. Each window has its own editors, splits, terminals, runs and debugger. Close Project returns just that window to the welcome screen; closing a window leaves the others running. Appearance, key bindings and recent projects are shared.
+
+## Choose a colour scheme
+
+Open **Settings → Appearance** (Ctrl+Alt+S on Windows or ⌘, on macOS), choose Light or Dark and select a colour card. **Dark → Pure black** sets the title bar, project tree, editor and terminal backgrounds to `#000000`. Each mode remembers its own scheme. Choose **System** to switch between them automatically, or **Edit colours** to adjust individual syntax and terminal colours.
+
 ## Keep two sources in view
 
-Open two files, right-click a tab and split the editor to the right or below. Each pane has its own selection, folds and scroll position. The temporary run target follows the focused pane. Drag tabs to reorder them. Drag a separator to resize, or double-click to reset. With the separator focused, use the arrows for small adjustments, Shift with an arrow for larger steps, and Enter to reset.
+Use the buttons at the end of the tab bar to show the same file side by side or stacked. Each pane has its own selection and scroll position. Edits appear in both panes and the file is saved once. To compare different files, open both, right-click a tab and choose **Split Right** or **Split Down**.
+
+Hover over a pane or its tab bar and **press Shift twice** to search there. You do not need to click first. The search box shows where the file will open. A tab in the other pane stays open; a tab in the chosen pane is reused. With the pointer outside both panes, the focused pane is used.
+
+For example, search for `Order.java` to return to that pane’s last position in the file, or `Order` to jump to the class declaration. To compare a specific line, enter `Order.java:120`.
+
+Each pane has its own tab bar. Drag a tab to reorder it, or drop it on the other tab bar or editor to move it. Hold Ctrl (Option on macOS) while dragging, or right-click and choose **Open in Other Pane**, to keep the original tab. Closing one copy leaves the other open. Closing the last tab in a pane merges the panes.
+
+The temporary run target follows the focused pane. Drag a separator to resize, or double-click to reset. With the separator focused, use the arrows for small adjustments, Shift with an arrow for larger steps, and Enter to reset.
 
 On reopening a project, the editor reads ordinary files from disk and restores tab order, split panes, selections and folds. It restores up to 32 files, with limits of 2 MiB per file and 8 MiB total. Terminals, debuggers and database connections stay closed.
 

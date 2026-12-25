@@ -33,6 +33,8 @@ const macSymbols: Record<string, string> = { Enter: "⏎", Insert: "Ins", Backsp
 
 /** A combination as it is printed in menus. */
 export function written(keys: string, mac = isMac): string {
+  if (keys === "DoubleShift") return mac ? "⇧⇧" : "Shift Shift";
+  if (keys === "DoubleCtrl") return mac ? "⌃⌃" : "Ctrl Ctrl";
   // A Mac shows ⌃⌥⇧⌘ in this order, whatever order they are written in.
   const order = mac ? ["Ctrl", "Alt", "Shift", "Mod"] : ["Mod", "Ctrl", "Alt", "Shift"];
   const rank = (part: string) => (order.includes(part) ? order.indexOf(part) : order.length);
@@ -44,6 +46,5 @@ export function written(keys: string, mac = isMac): string {
 /** How the keys of an action are written, or nothing if it has none. */
 export function shortcut(id: string): string {
   const [keys] = keysOf(id);
-  if (keys) return written(keys);
-  return id === "search" && get().settings.keymap[id] === undefined ? (isMac ? "⇧⇧" : "Shift Shift") : "";
+  return keys ? written(keys) : "";
 }

@@ -89,13 +89,16 @@ export default async function agentSettings({ app, page, check, file, openFile }
     await page.keyboard.press("Escape");
     await panel.locator("[data-launch=codex]", { hasText: "未找到命令" }).click();
     await setPath("Codex", command);
+    await Promise.all([save("settings.agents"), page.getByRole("button", {name:"恢复自动查找"}).click()]);
+    assert.equal(await page.getByRole("textbox", {name:"Codex",exact:true}).inputValue(), "");
+    await setPath("Codex", command);
     await setPath("Claude Code", command);
     await Promise.all([save("settings.agents"), toggle("开始跟踪时自动跟随").click()]);
     assert.equal(await toggle("开始跟踪时自动跟随").isChecked(), false);
     assert.equal(existsSync(file("codex.txt")), false);
     assert.equal(existsSync(file("claude.txt")), false);
     await page.keyboard.press("Escape");
-    await page.waitForFunction((path) => document.querySelector("[data-launch=codex]")?.title === path, command);
+    await page.waitForFunction((path) => document.querySelector("[data-launch=codex]")?.title === "指定路径 · 不跟随 PATH · " + path, command);
   });
   for (const [name, mode] of [["codex", "edit"], ["claude", "edit"], ["codex", "inherit"], ["claude", "inherit"]]) {
     await check("passes the MCP configuration and " + mode + " options to " + name + " in the project directory", async () => {

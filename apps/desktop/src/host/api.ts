@@ -2,7 +2,9 @@
 // browser, to the local server.
 
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import type { CompanionProject } from "../bindings/CompanionProject";
 import type { Activity } from "../bindings/Activity";
+import type { ChatPhase } from "../bindings/ChatPhase";
 import type { ReviewHunk } from "../bindings/ReviewHunk";
 import type { ActivityDiff } from "../bindings/ActivityDiff";
 import type { ActivityKind } from "../bindings/ActivityKind";
@@ -166,6 +168,8 @@ type P = { project: number };
 type Run = { run: number };
 type Terminal = { terminal: number };
 type Session = P & { session: number };
+export type CompanionTab = Session & { target: number };
+export type CompanionDestination = { kind: "ide" | "run" | "terminal" } | { kind: "file"; path: string } | { kind: "diff"; path: string; revision: number };
 /** A repository of the project, named by its folder. */
 type Repo = { project: number; repo: string };
 /** Work that can be cancelled. The user interface counts it. */
@@ -186,9 +190,18 @@ type Renaming = { id: number; name: string; extras: ExtraKind[] };
 /** Parameters and result of every method. `METHODS` in the host is the same list. */
 export interface Methods {
   "app.info": [None, AppInfo];
+  /** Native only: no caller-provided window labels, URLs or command lines. */
+  "window.new": [None, null];
+  "window.projects": [None, string[]];
+  "companion.join": [Session & { roots: string[] }, null];
+  "companion.projects": [Session & { known: Record<number, number> }, CompanionProject[]];
+  "companion.list": [CompanionTab & { path: string }, DirEntry[]];
+  "companion.reviewed": [CompanionTab & { path: string; revision: number; reviewed: boolean }, null];
+  "companion.show": [CompanionTab & { destination: CompanionDestination }, null];
   /** `system`: the language of the system, for what the host has to say. */
   "settings.get": [{ system: string }, Settings];
   "settings.appearance": [{ theme: string; language: string }, Settings];
+  "settings.palette": [{ mode: "light" | "dark"; palette: Settings["palettes"]["light"] }, Settings];
   "settings.plugin": [{ plugin: Plugin; enabled: boolean }, Settings];
   "settings.agents": [{ agents: AgentSettings }, Settings];
   "settings.editor": [{ editor: EditorSettings }, Settings];
@@ -202,7 +215,8 @@ export interface Methods {
   "jdk.list": [{ refresh?: boolean }, Jdk[]];
   "jdk.add": [{ home: string }, Jdk];
   "jdk.remove": [{ home: string }, Jdk[]];
-  "project.open": [{ path: string }, ProjectStatus];
+  /** Null means the desktop opened or activated another window. */
+  "project.open": [{ path: string }, ProjectStatus | null];
   "project.close": [P, null];
   "project.status": [P, ProjectStatus];
   "project.resume": [P & { paths: string[] }, TextFile[]];
@@ -425,6 +439,10 @@ export interface Methods {
   "mapper.inspect": [P & Cursor & { includeXml?: boolean }, MapperStatement[]];
   "mapper.preview": [P & Cursor & MapperInput & { source?: string }, MapperPreview | null];
   "activity.clients": [P, AgentPrograms];
+  "activity.desktopApps": [Session, string[]];
+  "activity.chooseDesktop": [P & { clear: boolean; title: string }, string | null];
+  "activity.openDesktop": [Session & { app: string }, boolean];
+  "activity.localChat": [Session & { app?: "ChatGPT" | "DeepSeek Harness" | "custom"; action: "probe" | "authorize" | "attach" | "check" | "cover" | "detach" }, ChatPhase];
   /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings. */
   "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean }, Activity];
   "activity.status": [P, Activity | null];
@@ -438,6 +456,7 @@ export interface Methods {
   "activity.clear": [Session, null];
   "terminal.open": [P & { path: string; columns: number; rows: number }, number];
   "terminal.write": [Terminal & { text: string }, null];
+  /** A layout update queued before the terminal exited is harmless. */
   "terminal.resize": [Terminal & { columns: number; rows: number }, null];
   "terminal.close": [Terminal, null];
 }

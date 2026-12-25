@@ -1,8 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do besides calling the host",
-  "windows": ["main"],
+  "description": "What native project windows may do besides calling the host",
+  "windows": [
+    "main",
+    "project-*"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-title",
@@ -11,6 +14,15 @@
     "core:window:allow-destroy",
     "core:window:allow-request-user-attention",
     "dialog:allow-open",
-    "dialog:allow-save"
+    "dialog:allow-save",
+    "core:window:allow-set-size",
+    "core:window:allow-set-min-size",
+    "core:window:allow-set-position",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-maximize"
   ]
 }

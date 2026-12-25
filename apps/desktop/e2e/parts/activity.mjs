@@ -257,6 +257,7 @@ export default async function activity({ app, page, check, file, tab }) {
     await page.mouse.up();
     await page.locator(".status-bar .place", { hasText: "46:10" }).waitFor();
     assert.equal(await tab(), "Order.java");
+    await page.locator(".editor .cm-content:focus").waitFor();
   });
   await check("keeps the last terminal output and nonzero exit code readable", async () => {
     await term.focus();

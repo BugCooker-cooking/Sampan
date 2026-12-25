@@ -24,14 +24,18 @@ const matches = (c: RunConfiguration, target: RunTarget) =>
 
 /** One decision for the chooser, the buttons and their keyboard shortcuts.
  * Temporary class configurations remember launch options, not a global selection. */
-export function runChoices({ list, selected }: Configurations, tab?: Pick<Tab, "path" | "runTargets">) {
+export function runChoices({ list, selected }: Configurations, tab?: Pick<Tab, "path" | "runTargets">, projectTargets?: RunTarget[]) {
   const configs = list.filter((c) => !c.temporary || !startsClass(c));
   const current = tab?.runTargets?.filter((target) => target.path === tab.path) ?? [];
   const saved = (target: RunTarget) => configs.find((c) => matches(c, target));
-  const targets = current.filter((target) => !saved(target));
+  // Only the compact desktop companion has no visible editor. There, allow
+  // picking an indexed main without first opening its source in the IDE.
+  const available = projectTargets ?? current;
+  const targets = available.filter((target) => !saved(target));
   const previous = list.find((c) => c.id === selected && c.temporary && startsClass(c));
-  const preferred = (previous && current.find((target) => matches(previous, target)))
-    ?? (tab && fileTarget(current, tab.path));
+  const preferred = (previous && available.find((target) => matches(previous, target)))
+    ?? (tab && fileTarget(available.filter(item => item.path === tab.path), tab.path))
+    ?? (projectTargets?.length === 1 ? projectTargets[0] : undefined);
   const chosen = configs.find((c) => c.id === selected) ?? (preferred && saved(preferred));
   const target = chosen ? undefined : preferred;
   const focus = chosen?.id ?? (target && list.find((c) => matches(c, target))?.id);

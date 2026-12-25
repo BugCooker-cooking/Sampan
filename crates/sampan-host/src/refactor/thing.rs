@@ -3,7 +3,7 @@
 
 use crate::files::decode;
 use crate::index::source_path;
-use crate::nav::Document;
+use crate::nav::{Document, overrides};
 use crate::project::{Snapshot, View};
 use rayon::prelude::*;
 use sampan_java::decl::*;
@@ -80,6 +80,22 @@ pub struct Family {
 /// Finds the methods that override a method or are overridden by it. Two that
 /// only have a method of a library in common do not belong together.
 pub fn family(snapshot: &Snapshot, found: &Found) -> Family {
+    method_family(snapshot, found, Match::Possible)
+}
+
+/// Refactoring must still consider every possible link before it writes.
+/// Read-only navigation should only report confirmed relationships.
+#[derive(Clone, Copy)]
+enum Match {
+    Possible,
+    Confirmed,
+}
+
+pub(crate) fn linked_methods(snapshot: &Snapshot, found: &Found) -> HashSet<Thing> {
+    method_family(snapshot, found, Match::Confirmed).members
+}
+
+fn method_family(snapshot: &Snapshot, found: &Found, matching: Match) -> Family {
     let m = found.member();
     let mut family = Family {
         members: HashSet::from([Thing::of_member(found)]),
@@ -91,7 +107,7 @@ pub fn family(snapshot: &Snapshot, found: &Found) -> Family {
     let groups: Vec<Vec<Named>> = {
         let all: Vec<_> = snapshot.index.types().collect();
         all.into_par_iter()
-            .flat_map_iter(|t| same_methods(snapshot, t, &m.name, m.params.len()))
+            .flat_map_iter(|t| same_methods(snapshot, t, &m.name, m.params.len(), matching))
             .collect()
     };
     let mut left: Vec<_> = groups.iter().collect();
@@ -132,18 +148,30 @@ pub(crate) fn overridden(snapshot: &Snapshot, owner: &TypeEntry, member: &Member
         return Vec::new();
     };
     let own = Thing::Own(path.clone(), member.span.offset);
-    same_methods(snapshot, owner, &member.name, member.params.len())
-        .into_iter()
-        .filter(|group| group.iter().any(|(thing, _)| *thing == own))
-        .flatten()
-        .filter(|(thing, library)| library.is_none() && *thing != own)
-        .map(|(thing, _)| thing)
-        .collect()
+    same_methods(
+        snapshot,
+        owner,
+        &member.name,
+        member.params.len(),
+        Match::Possible,
+    )
+    .into_iter()
+    .filter(|group| group.iter().any(|(thing, _)| *thing == own))
+    .flatten()
+    .filter(|(thing, library)| library.is_none() && *thing != own)
+    .map(|(thing, _)| thing)
+    .collect()
 }
 
 /// The methods with a name that a type has or inherits, those with the same
 /// signature together. Only groups with several methods are of interest.
-fn same_methods(snapshot: &Snapshot, t: &TypeEntry, name: &str, arity: usize) -> Vec<Vec<Named>> {
+fn same_methods(
+    snapshot: &Snapshot,
+    t: &TypeEntry,
+    name: &str,
+    arity: usize,
+    matching: Match,
+) -> Vec<Vec<Named>> {
     if t.decl.superclass.is_none()
         && t.decl.interfaces.is_empty()
         && !t.decl.members.iter().any(|m| m.name == name)
@@ -164,18 +192,31 @@ fn same_methods(snapshot: &Snapshot, t: &TypeEntry, name: &str, arity: usize) ->
                 index,
                 generics: graph.generics(entry, ty),
             };
-            let params: Vec<_> = m
-                .params
-                .iter()
-                .map(|p| graph.member_type(&found, &p.ty))
-                .collect();
+            let params: Vec<_> = match matching {
+                Match::Possible => m
+                    .params
+                    .iter()
+                    .map(|p| graph.member_type(&found, &p.ty))
+                    .collect(),
+                Match::Confirmed => {
+                    if !overrides::inherited(entry, m, t) {
+                        continue;
+                    }
+                    let Some(params) = overrides::parameters(graph, &found) else {
+                        continue;
+                    };
+                    params
+                }
+            };
             let library = entry
                 .unit()
                 .is_none()
                 .then(|| format!("{}.{name}", entry.decl.name));
             let member = (Thing::of_member(&found), library);
-            let same =
-                |known: &&mut (Vec<TypeRef>, _)| known.0.iter().zip(&params).all(|(a, b)| same_erasure(a, b));
+            let same = |known: &&mut (Vec<TypeRef>, _)| match matching {
+                Match::Possible => known.0.iter().zip(&params).all(|(a, b)| same_erasure(a, b)),
+                Match::Confirmed => overrides::same(&known.0, &params),
+            };
             match groups.iter_mut().find(same) {
                 Some((_, group)) => group.push(member),
                 None => groups.push((params, vec![member])),
@@ -242,41 +283,78 @@ impl Wanted {
 
     /// Looks through all Java files of the project.
     pub fn find(&self, snapshot: &Snapshot) -> Vec<InFile> {
+        self.find_files(snapshot, None, Match::Possible)
+    }
+
+    /// Only read-only navigation passes an editor buffer. Refactoring must
+    /// keep using the exact bytes that will be checked and written to disk.
+    pub(crate) fn find_with_editor(
+        &self,
+        snapshot: &Snapshot,
+        editor: Option<(&Path, &Document)>,
+    ) -> Vec<InFile> {
+        self.find_files(snapshot, editor, Match::Confirmed)
+    }
+
+    fn find_files(
+        &self,
+        snapshot: &Snapshot,
+        editor: Option<(&Path, &Document)>,
+        matching: Match,
+    ) -> Vec<InFile> {
         let mut files: Vec<_> = snapshot.index.java_files().map(|(p, _)| p.clone()).collect();
         files.sort();
         files
             .into_par_iter()
-            .filter_map(|path| self.find_in(snapshot, path))
+            .filter_map(|path| {
+                if let Some((_, document)) = editor.filter(|(current, _)| *current == path.as_ref()) {
+                    Some(self.look_at(document, path, matching))
+                } else {
+                    self.read(snapshot, path, matching)
+                }
+            })
             .filter(|f| !f.hits.is_empty() || !f.unsure.is_empty())
             .collect()
     }
 
     pub fn find_in(&self, snapshot: &Snapshot, path: Arc<Path>) -> Option<InFile> {
+        self.read(snapshot, path, Match::Possible)
+    }
+
+    fn read(&self, snapshot: &Snapshot, path: Arc<Path>, matching: Match) -> Option<InFile> {
         let text = decode(std::fs::read(&path).ok()?)?.0;
         if !self.names.iter().any(|n| text.contains(n.as_str())) {
             return None;
         }
-        Some(self.look_at(&Document::new(snapshot, &path, text, false), path))
+        Some(self.look_at(&Document::new(snapshot, &path, text, false), path, matching))
     }
 
-    fn look_at(&self, document: &Document, path: Arc<Path>) -> InFile {
+    fn look_at(&self, document: &Document, path: Arc<Path>, matching: Match) -> InFile {
         let analysis = document.analysis();
         let (mut hits, mut unsure) = (Vec::new(), Vec::new());
         for name in &self.names {
-            each_identifier(
-                document.tree.root_node(),
-                &document.text,
-                name,
-                &mut |node| match analysis.symbol(node) {
+            each_identifier(document.tree.root_node(), &document.text, name, &mut |node| {
+                let symbol = match matching {
+                    Match::Possible => analysis.symbol(node),
+                    Match::Confirmed => {
+                        crate::nav::identifier_symbols(document.view.snapshot, &analysis, node)
+                            .find(|s| self.is(s, &path))
+                    }
+                };
+                match symbol {
                     Some(symbol) if self.is(&symbol, &path) => hits.push(Hit {
                         range: node.byte_range(),
                         thing: Thing::of(&symbol, &path),
                         in_comment: false,
                     }),
-                    Some(Symbol::Package(_)) | None if is_member_name(node) => unsure.push(node.byte_range()),
+                    Some(Symbol::Package(_)) | None
+                        if matches!(matching, Match::Possible) && is_member_name(node) =>
+                    {
+                        unsure.push(node.byte_range())
+                    }
                     _ => {}
-                },
-            );
+                }
+            });
         }
         if document.text.contains("/**") {
             for found in analysis.doc_references() {

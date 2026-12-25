@@ -63,7 +63,7 @@ export function Dialogs() {
   switch (dialog?.kind) {
     case "history": return <LocalHistory path={dialog.path} />;
     case "search":
-      return <SearchEverywhere scope={dialog.scope} />;
+      return <SearchEverywhere scope={dialog.scope} pane={dialog.pane} />;
     case "recentFiles":
       return <RecentFiles />;
     case "structure":

@@ -5,7 +5,10 @@ import {
   BranchPlus, ChevronDown, CircleAlert, Coffee, CommitTool, DatabaseTool, DebugTool, FindTool, Gear, GitTool, GradleTool, GraphTool, HierarchyTool, type Icon, MavenTool, OpenFolder, PluginsTool, ProblemsTool, ProjectTool, RunTool, Search,
   ActivityTool, EndpointsTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
 } from "../icons";
-import { showTerminal, toggleBottom, toggleLeft, toggleRight } from "../actions";
+import { openSearch, toggleBottom, toggleLeft, toggleRight } from "../actions";
+import { focusTerminal } from "../consoles";
+import { connectDesktop, desktopClients, layout, useCompanion, useCustomApp } from "../companion";
+import { PanelRight, Prompt, Window } from "../icons";
 import { useActivity } from "../activity";
 import { shortcut } from "../shortcuts";
 import type { Plugin } from "../bindings/Plugin";
@@ -13,30 +16,51 @@ import type { ProjectStatus } from "../bindings/ProjectStatus";
 import { useDebug } from "../debugging";
 import { convert } from "../editor/documents";
 import { cancelWork, showConsole, useGit } from "../git";
-import { call } from "../host/api";
+import { call, inDesktopApp } from "../host/api";
 import { type Key, useT } from "../i18n";
 import { type MenuItem, report, set, type Tab, useStore } from "../state";
 import { openTool, pluginIds } from "../tools";
-import { closeProject, openProject } from "../sync";
-import { chooseProject } from "./Welcome";
+import { chooseProject, closeProject, openProject } from "../sync";
 import { BranchWidget } from "./Branches";
-import { IconButton, Menu, Monogram, toneOf } from "./common";
+import { IconButton, Logo, Menu, Monogram, toneOf } from "./common";
 import { Crumbs } from "./Crumbs";
-import { projectName } from "./Dialogs";
+import { projectName, shortPath } from "./Dialogs";
 import { MapperStatus } from "./MapperTables";
 import { RunWidget } from "./RunWidget";
 
 export function TitleBar() {
   const t = useT();
   const name = useStore((s) => s.project?.name ?? "");
+  const { mode, busy, app: id } = useCompanion();
+  const custom = useCustomApp();
+  const app = id === "custom" ? custom ?? t("local.custom") : id;
+  const watching = useActivity(s => s.current?.kind === "watch" && s.current.running ? s.current.session : null);
   const root = useStore((s) => s.project?.root);
   const recent = useStore((s) => s.settings.recent);
+  useStore((s) => s.settings.keymap);
+  const searchKey = shortcut("search");
+  const runKey = shortcut("runAnything");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const others = recent.filter((path) => path !== root).slice(0, 8);
+  const [opened, setOpened] = useState<string[]>([]);
+  useEffect(() => {
+    if (!menu || !inDesktopApp) return;
+    let live = true;
+    void call("window.projects", {}).then((paths) => { if (live) setOpened(paths); }, report);
+    return () => { live = false; };
+  }, [menu]);
+  const others = recent.filter((path) => path !== root && !opened.includes(path)).slice(0, 8);
+  const projectItem = (path: string, i: number, active: boolean): MenuItem => ({
+    label: projectName(path), detail: shortPath(path), separated: i === 0,
+    icon: <Monogram name={projectName(path)} small />,
+    hint: active ? t("app.switchWindow") : undefined,
+    run: () => void openProject(path).catch(report),
+  });
   return (
     <header className="title-bar" data-tauri-drag-region style={{ "--tone": toneOf(name) } as CSSProperties}>
+      <Logo size={27} />
       <button
-        type="button" className={`chooser project ${menu ? "open" : ""}`}
+        type="button" className={`chooser project ${menu ? "open" : ""}`} title={root}
+        aria-haspopup="menu" aria-expanded={!!menu}
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
           setMenu({ x: box.left, y: box.bottom + 4 });
@@ -45,19 +69,34 @@ export function TitleBar() {
         <Monogram name={name} small /> <strong>{name}</strong> <ChevronDown />
       </button>
       <BranchWidget />
-      <button type="button" className="search-box" onClick={() => set({ dialog: { kind: "search", scope: "all" } })}>
-        <Search />
-        <span className="full">{t("title.search")}</span>
-        <span className="short">{t("actions.searchEverywhere")}</span>
-        <kbd>{shortcut("search")}</kbd>
-      </button>
+      <div className="command-bar">
+        <button type="button" className="search-box" aria-haspopup="dialog" aria-label={t("actions.searchEverywhere")}
+          title={`${t("actions.searchEverywhere")} ${searchKey}`.trim()} onClick={() => openSearch("all")}>
+          <Search size={17} />
+          <span className="full">{t("title.search")}</span>
+          <span className="short">{t("actions.searchEverywhere")}</span>
+          {searchKey && <kbd>{searchKey}</kbd>}
+        </button>
+        <button type="button" className="command-run" aria-haspopup="dialog" aria-label={t("runAnything.title")}
+          title={`${t("runAnything.title")} ${runKey}`.trim()} onClick={() => openSearch("run")}><Prompt /></button>
+      </div>
+      {mode === "wide" && <div className="sc-wide">
+        {desktopClients.length > 0 && watching &&
+          <button type="button" className="sc-redock sc-return-chat" title={t("local.launch", { app })} disabled={busy}
+            onClick={() => void connectDesktop(id, watching).catch(report)}><Window /><span>{app}</span></button>}
+        <button type="button" className="sc-redock" title={t("companion.compact")} disabled={busy}
+          onClick={() => void layout("side")}><PanelRight /><span>{t("companion.compact")}</span></button>
+        <IconButton icon={Window} label={t("companion.restore")} disabled={busy} onClick={() => void layout("normal")} />
+      </div>}
       <RunWidget />
       <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
       {menu && (
         <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
-          { label: t("app.open"), icon: <OpenFolder />, run: () => void chooseProject(t("app.choose")).catch(report) },
+          { label: t(inDesktopApp ? "app.openWindow" : "app.open"), icon: <OpenFolder />, hint: shortcut("openProject"), run: () => void chooseProject(t("app.choose")).catch(report) },
+          ...(inDesktopApp ? [{ label: t("app.newWindow"), icon: <Window />, hint: shortcut("newWindow"), run: () => void call("window.new", {}).catch(report) }] : []),
           { label: t("git.cloneDots"), icon: <BranchPlus />, run: () => set({ dialog: { kind: "clone" } }) },
-          ...others.map((path, i) => ({ label: projectName(path), icon: <Monogram name={projectName(path)} small />, separated: i === 0, run: () => void openProject(path).catch(report) })),
+          ...opened.map((path, i) => projectItem(path, i, true)),
+          ...others.map((path, i) => projectItem(path, i, false)),
           { label: t("packages.title"), icon: <Box />, hint: shortcut("packages"), separated: true, run: () => set({ dialog: { kind: "packages" } }) },
           { label: t("app.closeProject"), icon: <X />, separated: true, run: () => void closeProject().catch(report) },
         ]} />
@@ -118,7 +157,7 @@ export function Strip() {
       <ToolButton icon={ProblemsTool} label={t("panel.problems")} keys="problems" panel="problems" active={bottom === "problems"} mark={errors > 0 && { count: errors, tone: "bad" }} onClick={toggleBottom("problems")} />
       <ToolButton icon={FindTool} label={t("panel.find")} keys="find" panel="find" active={bottom === "find"} onClick={toggleBottom("find")} />
       {bottom === "hierarchy" && <ToolButton icon={HierarchyTool} label={t("panel.hierarchy")} keys="hierarchy" panel="hierarchy" active onClick={toggleBottom("hierarchy")} />}
-      <ToolButton icon={TerminalTool} label={t("panel.terminal")} keys="terminal" panel="terminal" active={bottom === "terminal"} onClick={() => void showTerminal().catch(report)} />
+      <ToolButton icon={TerminalTool} label={t("panel.terminal")} keys="terminal" panel="terminal" active={bottom === "terminal"} onClick={() => void focusTerminal("button").catch(report)} />
       <ToolButton icon={GitTool} label={t("panel.git")} keys="gitPanel" panel="git" active={bottom === "git"} onClick={toggleBottom("git")} />
     </nav>
   );
@@ -233,7 +272,7 @@ export function StatusBar() {
       {tab && !tab.table && <span className="place">{t("status.line", cursor)}</span>}
       {tab && !tab.libraryType && !tab.table && <Format tab={tab} />}
       <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings", section: "jdk" } })}><Coffee size={14} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
-      {memory > 0 && <span title={t("status.memoryHint")}>{t("status.memory", { size: megabytes(memory) })}</span>}
+      {memory > 0 && <span className="memory" title={t("status.memoryHint")}><ActivityTool size={14} />{t("status.memory", { size: megabytes(memory) })}</span>}
     </footer>
   );
 }

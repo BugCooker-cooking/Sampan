@@ -8,12 +8,14 @@
 pub mod activity;
 pub mod breakpoints;
 pub mod bundle;
+pub mod chatgpt;
 pub mod compile;
 pub mod complete;
 pub mod config;
 pub mod configs;
 pub mod database;
 pub mod debug;
+mod desktop;
 mod embedded;
 pub mod error;
 pub mod event;
@@ -37,6 +39,7 @@ mod spring;
 pub mod terminal;
 pub mod testing;
 mod tomcat;
+pub mod windows;
 mod workspace;
 
 pub use error::{ErrorCode, HostError, Result};
@@ -86,9 +89,10 @@ type LibraryTexts = Vec<((PathBuf, String), nav::LibraryText)>;
 
 /// What all projects share.
 pub struct Shared {
+    chatgpt: chatgpt::Portal,
     pub dirs: Dirs,
     pub sink: Arc<dyn EventSink>,
-    pub settings: Mutex<Settings>,
+    pub settings: Arc<Mutex<Settings>>,
     /// The language of the system, as the user interface sees it.
     spoken: Mutex<String>,
     pub runs: run::Runs,
@@ -97,8 +101,8 @@ pub struct Shared {
     pub git_tasks: git::GitTasks,
     archives: ArchiveCache,
     library_texts: Mutex<LibraryTexts>,
-    machine: OnceLock<Machine>,
-    jdks: RwLock<Option<Vec<Jdk>>>,
+    machine: Arc<OnceLock<Machine>>,
+    jdks: Arc<RwLock<Option<Vec<Jdk>>>>,
     /// With its version, and whether that is too old.
     git: Mutex<Option<(Arc<Git>, String, bool)>>,
     pub(crate) vault: database::Vault,
@@ -122,8 +126,11 @@ impl Shared {
         let mut settings = self.settings.lock();
         let before = settings.clone();
         let result = change(&mut settings);
-        if *settings != before {
-            settings.save(&self.dirs.settings())?;
+        if *settings != before
+            && let Err(error) = settings.save(&self.dirs.settings())
+        {
+            *settings = before;
+            return Err(error.into());
         }
         Ok(result)
     }
@@ -134,12 +141,41 @@ pub struct Host {
     shared: Arc<Shared>,
     projects: Arc<RwLock<HashMap<u32, Arc<Project>>>>,
     next: Arc<AtomicU32>,
+    desktop_companion: bool,
 }
 
 impl Host {
+    /// Only the native desktop opts in. The HTTP server never launches applications.
+    pub fn with_desktop_companion(mut self) -> Self {
+        self.desktop_companion = cfg!(any(target_os = "macos", windows));
+        self
+    }
+
+    /// The native shell calls both halves on its UI thread, bracketing window
+    /// creation. The handle is supplied by the shell, never by an RPC caller.
+    #[cfg(windows)]
+    pub fn prepare_desktop_window(&self) -> impl FnOnce(isize) + use<> {
+        let finish = chatgpt::windows::prepare_hosting();
+        let shared = self.shared.clone();
+        move |hwnd| {
+            finish();
+            shared.chatgpt.set_parent(hwnd);
+        }
+    }
+
     pub fn new(dirs: Dirs, sink: impl EventSink) -> Self {
+        Self::build(dirs, sink, None)
+    }
+
+    // A desktop window needs its own event stream, PTYs, debugger and native
+    // companion, but all windows must update the same copy of settings.json.
+    fn build(dirs: Dirs, sink: impl EventSink, sibling: Option<&Self>) -> Self {
         let shared = Arc::new(Shared {
-            settings: Mutex::new(Settings::load(&dirs.settings())),
+            chatgpt: chatgpt::Portal::default(),
+            settings: sibling.map_or_else(
+                || Arc::new(Mutex::new(Settings::load(&dirs.settings()))),
+                |h| h.shared.settings.clone(),
+            ),
             spoken: Mutex::default(),
             dirs,
             sink: Arc::new(sink),
@@ -149,33 +185,49 @@ impl Host {
             git_tasks: git::GitTasks::default(),
             archives: ArchiveCache::default(),
             library_texts: Mutex::default(),
-            machine: OnceLock::new(),
-            jdks: RwLock::default(),
+            machine: sibling.map(|h| h.shared.machine.clone()).unwrap_or_default(),
+            jdks: sibling.map(|h| h.shared.jdks.clone()).unwrap_or_default(),
             git: Mutex::default(),
             vault: database::Vault::default(),
         });
         // Asking the login shell takes a moment; start before it is needed.
-        let early = shared.clone();
-        std::thread::spawn(move || {
-            early.jdks();
-        });
+        if sibling.is_none() {
+            let early = shared.clone();
+            std::thread::spawn(move || {
+                early.jdks();
+            });
+        }
         Host {
             shared,
             projects: Arc::default(),
-            next: Arc::default(),
+            next: sibling.map(|h| h.next.clone()).unwrap_or_default(),
+            desktop_companion: false,
         }
     }
 
-    pub fn open_project(&self, path: &str) -> Result<Arc<Project>> {
+    fn project_root(path: &str) -> Result<PathBuf> {
         let root = std::fs::canonicalize(path).map_err(|_| HostError::not_found(path))?;
-        let root = plain(root);
+        if !root.is_dir() {
+            return Err(HostError::not_found(path));
+        }
+        Ok(plain(root))
+    }
+
+    pub fn open_project(&self, path: &str) -> Result<Arc<Project>> {
+        self.open_root(Self::project_root(path)?)
+    }
+
+    fn open_root(&self, root: PathBuf) -> Result<Arc<Project>> {
         if let Some(open) = self.projects.read().values().find(|p| p.root == root) {
             return Ok(open.clone());
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let project = Project::open(id, &root, self.shared.clone())?;
+        if let Err(error) = self.change_settings(|s| s.remember(&root)) {
+            project.close();
+            return Err(error);
+        }
         self.projects.write().insert(id, project.clone());
-        self.change_settings(|s| s.remember(&root))?;
         Ok(project)
     }
 
@@ -191,6 +243,7 @@ impl Host {
 
     /// Ends all programs that were started. Call it before the app quits.
     pub fn shut_down(&self) {
+        self.shared.chatgpt.shutdown();
         self.shared.debugger.release_all(None);
         self.shared.runs.stop_all(None);
         self.shared.git_tasks.cancel_all();

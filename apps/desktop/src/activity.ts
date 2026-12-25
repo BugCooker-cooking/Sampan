@@ -10,6 +10,7 @@ import type { ActivityLocation } from "./bindings/ActivityLocation";
 import type { AgentPrograms } from "./bindings/AgentPrograms";
 import type { AgentSettings } from "./bindings/AgentSettings";
 import type { SharedLocation } from "./bindings/SharedLocation";
+import { compactMode, useCompanion } from "./companion";
 import { launchTerminal } from "./consoles";
 import { activeTab, compare, editor, isRewriting, open, pruneReviews, saveBeforeLaunch } from "./editor/documents";
 import { call, HostFailure } from "./host/api";
@@ -179,6 +180,9 @@ function follow(target: ActivityFile | ActivityLocation) {
   if (!state) return;
   const request = ++navigation;
   const canFollow = () => {
+    // A companion can display the shell while the editor is hidden. Keep
+    // recording, but never replace that editor's preview in the background.
+    if (compactMode(useCompanion.getState().mode)) return false;
     const { tool, dialog, right, bottom, activeTerminal } = get();
     const tab = activeTab();
     const visible = right === "activity" || (state.terminal !== null && bottom === "terminal" && activeTerminal === state.terminal);

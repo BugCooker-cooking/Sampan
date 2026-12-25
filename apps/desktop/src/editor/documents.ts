@@ -2,8 +2,9 @@
 
 import { diff } from "@codemirror/merge";
 import { foldEffect, foldedRanges, forceParsing } from "@codemirror/language";
-import { EditorSelection, EditorState, type Extension, type Text, Transaction, type StateEffect } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Annotation, EditorSelection, EditorState, type ChangeDesc, type Extension, type Text, Transaction, type StateEffect } from "@codemirror/state";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
+import { opposite, removeTab, reorder, restoreGroups, selectTab, type Pane, type Split } from "./panes";
 import type { ReviewHunk } from "../bindings/ReviewHunk";
 import type { ActivityRoute } from "../bindings/ActivityRoute";
 import type { Done } from "../bindings/Done";
@@ -88,57 +89,173 @@ export function attach(editor: EditorView): void {
   if (active) show(active);
 }
 
-/** A file has a single state and at most one mounted CodeMirror instance. */
+/** Tables, comparisons and consoles have their own surface rather than a text pane. */
 export const canSplit = (tab: Tab) => !tab.table && !tab.comparison && !tab.bundle && !tab.libraryType && !/\.sql$/i.test(tab.path);
+const eligible = (id: string) => get().tabs.some(tab => tab.id === id && canSplit(tab));
 
-export function splitTab(second: string, axis: "right" | "down", preferred?: string, active = second) {
+// Only the view location is pane-specific. Never cache a second, potentially
+// stale copy of a hidden document. Changes map the hidden cursor as well.
+interface PanePlace { selection: EditorSelection; scroll?: StateEffect<unknown>; position?: [number, number] }
+const hidden: Record<Pane, Map<string, PanePlace>> = { first: new Map(), second: new Map() };
+function mapHidden(id: string, changes: ChangeDesc) {
+  for (const group of [hidden.first, hidden.second]) {
+    const place = group.get(id);
+    if (place) group.set(id, { selection: place.selection.map(changes), scroll: place.scroll?.map(changes) });
+  }
+}
+
+function mountFile(target: EditorView, id: string) {
+  const entry = states.get(id);
+  if (!entry) return;
+  const group = target === main ? hidden.first : hidden.second;
+  const place = group.get(id);
+  group.delete(id);
+  const state = place ? entry.state.update({ selection: place.selection, annotations: Transaction.addToHistory.of(false) }).state : entry.state;
+  target.setState(state);
+  const { scroll, position } = place ?? entry;
+  if (scroll) target.dispatch({ effects: scroll });
+  else if (position) restoreScroll(target, position);
+  else target.scrollDOM.scrollTo(0, 0);
+}
+
+/** Change the two surfaces as one operation. Never reload a view just for a focus change. */
+function displaySplit(next: Split, calm = false) {
+  const { split, active, recentTabs } = get();
+  const id = next[next.focus];
+  const was = split?.first ?? (view === main ? shown : null);
+  if (active !== id && active) void save(active);
+  const leave = (pane: Pane, id: string, live: EditorView) => {
+    // Switching to a duplicate also needs the latest text from the still visible peer.
+    if (next[pane] === id && (next[opposite(pane)] !== id || split?.[opposite(pane)] === id)) return;
+    stashView(id, live);
+    if (next[pane] !== id && next.groups[pane].includes(id)) {
+      hidden[pane].set(id, { selection: live.state.selection, scroll: live.scrollSnapshot() });
+    }
+  };
+  if (main && was) leave("first", was, main);
+  if (side) leave("second", side.id, side.view);
+  for (const pane of ["first", "second"] as const) {
+    for (const tab of hidden[pane].keys()) if (!next.groups[pane].includes(tab)) hidden[pane].delete(tab);
+  }
+  if (!split && view !== main) stash();
+  const recent = active === id ? recentTabs : [id, ...recentTabs.filter(x => x !== id)];
+  set({ tool: null, split: next, active: id, recentTabs: recent });
+  if (main && was !== next.first) mountFile(main, next.first);
+  if (side && side.id !== next.second) {
+    side.id = next.second;
+    mountFile(side.view, next.second);
+  }
+  view = next.focus === "first" ? main : side?.view ?? null;
+  shown = view ? id : null;
+  if (view) followCursor(view.state);
+  if (!calm) focusSoon();
+}
+
+export function splitTab(second: string, axis: Split["axis"], duplicate = false) {
+  if (!eligible(second)) return;
   const { tabs, recentTabs, split } = get();
-  const normal = (id: string) => tabs.some((tab) => tab.id === id && canSplit(tab));
-  const first = [preferred, split?.first, ...recentTabs, ...tabs.map((tab) => tab.id)]
-    .find((id): id is string => !!id && id !== second && normal(id));
-  if (!first || !normal(second)) return;
-  if (split && split.first === first && split.second === second) {
-    set({ split: { first, second, axis } });
-    activate(active);
+  if (split) {
+    const pane = split.groups[split.focus].includes(second) ? split.focus : opposite(split.focus);
+    displaySplit({ ...selectTab(split, second, opposite(pane)), axis });
     return;
   }
-  unsplit(true);
-  keepTab(first);
+  const ids = tabs.map(tab => tab.id);
+  const first = duplicate ? second : [...recentTabs, ...ids].find(id => id !== second && eligible(id)) ?? second;
+  if (first !== second) keepTab(first);
   keepTab(second);
-  activate(first, true);
-  set({ split: { first, second, axis } });
-  requestAnimationFrame(() => {
-    if (get().split?.second === second && get().active === first && active === second) activate(second);
-  });
+  displaySplit({ first, second, axis, focus: "second", groups: { first: ids.filter(id => first === second || id !== second), second: [second] } });
 }
 
-function releaseSide() {
-  if (!side) return;
-  stashView(side.id, side.view);
-  if (view === side.view) [view, shown] = [null, null];
-  side = null;
+export function resumeSplit(saved: Split, locations: SavedTab[]) {
+  const { tabs, active } = get();
+  if (!eligible(saved.first) || !eligible(saved.second)) return;
+  const next = restoreGroups(saved, tabs.map(tab => tab.id), active);
+  if (!next || next[next.focus] !== active) return;
+  // Both panes may have been reading different parts of the same document.
+  if (next.first === next.second) {
+    const tab = tabs.find(t => t.id === next.second)!;
+    const saved = locations.find(t => t.path === tab.path && t.version === tab.version)?.peer;
+    const doc = docOf(tab.id);
+    if (doc && saved && [saved.anchor, saved.head].every(p => Number.isSafeInteger(p) && p >= 0 && p <= doc.length)) {
+      const position = Array.isArray(saved.scroll) && saved.scroll.length === 2 && saved.scroll.every(Number.isFinite) ? saved.scroll : undefined;
+      hidden.second.set(tab.id, { selection: EditorSelection.single(saved.anchor, saved.head), position });
+    }
+  }
+  displaySplit(next, true);
 }
 
-export function unsplit(calm = false) {
-  const { split } = get();
+export function transferTab(id: string, from: Pane, to: Pane, copy = false, before?: string) {
+  const { split, tabs } = get();
+  if (!split) {
+    if (!tabs.some(tab => tab.id === id)) return;
+    const order = reorder(tabs.map(tab => tab.id), id, before);
+    set({ tabs: order.map(key => tabs.find(tab => tab.id === key)!) });
+    return;
+  }
+  if (!split.groups[from].includes(id) || !eligible(id)) return;
+  keepTab(id);
+  let next = split;
+  if (from !== to && !copy) {
+    const removed = removeTab(split, id, from, eligible);
+    if (!removed) {
+      unsplit(true, from);
+      transferTab(id, from, to, false, before);
+      activate(id);
+      return;
+    }
+    next = removed;
+  }
+  const group = reorder(next.groups[to], id, before);
+  displaySplit({ ...next, focus: to, [to]: id, groups: { ...next.groups, [to]: group } });
+}
+
+export function unsplit(calm = false, keep?: Pane) {
+  const { split, tabs } = get();
   if (!split) return;
-  // Disk changes update the mounted editor even when the other pane has focus.
+  const focus = keep ?? split.focus;
+  const active = split[focus];
+  // The retained pane wins for selection, folds, scroll and undo when both show one file.
+  if (focus === "first" && side) stashView(side.id, side.view);
   if (main) stashView(split.first, main);
-  releaseSide();
-  set({ split: null });
-  const active = get().active;
-  if (active) show(active, calm);
+  if (focus === "second" && side) stashView(side.id, side.view);
+  const ids = [...new Set([...split.groups.first, ...split.groups.second, ...tabs.map(t => t.id)])];
+  const ordered = ids.flatMap(id => tabs.filter(t => t.id === id));
+  hidden.first.clear();
+  hidden.second.clear();
+  [view, shown, side] = [null, null, null];
+  set({ split: null, tabs: ordered });
+  activate(active, calm);
 }
 
-export function attachSide(id: string, other: EditorView) {
-  const entry = states.get(id);
-  if (!entry) return () => {};
-  side = { id, view: other };
-  other.setState(entry.state);
-  if (entry.scroll) other.dispatch({ effects: entry.scroll });
-  else if (entry.position) restoreScroll(other, entry.position);
-  if (get().active === id) show(id, true);
-  return () => { if (side?.view === other) releaseSide(); };
+export function attachSide(other: EditorView) {
+  const split = get().split;
+  if (!split) return () => {};
+  side = { id: split.second, view: other };
+  mountFile(other, split.second);
+  if (split.focus === "second") {
+    [view, shown] = [other, split.second];
+    followCursor(other.state);
+  }
+  return () => {
+    if (side?.view !== other) return;
+    stashView(side.id, other);
+    if (view === other) [view, shown] = [null, null];
+    side = null;
+  };
+}
+
+// Mirrors carry only the change set. CodeMirror maps the peer's own selection,
+// folds, and undo history; no second save, cursor jump or feedback transaction.
+const mirrored = Annotation.define<boolean>();
+export function syncViews(id: string, update: ViewUpdate) {
+  if (update.transactions.some(tr => tr.annotation(mirrored))) return;
+  mapHidden(id, update.changes);
+  if (main && side?.id === id && get().split?.first === id) {
+    const peer = update.view === main ? side.view : update.view === side.view ? main : null;
+    peer?.dispatch({ changes: update.changes, filter: false,
+      annotations: [mirrored.of(true), Transaction.remote.of(true), Transaction.addToHistory.of(false)] });
+  }
+  if (!update.transactions.every(isFromDisk)) changed(id);
 }
 
 export const detach = () => {
@@ -167,22 +284,44 @@ export const kept = (id: string): Kept | undefined => states.get(id);
 
 export const editor = () => (!get().tool && shown === get().active ? view : null);
 
-/** The rows of a table that a dialog was opened from. */
-let rows: HTMLElement | null = null;
+/** Restore the control that opened the first dialog, even across picker changes. */
+let returnFocus: HTMLElement | null = null;
 useStore.subscribe((now, before) => {
   if (!now.dialog || before.dialog) return;
   const focused = document.activeElement;
-  rows = focused instanceof HTMLElement && focused.closest(".grid") ? focused : null;
+  returnFocus = focused instanceof HTMLElement && focused.closest(".grid, .terminal-panel, .companion") ? focused : null;
 });
+
+// A source link can still be resolving, or waiting for the editor to become
+// visible, when the user resumes work in the terminal.
+let terminalInput = 0;
+export function resumeTerminalInput() {
+  terminalInput++;
+}
+
+export function pendingSourceLink() {
+  const input = terminalInput;
+  const project = get().project?.id;
+  return () => input === terminalInput && project === get().project?.id;
+}
 
 /** Waits for the next frame: until then the editor may still be hidden. */
 function focusSoon(gently = false): void {
+  const input = terminalInput;
   requestAnimationFrame(() => {
+    if (input !== terminalInput) return;
     const focused = document.activeElement;
     if (gently && focused && focused !== document.body) return;
-    if (gently && rows?.isConnected && !get().dialog) return rows.focus({ preventScroll: true });
+    if (gently && returnFocus?.isConnected && !get().dialog) return returnFocus.focus({ preventScroll: true });
     // Meanwhile someone may have started to type in the editor's search field.
-    if (view && !get().tool && !get().dialog && !view.dom.contains(focused)) view.focus();
+    if (view && !get().tool && !get().dialog && !view.dom.contains(focused)) {
+      // CodeMirror's focus handler may restore the *previous* file's nonzero
+      // offset when a newly mounted tab is at the top of the same surface.
+      const scroller = view.scrollDOM;
+      const { scrollLeft, scrollTop } = scroller;
+      view.focus();
+      if (scroller.scrollTop !== scrollTop || scroller.scrollLeft !== scrollLeft) scroller.scrollTo(scrollLeft, scrollTop);
+    }
   });
 }
 
@@ -193,7 +332,7 @@ export function closeDialog(): void {
   // Disabling a submit button while the host writes can move focus to
   // <body>. Restore it synchronously so even the first keystroke is handled.
   if (!focused || focused === document.body || (focused.closest(".overlay, .popover") && !view?.dom.contains(focused))) {
-    if (rows?.isConnected) rows.focus({ preventScroll: true });
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     else if (!get().tool) view?.focus();
   }
   set({ dialog: null });
@@ -213,7 +352,10 @@ export const textOf = (id: string): string | undefined => docOf(id)?.toString();
 export function tell(id: string, ...effects: StateEffect<unknown>[]): void {
   const entry = states.get(id);
   const live = liveView(id);
-  if (live) live.dispatch({ effects });
+  if (live) {
+    live.dispatch({ effects });
+    if (main && side?.id === id && get().split?.first === id) (live === main ? side.view : main).dispatch({ effects });
+  }
   else if (entry) states.set(id, { ...entry, state: entry.state.update({ effects }).state });
 }
 
@@ -231,27 +373,6 @@ function show(id: string, calm = false): void {
   const tab = get().tabs.find((other) => other.id === id);
   if (!tab || shown === id) return;
   stash();
-  const split = get().split;
-  if (split) {
-    if (split.second === id && side?.id === id) {
-      [view, shown] = [side.view, id];
-      followCursor(view.state);
-      if (!calm) focusSoon();
-      return;
-    }
-    if (split.first === id && main) {
-      [view, shown] = [main, id];
-      followCursor(main.state);
-      if (!calm) focusSoon();
-      return;
-    }
-    if (main && get().tabs.some((other) => other.id === split.first)) stashView(split.first, main);
-    if (canSplit(tab) && split.second !== id) set({ split: { ...split, first: id } });
-    else {
-      releaseSide();
-      set({ split: null });
-    }
-  }
   const next = states.get(id);
   if (!next && !tab.table) return;
   [view, shown] = [null, null];
@@ -261,14 +382,20 @@ function show(id: string, calm = false): void {
   }
   if (tab?.bundle || !next || !main) return;
   [view, shown] = [main, id];
-  main.setState(next.state);
-  followCursor(next.state);
-  if (next.scroll) main.dispatch({ effects: next.scroll });
-  else if (next.position) restoreScroll(main, next.position);
+  mountFile(main, id);
+  followCursor(main.state);
   if (!calm) focusSoon();
 }
 
-export function activate(id: string, calm = false): void {
+export function activate(id: string, calm = false, pane?: Pane): void {
+  const split = get().split;
+  if (split) {
+    if (eligible(id)) {
+      displaySplit(selectTab(split, id, pane), calm);
+      return;
+    }
+    unsplit(true);
+  }
   if (get().tool) set({ tool: null });
   if (get().active !== id) {
     const left = get().active;
@@ -293,18 +420,25 @@ interface SavedTab {
   head: number;
   scroll: [number, number];
   folds: [number, number][];
+  peer?: { anchor: number; head: number; scroll: [number, number] };
 }
 
 export function rememberTab(tab: Tab): SavedTab | null {
   const entry = states.get(tab.id);
   if (!entry || tab.libraryType || tab.comparison || tab.table || tab.preview || tab.trouble || tab.dirty || entry.unreadable) return null;
-  const live = liveView(tab.id);
+  const other = side?.id === tab.id && get().split?.first === tab.id ? side.view : null;
+  const live = other ? main : liveView(tab.id);
   const state = live?.state ?? entry.state;
   const { anchor, head } = state.selection.main;
   const folds: SavedTab["folds"] = [];
   foldedRanges(state).between(0, state.doc.length, (from, to) => { if (folds.length < 128) folds.push([from, to]); });
   const scroll: SavedTab["scroll"] = live ? [live.scrollDOM.scrollTop, live.scrollDOM.scrollLeft] : entry.position ?? [0, 0];
-  return { path: tab.path, version: tab.version, anchor, head, scroll, folds };
+  const saved: SavedTab = { path: tab.path, version: tab.version, anchor, head, scroll, folds };
+  if (other) {
+    const { anchor, head } = other.state.selection.main;
+    saved.peer = { anchor, head, scroll: [other.scrollDOM.scrollTop, other.scrollDOM.scrollLeft] };
+  }
+  return saved;
 }
 
 /** Restore tabs in one update. A real user action during loading takes precedence. */
@@ -341,6 +475,8 @@ export async function resumeTabs(project: number, tabs: SavedTab[], active: stri
 // ---- opening -----------------------------------------------------------
 
 interface Manner {
+  /** Open here even when the same document is already in the other tab group. */
+  pane?: Pane;
   /** Whether one can go back from here. */
   remember?: boolean;
   /** Leaves the focus where it is, and scrolls no further than needed. */
@@ -354,7 +490,7 @@ interface Manner {
 /** Nested library types, and the file they are in. */
 const containing = new Map<string, string>();
 
-export async function open(place: Place, { remember = true, calm = false, wanted, preview = false }: Manner = {}): Promise<void> {
+export async function open(place: Place, { remember = true, calm = false, wanted, preview = false, pane }: Manner = {}): Promise<void> {
   if (remember) pushHistory();
   const project = projectId();
   const key = place.libraryType ? libraryId(place.path, place.libraryType) : place.path;
@@ -373,7 +509,7 @@ export async function open(place: Place, { remember = true, calm = false, wanted
     }
   }
   if (wanted && !wanted()) return;
-  activate(id, calm);
+  activate(id, calm, pane);
   if (preview) retireFollowed(id);
   else if (get().tabs.some((tab) => tab.id === id && tab.preview)) keepTab(id);
   if (place.span) reveal(place.span, calm, !!wanted);
@@ -553,7 +689,15 @@ export async function mayCloseAll(): Promise<boolean> {
 }
 
 /** Says whether it was closed. */
-export async function close(id: string): Promise<boolean> {
+export async function close(id: string, pane?: Pane): Promise<boolean> {
+  const split = get().split;
+  if (split && split.groups.first.includes(id) && split.groups.second.includes(id)) {
+    const group = pane ?? split.focus;
+    const next = removeTab(split, id, group, eligible);
+    if (next) displaySplit(next);
+    else unsplit(false, opposite(group));
+    return true;
+  }
   await save(id);
   const tab = get().tabs.find((other) => other.id === id);
   // A file that could not be saved stays open; closing it would lose work.
@@ -565,7 +709,14 @@ export async function close(id: string): Promise<boolean> {
 
 function forget(id: string, calm = false): void {
   const split = get().split;
-  if (split && (id === split.first || id === split.second)) unsplit(true);
+  if (split) {
+    let next: Split | null = split;
+    for (const pane of ["first", "second"] as const) {
+      next = removeTab(next, id, pane, eligible);
+      if (!next) { unsplit(true, opposite(pane)); break; }
+    }
+    if (next && next !== split) displaySplit(next, calm);
+  }
   reading.delete(id);
   clearTimeout(timers.get(id));
   timers.delete(id);
@@ -580,7 +731,7 @@ function forget(id: string, calm = false): void {
   const remaining = id in syntax ? { ...syntax } : syntax;
   if (remaining !== syntax) delete remaining[id];
   set({ tabs: rest, recentTabs: recent, active: next, syntax: remaining });
-  if (next) show(next, calm);
+  if (next && !get().split) show(next, calm);
   if (gone) closeListeners.forEach((listener) => listener(gone));
 }
 
@@ -591,6 +742,8 @@ export function closeAll(): void {
   timers.clear();
   reading.clear();
   states.clear();
+  hidden.first.clear();
+  hidden.second.clear();
   containing.clear();
   history.length = 0;
   position = 0;
@@ -782,7 +935,11 @@ function replaceText(id: string, text: string, remember: boolean): void {
   const changes = diff(state.doc.toString(), text, { scanLimit: 400, timeout: 60 }).map(({ fromA, toA, fromB, toB }) => ({ from: fromA, to: toA, insert: text.slice(fromB, toB) }));
   const change = { changes, annotations: [fromDisk, Transaction.userEvent.of("reload"), Transaction.addToHistory.of(remember)] };
   if (live) live.dispatch(change);
-  else if (entry) states.set(id, { ...entry, state: state.update(change).state });
+  else if (entry) {
+    const tr = state.update(change);
+    mapHidden(id, tr.changes);
+    states.set(id, { ...entry, state: tr.state, scroll: entry.scroll?.map(tr.changes) });
+  }
 }
 
 /** Shows the resource bundle of a file in place of its text, or the text again. */
@@ -886,7 +1043,7 @@ export async function renamed(from: string, to: string): Promise<void> {
   const isInside = (path: string) => path === from || path.startsWith(`${from}/`) || path.startsWith(`${from}\\`);
   const moved = (path: string) => (isInside(path) ? to + path.slice(from.length) : path);
   const split = get().split;
-  if (split && (isInside(split.first) || isInside(split.second))) unsplit(true);
+  if (split && [...split.groups.first, ...split.groups.second].some(isInside)) unsplit(true);
   for (const place of history) if (!place.libraryType) place.path = moved(place.path);
   for (const old of get().tabs.filter((tab) => !tab.libraryType && isInside(tab.path))) {
     if (old.comparison) {

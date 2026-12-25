@@ -12,13 +12,15 @@ Sampan 是一个用 Rust 写的 Java IDE，支持 macOS 和 Windows。它不常�
   <img src="docs/images/editor.png" alt="Sampan 编辑器中的 Java 方法补全和运行输出">
 </picture>
 
-> [从打开项目到验证改动](docs/workbench.md) · [与命令行 Agent 协作](docs/agents.md) · [路线图](docs/roadmap.md)
+> [从打开项目到验证改动](docs/workbench.md) · [与桌面和命令行 Agent 协作](docs/agents.md) · [路线图](docs/roadmap.md)
 
 ## 安装与第一次运行
 
 从 [GitHub Releases](https://github.com/BugCooker-cooking/Sampan/releases) 下载对应平台的安装包。macOS 打开磁盘映像后将 Sampan 拖到“应用程序”，Windows 运行安装程序。每个版本的签名情况和 SHA-256 校验值见发布页。
 
-编译和运行 Java 代码需要本机 JDK。打开项目根目录，在“设置 → JDK”中确认选择。打开带 `main` 方法的 Java 文件，点击行号旁的运行图标即可启动。连按两次 Shift 可以搜索文件、类和操作。
+编译和运行 Java 代码需要本机 JDK。打开项目根目录，在“设置 → JDK”中确认选择。打开带 `main` 方法的 Java 文件，点击行号旁的运行图标即可启动。快速轻按两次同一侧的 Shift 可以搜索文件、类和操作。输入文字、组合键和输入法选词会打断双按；也可在“设置 → 快捷键”里修改或移除。Windows 用 Ctrl+N 查类，支持粘贴 `import`、Java 源码路径和 `Outer$Inner`。按住 Ctrl 点击类名跳到定义（macOS 用 ⌘）。
+
+连按两次 Ctrl 打开“运行任意内容”。可以选择当前主类、已保存的运行配置，或输入 `mvn ` 查看常用目标。选中 `mvn test` 等构建命令后按 Enter 使用项目构建工具；普通单行命令会在项目根目录的新终端运行，不会发给正在运行的 Agent。
 
 ## 现在能做什么
 
@@ -36,10 +38,12 @@ Sampan 是一个用 Rust 写的 Java IDE，支持 macOS 和 Windows。它不常�
 - **调试**：行、方法、字段和异常断点，可以带条件、命中次数，或者只输出日志不暂停；单步、运行到光标处、退回到调用处重来；变量直接显示在代码旁边，刚变化的会高亮。任意 Java 表达式都能求值，包括 Lambda。改完代码可以热替换，也能附加到远程 JVM。
 - **Git**：勾选文件提交，不用管暂存区；差异可以并排或合并显示，直接在里面改代码；提交图、分支、储藏、变基、拣选、每行的作者。冲突在编辑器里逐处解决，误操作大多能撤销。用的是你电脑上的 git，设置、钩子和凭据照常生效。
 - **数据库**：`application.yml` 里写的数据源自动出现在列表里，占位符、profile 和多数据源都认得，驱动用项目依赖里已有的 JDBC jar，双击就能连，也可以手动添加。有 MySQL、MariaDB、PostgreSQL、Oracle、SQL Server、达梦、人大金仓、openGauss、OceanBase、SQLite、H2 等。SQL 控制台能补全表、字段和联表条件，能填参数、看执行计划、手动提交和格式化；没有 `WHERE` 的 `UPDATE` 和 `DELETE` 会先问一句。结果在表格里排序、筛选、顺着外键跳转，直接改数据，提交前看得到将要执行的 SQL；导出成 CSV、Excel、JSON、Markdown 或 INSERT 语句；由表生成 JPA 或 MyBatis-Plus 的实体类。
+- **桌面客户端**：在右侧“改动跟踪”选择“接入本机 DeepSeek Harness”或“接入本机 ChatGPT”。Windows 嵌入已安装的客户端窗口，旁边保留改动列表、项目文件、运行和小终端。[使用说明](docs/agents.md)
 - 用 **[改动跟踪](docs/agents.md)** 与 Codex、Claude Code 或其他命令行工具协作。按 ⌥F12（Windows 上 Alt+F12）打开终端，选择“改动跟踪”。按片段或文件保留、撤销改动，从本次改动追溯 Spring 接口并运行关联测试。可以预览并复制失败摘要。Agent 还能通过 MCP 打开指定行、报告进度、查看你主动分享的代码位置。
-- **编辑器**支持标签拖动、左右或上下分屏和项目会话恢复。自动保存并同步外部改动，冲突时可比较两个版本、预览合并。通过本地历史记录找回修改或删除的源码。
+- **编辑器**支持[左右或上下分屏](docs/workbench.md)，每侧有独立标签栏。可以同时查看同一文件的不同位置，跨栏拖动标签，重新打开项目时恢复布局。自动保存并同步外部改动，冲突时可比较两个版本、预览合并。通过本地历史记录找回修改或删除的源码。
 - **多语言资源文件**：`messages.properties`、`messages_zh_CN.properties` 这样的一组文件按键并排显示，缺少翻译的格子标出来，可以只看缺的；在表格里直接改值，添加、重命名和删除键。`\uXXXX` 转义直接显示成文字，用转义写的文件保存时照样转义，注释和其他行原样保留。
 - **设置**：代码的字体、字号、行距、连字、自动换行、空白字符和缩进参考线，改了立刻生效，终端用同样的字体；快捷键可以搜索、修改、检查冲突和重置。JDK、Maven 和 Gradle 各有一页：本机的 JDK 列表；Maven 的设置文件、本地仓库、离线、线程数、虚拟机选项、用哪个 Maven 和项目的 profile；Gradle 用户目录、离线、参数、用哪个 Gradle 运行和 Gradle 用的 JDK。
+- **Windows 终端**：Alt+F12 打开，Ctrl+Shift+F 搜索，Ctrl+Shift+C/V 复制和粘贴。没有选区时 Ctrl+C 仍可中断程序。优先使用 PowerShell 7，其次是系统 PowerShell；在会话里配置 UTF-8、常用别名和可用的 PSReadLine 补全，不写入个人配置。
 - **其他**：随处搜索、在项目中查找、内置终端、深色和浅色主题、中文和英文界面。
 
 ![在终端中跟踪改动和审阅 Java 差异](docs/images/activity.png)

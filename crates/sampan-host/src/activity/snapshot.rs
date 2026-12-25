@@ -34,7 +34,7 @@ impl Format {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Entry {
     format: Format,
     before: Option<Arc<str>>,
@@ -51,7 +51,7 @@ impl Entry {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Snapshot {
     files: BTreeMap<PathBuf, Entry>,
     // A file for which we have no baseline must never be shown as newly added.

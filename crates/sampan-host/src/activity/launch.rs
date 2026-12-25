@@ -245,6 +245,39 @@ mod tests {
         assert_eq!(server["url"], format!("{url}/mcp"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn clearing_a_pin_follows_the_first_path_shim_not_the_roaming_npm_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut machine = Machine::current();
+        let node = tmp.path().join("nodejs");
+        let npm = tmp.path().join("npm");
+        let root = tmp.path().join("workspace");
+        for dir in [&node, &npm, &root] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        for dir in [&node, &npm] {
+            std::fs::write(dir.join("codex.cmd"), "never executed").unwrap();
+        }
+        machine.vars.retain(|k, _| !k.eq_ignore_ascii_case("path"));
+        machine.vars.insert(
+            "Path".into(),
+            std::env::join_paths([&node, &npm])
+                .unwrap()
+                .into_string()
+                .unwrap(),
+        );
+        let pinned = npm.join("codex.cmd");
+        assert_eq!(
+            executable(&machine, &root, "codex", pinned.to_str()).unwrap(),
+            pinned
+        );
+        assert_eq!(
+            executable(&machine, &root, "codex", None).unwrap(),
+            node.join("codex.cmd")
+        );
+    }
+
     #[test]
     fn a_project_program_cannot_impersonate_the_installed_client() {
         let tmp = tempfile::tempdir().unwrap();

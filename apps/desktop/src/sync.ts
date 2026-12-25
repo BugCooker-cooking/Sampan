@@ -2,16 +2,18 @@
 
 import type { ProjectStatus } from "./bindings/ProjectStatus";
 import { receiveActivity, resetActivity, restoreActivity } from "./activity";
-import { dropAll, terminalEnded, printRun, printTerminal } from "./consoles";
+import { layout, useCompanion } from "./companion";
+import type { CompanionView } from "./bindings/CompanionView";
+import { dropAll, focusTerminal, terminalEnded, printRun, printTerminal } from "./consoles";
 import { databaseChanged, databasesMayHaveChanged, resetDatabases } from "./database";
 import { findSessions, resetDebug, settingsChanged, stateChanged } from "./debugging";
-import { changedOnDisk, closeAll, mayCloseAll, onSaved, saveAll } from "./editor/documents";
+import { compare, open, changedOnDisk, closeAll, mayCloseAll, onSaved, saveAll } from "./editor/documents";
 import { rememberWorkspace, restoreWorkspace, watchWorkspace } from "./editor/workspace";
 import { changeGit, gitHasSaid, refreshGit, resetGit } from "./git";
 import { resetHierarchy } from "./hierarchy";
-import { call, onEvent } from "./host/api";
-import { setWindowTitle } from "./host/platform";
-import { languageOf } from "./i18n";
+import { call, inDesktopApp, onEvent } from "./host/api";
+import { pickFolder, setWindowTitle } from "./host/platform";
+import { languageOf, t } from "./i18n";
 import { mappersMayHaveChanged, resetMappers } from "./mappers";
 import { resetRefactoring } from "./refactoring";
 import { refreshConfigurations } from "./running";
@@ -22,9 +24,40 @@ import { findTests, resetTests, testsChanged, testsEnded } from "./testing";
 
 const CHECK_DELAY = 500;
 
+let nextPreview = 0;
+async function showCompanionView(project: number, view: CompanionView) {
+  if (project !== projectId() || get().dialog) return;
+  if (useCompanion.getState().mode !== "normal" && !await layout("normal")) return;
+  if (project !== projectId() || get().dialog) return;
+  if (view.kind === "terminal") return focusTerminal();
+  if (view.kind === "run") return set({ bottom: "run", focused: "run" });
+  if (view.kind === "file") return open({ path: view.path, libraryType: null });
+  const { path, kind, line } = view.diff.file;
+  // Never offer accept/reject against a different review in this window.
+  await compare({
+    repo: "", left: { kind: "snapshot", label: t(kind === "added" ? "diff.noFile" : "activity.before") },
+    right: kind === "deleted" ? { kind: "nothing", label: t("diff.deleted") } : { kind: "snapshot", label: t("activity.after") },
+    snapshot: { kind: "companion", preview: ++nextPreview, line },
+  }, path, { texts: view.diff });
+}
+
+export async function chooseProject(title: string): Promise<void> {
+  const path = await pickFolder(title);
+  if (path) await openProject(path);
+  else if (path === undefined) set({ dialog: { kind: "folder", title, done: (chosen) => void openProject(chosen).catch(report) } });
+}
+
+let closing: Promise<boolean> | undefined;
+
 export async function openProject(path: string): Promise<void> {
-  if (get().project && !(await closeProject())) return;
+  // The welcome page can be visible before the previous root is released.
+  if (closing && !(await closing)) return;
+  // The single-page HTTP client still replaces its project. The native host
+  // routes by canonical root, even when the request comes from a clone or a
+  // second welcome page. Never tear down the caller before that decision.
+  if (!inDesktopApp && get().project && !(await closeProject())) return;
   const project = await call("project.open", { path });
+  if (!project || project.id === projectId()) return;
   resetProject(project);
   resetActivity();
   resetHierarchy();
@@ -62,7 +95,11 @@ function forgetDatabases(): void {
 }
 
 /** Says whether it was closed. Somebody may want to keep what has not been saved. */
-export async function closeProject(): Promise<boolean> {
+export function closeProject(): Promise<boolean> {
+  return closing ??= closeCurrentProject().finally(() => { closing = undefined; });
+}
+
+async function closeCurrentProject(): Promise<boolean> {
   await saveAll();
   if (!(await mayCloseAll())) return false;
   const id = projectId();
@@ -114,6 +151,8 @@ export function startSync(): void {
   startSql();
   onEvent((event) => {
     switch (event.type) {
+      case "companionOpen":
+        return void showCompanionView(event.project, event.view).catch(report);
       case "activity":
         return receiveActivity(event.project, event.session, event.state);
       case "projectStatus":

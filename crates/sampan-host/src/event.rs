@@ -14,6 +14,11 @@ use ts_rs::TS;
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum Event {
+    /// View a file or panel in its owning project, never in another workbench.
+    CompanionOpen {
+        project: u32,
+        view: crate::activity::companion::CompanionView,
+    },
     /// Sent after each step of loading a project, and after changes to its POMs.
     ProjectStatus {
         status: Box<ProjectStatus>,

@@ -157,15 +157,29 @@ pub fn everywhere(
         hits.extend(found.into_iter().map(|hit| (i32::MAX, hit)));
     }
     let scorer = Scorer::new(query);
-    let qualified = query.contains('.');
     let mut files_of_types = HashSet::new();
 
-    if wants(SearchScope::Types) && !query.contains('/') {
+    // A copied import, a source path and a JVM binary name can denote the same
+    // class. Never normalize the file, endpoint or member searches this way.
+    let name = query
+        .strip_prefix("import ")
+        .map_or(query, |import| import.trim().trim_end_matches(';').trim_end());
+    let path = name.strip_suffix(".java").or_else(|| name.strip_suffix(".class"));
+    let typ = path.unwrap_or(name);
+    let typ = typ.rsplit_once("/java/").map_or(typ, |(_, rest)| rest);
+    let typ = typ.trim_start_matches('/').replace(['/', '$'], ".");
+    let endpoint = query.starts_with('/') && path.is_none() && scope != SearchScope::Types;
+    if wants(SearchScope::Types) && !typ.trim_matches('.').is_empty() && !endpoint {
+        let qualified = typ.contains('.');
+        let type_scorer = Scorer {
+            pattern: Pattern::parse(&typ, CaseMatching::Ignore, Normalization::Smart),
+            query: typ,
+        };
         let own: Vec<_> = index
             .types()
             .filter(|t| !t.decl.flags.contains(Flags::GENERATED))
             .collect();
-        let found = best(own.into_par_iter(), &scorer, limit, |t| {
+        let found = best(own.into_par_iter(), &type_scorer, limit, |t| {
             if qualified {
                 &t.decl.name
             } else {
@@ -174,12 +188,19 @@ pub fn everywhere(
         });
         let shown: HashSet<String> = found.iter().map(|(_, t)| t.decl.name.clone()).collect();
         hits.extend(found.into_iter().map(|(score, t)| {
-            let path = source_path(t).unwrap_or(root).to_string_lossy().into_owned();
+            let source = source_path(t).unwrap_or(root);
+            let path = source.to_string_lossy().into_owned();
+            let package = t.decl.name.rsplit_once('.').map_or("", |(p, _)| p);
+            let container = if index.named(&t.decl.name).len() > 1 {
+                format!("{package} · {}", relative(root, source))
+            } else {
+                package.to_owned()
+            };
             files_of_types.insert(path.clone());
             let hit = Hit {
                 kind: t.decl.kind.into(),
                 name: t.decl.simple_name().to_owned(),
-                container: t.decl.name.rsplit_once('.').map_or("", |(p, _)| p).to_owned(),
+                container,
                 path,
                 library_type: None,
                 span: t.decl.span,
@@ -188,9 +209,9 @@ pub fn everywhere(
         }));
         // Libraries hold tens of thousands of types, so they are left out
         // until the query says something.
-        if query.chars().count() >= 3 {
+        if type_scorer.query.chars().count() >= 3 {
             let left = limit.saturating_sub(shown.len()).max(5);
-            hits.extend(library_hits(classes, &scorer, left, &shown));
+            hits.extend(library_hits(classes, &type_scorer, left, &shown));
         }
     }
     if wants(SearchScope::Files) {
@@ -203,13 +224,18 @@ pub fn everywhere(
                 rel.rsplit('/').next().unwrap_or(rel)
             }
         });
-        hits.extend(found.into_iter().filter_map(|(score, (path, rel))| {
+        let filename = query.rsplit('/').next().unwrap_or(query);
+        for (score, (path, rel)) in found {
             let path = path.to_string_lossy().into_owned();
-            // Its class is there already.
-            if files_of_types.contains(&path) {
-                return None;
-            }
             let (folder, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+            if files_of_types.contains(&path) {
+                // `Order` jumps to the class. `Order.java` reopens the file at
+                // this pane's saved position. Only show one result for either.
+                if !name.eq_ignore_ascii_case(filename) {
+                    continue;
+                }
+                hits.retain(|(_, hit)| hit.path != path);
+            }
             let hit = Hit {
                 kind: HitKind::File,
                 name: name.to_owned(),
@@ -218,8 +244,8 @@ pub fn everywhere(
                 library_type: None,
                 span: Span::default(),
             };
-            Some((score + OWN_FILE, hit))
-        }));
+            hits.push((score + OWN_FILE, hit));
+        }
     }
     if wants(SearchScope::Members) && query.chars().count() >= 2 {
         let members: Vec<_> = index
@@ -767,6 +793,24 @@ mod tests {
         assert_eq!(hits("notes"), ["notes.txt", "notes()", "NotificationResults"]);
         // The class stands for its file.
         assert_eq!(hits("NotificationResults"), ["NotificationResults"]);
+    }
+
+    #[test]
+    fn explicit_java_file_opens_the_document_instead_of_revealing_its_type() {
+        let (tmp, index) = index(&[("a/Order.java", "package a; public class Order {}")]);
+        let first = |q, scope| {
+            let hits = everywhere(tmp.path(), &index, &Classes::default(), q, scope, 10);
+            assert_eq!(hits.len(), 1, "{q}: {hits:?}");
+            hits.into_iter().next().unwrap()
+        };
+        for q in ["Order.java", "a/Order.java", r"a\Order.java"] {
+            let file = first(q, SearchScope::All);
+            assert_eq!(file.kind, HitKind::File);
+            assert_eq!(file.name, "Order.java");
+        }
+        assert_eq!(first("Order", SearchScope::All).kind, HitKind::Class);
+        assert_eq!(first("Order.java", SearchScope::Types).kind, HitKind::Class);
+        assert_eq!(first("a.Order", SearchScope::All).kind, HitKind::Class);
     }
 
     #[test]

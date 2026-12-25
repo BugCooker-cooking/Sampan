@@ -17,7 +17,7 @@ import { emphasize } from "./editor/emphasis";
 import { call } from "./host/api";
 import { extensionOf } from "./host/platform";
 import { t } from "./i18n";
-import { optionsFor } from "./components/Members";
+import { optionsFor } from "./memberOptions";
 import { applyEdits } from "./patch";
 import { findUnused, startRename, startRevision } from "./refactoring";
 import { isSql, kindOf } from "./sqlRuns";

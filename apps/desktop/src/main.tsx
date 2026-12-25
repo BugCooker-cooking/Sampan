@@ -3,10 +3,12 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { startShortcuts } from "./actions";
 import { App } from "./App";
+import { refreshPreferences } from "./components/settingChanges";
 import { mayCloseAll, saveAll } from "./editor/documents";
 import { rememberWorkspace } from "./editor/workspace";
 import { call, connect, inDesktopApp, startupFolder } from "./host/api";
 import { isMac } from "./host/platform";
+import { releaseDesktop } from "./localChat";
 import { languageOf, t } from "./i18n";
 import { report, set, toast } from "./state";
 import { openProject, startSync } from "./sync";
@@ -18,7 +20,19 @@ async function saveOnClose(): Promise<void> {
   await getCurrentWindow().onCloseRequested(async (event) => {
     await saveAll();
     if (!(await mayCloseAll())) event.preventDefault();
-    else rememberWorkspace();
+    else {
+      try {
+        if (!await releaseDesktop() && !isMac) {
+          event.preventDefault();
+          toast(t("local.closeFailed"), true);
+          return;
+        }
+      } catch (error) {
+        if (!isMac) event.preventDefault();
+        report(error);
+      }
+      rememberWorkspace();
+    }
   });
 }
 
@@ -51,6 +65,7 @@ async function start(): Promise<void> {
   ]);
   set({ settings });
   if (folder) await openProject(folder).catch(report);
+  if (inDesktopApp) window.addEventListener("focus", () => void refreshPreferences().catch(report));
 }
 
 // Some things are drawn the way the system draws them, such as scroll bars.

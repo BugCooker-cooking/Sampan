@@ -1,6 +1,6 @@
 // What the editor can do with Java: completion, documentation and links.
 
-import { acceptCompletion, closeCompletion, hasNextSnippetField, type Completion, type CompletionContext, type CompletionResult, type CompletionSource, insertCompletionText, pickedCompletion, snippet } from "@codemirror/autocomplete";
+import { acceptCompletion, closeCompletion, hasNextSnippetField, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { indentMore } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { type Extension, StateEffect, StateField } from "@codemirror/state";
@@ -20,53 +20,38 @@ import { emphasis } from "./emphasis";
 import { inlayHints } from "./inlay";
 import { isJava } from "./languages";
 import { annotationSupport, statementSource } from "./mapper";
-import { fits } from "./match";
+import { refine } from "./match";
+import { insertSuggestion } from "./completionEdit";
 import { occurrences } from "./occurrences";
 import { parameterInfo } from "./parameters";
 import { runButtons } from "./runButtons";
-import { tabStops } from "./snippets";
 import { sticky } from "./sticky";
 import { type Suggested, suggestions } from "./suggest";
 
 // ---- completion ------------------------------------------------------------
 
+// Tab replaces the word at the caret. Enter and clicks insert a suggestion.
+const replacing = new WeakSet<EditorView>();
 function accept(item: CompletionItem) {
-  return (view: EditorView, completion: Completion, from: number, to: number) => {
-    if (item.replaceBefore) from = Math.max(0, from - item.replaceBefore);
-    if (item.kind === "snippet" && /[;}]\s*$/.test(item.insert) && view.state.sliceDoc(to, to + 1) === ";") to++;
-    let shift = 0;
-    if (item.import) {
-      const { doc } = view.state;
-      const at = item.import.line < doc.lines ? doc.line(item.import.line + 1).from : doc.length;
-      view.dispatch({ changes: { from: at, insert: item.import.text }, userEvent: "input.complete" });
-      if (at <= from) shift = item.import.text.length;
-    }
-    if (item.kind === "snippet" || item.insert.includes("${")) {
-      snippet(tabStops(item.insert))(view, completion, from + shift, to + shift);
-    } else {
-      view.dispatch({
-        ...insertCompletionText(view.state, item.insert, from + shift, to + shift),
-        annotations: pickedCompletion.of(completion),
-      });
-    }
-  };
+  return (view: EditorView, completion: Completion, from: number, to: number) =>
+    insertSuggestion(view, completion, item, from, to, replacing.has(view));
 }
 
-/** The host knows Java and has sorted the list, so it is shown as it is. */
-function resultOf(from: number, options: readonly Completion[], typed: string, complete: boolean): CompletionResult {
+/** Always filter the complete original list. A longer query may match a substring
+ * that none of its one- or two-letter prefixes matched. */
+function resultOf(from: number, all: readonly Completion[], original: string, complete: boolean,
+  options: readonly Completion[] = all, typed = original): CompletionResult {
   return {
-    from,
-    options,
-    filter: false,
-    getMatch: (option) => (option.label.toLowerCase().startsWith(typed.toLowerCase()) ? [0, typed.length] : []),
-    // While one goes on typing, a complete list only gets shorter. That needs
-    // no new question, so the list is always ready to be used.
+    from, options, filter: false,
+    getMatch: (option) => {
+      const offset = option.label.toLowerCase().indexOf(typed.toLowerCase());
+      return offset < 0 || !typed ? [] : [offset, offset + typed.length];
+    },
     update: (_, start, end, context) => {
+      if (!complete) return null;
       const now = context.state.sliceDoc(start, end);
-      if (!complete || !now.startsWith(typed) || !/^[\w$]*$/.test(now)) return null;
-      const left = options.filter((option) => fits(now, option.label));
-      const exact = (option: Completion) => option.label === now ? -1 : option.label.toLowerCase().startsWith(now.toLowerCase()) ? 0 : 1;
-      return left.length === 0 ? null : resultOf(start, left.sort((x, y) => exact(x) - exact(y)), now, true);
+      const left = refine(all, original, now);
+      return left ? resultOf(start, all, original, true, left, now) : null;
     },
   };
 }
@@ -91,7 +76,8 @@ async function complete(source: Source, context: CompletionContext): Promise<Com
   return resultOf(result.from, options, context.state.sliceDoc(result.from, context.pos), result.complete);
 }
 
-export const completeFrom = (source: Source, ...others: CompletionSource[]): Extension => suggestions([(context) => complete(source, context), ...others]);
+export const completeFrom = (source: Source, ...others: CompletionSource[]): Extension =>
+  suggestions([(context) => complete(source, context), ...others], { interactionDelay: 0 });
 
 // ---- documentation -----------------------------------------------------------
 
@@ -136,8 +122,10 @@ export const documentation = (tab: Tab): Extension =>
 // ---- navigation ------------------------------------------------------------
 
 export async function goToDefinition(tab: Tab, view: EditorView, offset: number): Promise<void> {
-  const text = view.state.doc.toString();
+  const doc = view.state.doc;
+  const text = doc.toString();
   const found = await call("java.definition", cursor(tab, text, offset));
+  if (!view.dom.isConnected || view.state.doc !== doc) return;
   const [first] = found;
   if (!first) {
     const rows = await rowsAt(tab, text, offset);
@@ -205,31 +193,52 @@ const link = StateField.define<DecorationSet>({
 
 /** Underlines what the mouse points at while Cmd or Ctrl is held. A click goes there. */
 export const links = (tab: Tab, go = goToDefinition): Extension => {
-  const held = (e: MouseEvent | KeyboardEvent) => (isMac ? e.metaKey : e.ctrlKey);
+  const held = (e: MouseEvent | KeyboardEvent) => (isMac ? e.metaKey : e.ctrlKey) && !e.altKey;
+  const java = isJava(tab.path, tab.libraryType);
+  let point: { x: number; y: number } | undefined;
   const clear = (view: EditorView) => {
     if (view.state.field(link).size > 0) view.dispatch({ effects: setLink.of(null) });
   };
+  // posAtCoords rounds a click on the last half of a letter up to the
+  // following punctuation. Resolve the actual character under the pointer.
+  function hit(view: EditorView, at: { x: number; y: number }) {
+    const found = view.posAndSideAtCoords(at);
+    if (!found) return null;
+    const pos = java && found.assoc < 0 ? Math.max(0, found.pos - 1) : found.pos;
+    const word = view.state.wordAt(pos);
+    if (java && (!word || pos >= word.to)) return null;
+    return { pos, word };
+  }
+  function underline(view: EditorView) {
+    const word = point && hit(view, point)?.word;
+    if (!word) return clear(view);
+    const current = view.state.field(link).iter();
+    if (current.value === null || current.from !== word.from || current.to !== word.to)
+      view.dispatch({ effects: setLink.of({ from: word.from, to: word.to }) });
+  }
   return [
     link,
     EditorView.domEventHandlers({
       mousemove(e, view) {
-        const pos = held(e) ? view.posAtCoords({ x: e.clientX, y: e.clientY }) : null;
-        const word = pos === null ? null : view.state.wordAt(pos);
-        if (!word) return clear(view);
-        const current = view.state.field(link).iter();
-        if (current.value === null || current.from !== word.from) view.dispatch({ effects: setLink.of({ from: word.from, to: word.to }) });
+        point = { x: e.clientX, y: e.clientY };
+        if (held(e)) underline(view);
+        else clear(view);
+      },
+      keydown(e, view) {
+        if (!e.repeat && e.key === (isMac ? "Meta" : "Control") && held(e)) underline(view);
       },
       mousedown(e, view) {
-        if (e.button !== 0 || !held(e) || e.altKey) return false;
-        const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-        if (pos === null) return false;
+        if (e.button !== 0 || !held(e)) return false;
+        const target = hit(view, { x: e.clientX, y: e.clientY });
+        if (!target) return false;
         e.preventDefault();
         clear(view);
-        void go(tab, view, pos).catch(report);
+        void go(tab, view, target.pos).catch(report);
         return true;
       },
-      keyup: (_, view) => clear(view),
-      mouseleave: (_, view) => clear(view),
+      keyup: (e, view) => { if (!held(e)) clear(view); },
+      blur: (_, view) => { point = undefined; clear(view); },
+      mouseleave: (_, view) => { point = undefined; clear(view); },
     }),
   ];
 };
@@ -244,7 +253,12 @@ function expand(tab: Tab, view: EditorView) {
   const { doc, selection } = view.state;
   if (hasNextSnippetField(view.state) || view.composing || !selection.main.empty || selection.ranges.length > 1) return false;
   const at = selection.main.head;
-  if (acceptCompletion(view)) return true;
+  replacing.add(view);
+  try {
+    if (acceptCompletion(view)) return true;
+  } finally {
+    replacing.delete(view);
+  }
   const line = doc.lineAt(at);
   const match = /(?:^|[^\w$])([a-zA-Z][\w]{0,31})$/.exec(doc.sliceString(line.from, at));
   const key = match?.[1];

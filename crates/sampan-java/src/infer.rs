@@ -73,6 +73,21 @@ enum LocalType<'t> {
 /// The score of an argument that cannot be passed for a parameter.
 const MISFIT: i32 = -4;
 
+/// Strict conversions between numeric primitives. A char can widen to an
+/// int, but neither byte nor short can widen to char.
+fn widens(from: &str, to: &str) -> bool {
+    let rank = |n: &str| match n {
+        "byte" => 0,
+        "short" | "char" => 1,
+        "int" => 2,
+        "long" => 3,
+        "float" => 4,
+        "double" => 5,
+        _ => -1,
+    };
+    to != "char" && rank(from) >= 0 && rank(from) < rank(to)
+}
+
 pub struct Analysis<'a> {
     pub graph: Graph<'a>,
     pub text: &'a str,
@@ -668,17 +683,23 @@ impl<'a> Analysis<'a> {
     fn field(&self, name: &str, at: Node<'a>) -> Option<Found> {
         self.this_types(at)
             .iter()
-            .find_map(|t| self.graph.field(t, name))
-            .or_else(|| {
-                self.unit.imports.iter().filter(|i| i.is_static).find_map(|i| {
-                    let owner = if i.wildcard {
-                        Some(i.path.as_str())
-                    } else {
-                        i.path.strip_suffix(name)?.strip_suffix('.')
-                    };
-                    self.graph.field(&TypeRef::new(owner?), name)
-                })
+            .find_map(|t| {
+                self.graph
+                    .field(t, name)
+                    .filter(|f| f.inherited_by(&t.name, &self.unit.package))
             })
+            .or_else(|| {
+                let mut fields = self.imported(name, false);
+                let found = fields.next()?;
+                fields.next().is_none().then_some(found)
+            })
+    }
+
+    fn imported(&self, name: &str, methods: bool) -> impl Iterator<Item = Found> {
+        self.graph
+            .static_imports(&self.unit.package, &self.unit.imports, Some(name))
+            .into_iter()
+            .filter_map(move |(f, _)| (f.member().kind.is_callable() == methods).then_some(f))
     }
 
     fn switch_constant(&self, name: &str, at: Node<'a>) -> Option<Found> {
@@ -775,7 +796,7 @@ impl<'a> Analysis<'a> {
                     .enumerate()
                     .all(|(i, t)| self.fitness(f, i, args[i], t) > MISFIT)
         };
-        let all = self.candidates(node).into_iter();
+        let all = self.candidates(node).0.into_iter();
         all.map(|f| {
             let possible = is_possible(&f);
             (f, possible)
@@ -783,8 +804,10 @@ impl<'a> Analysis<'a> {
         .collect()
     }
 
-    fn candidates(&self, node: Node<'a>) -> Vec<Found> {
-        match node.kind() {
+    /// The flag identifies unqualified calls resolved through static imports.
+    /// Unlike an inheritance walk, import ordering can never break a tie.
+    fn candidates(&self, node: Node<'a>) -> (Vec<Found>, bool) {
+        let methods = match node.kind() {
             "enum_constant" => self.graph.constructors(&TypeRef::new(self.enclosing_type(node))),
             "object_creation_expression" => {
                 let ty = node.child_by_field_name("type").map(|t| self.type_at(t));
@@ -801,31 +824,31 @@ impl<'a> Analysis<'a> {
             }
             _ => {
                 let Some(name) = node.child_by_field_name("name").map(|n| self.text(n)) else {
-                    return Vec::new();
+                    return (vec![], false);
                 };
                 if let Some(object) = node.child_by_field_name("object") {
                     let of = self.value(object);
                     let Some(ty) = of.as_ref().and_then(Value::ty) else {
-                        return Vec::new();
+                        return (vec![], false);
                     };
-                    return self.graph.methods(&self.bound(ty, node), name);
-                }
-                let own = self
+                    self.graph.methods(&self.bound(ty, node), name)
+                } else if let Some(own) = self
                     .this_types(node)
                     .into_iter()
-                    .map(|t| self.graph.methods(&t, name));
-                let imported = self.unit.imports.iter().filter(|i| i.is_static).filter_map(|i| {
-                    let path = i.path.as_str();
-                    let owner = if i.wildcard {
-                        path
-                    } else {
-                        path.strip_suffix(name)?.strip_suffix('.')?
-                    };
-                    Some(self.graph.methods(&TypeRef::new(owner), name))
-                });
-                own.chain(imported).find(|m| !m.is_empty()).unwrap_or_default()
+                    .map(|t| {
+                        let mut methods = self.graph.methods(&t, name);
+                        methods.retain(|f| f.inherited_by(&t.name, &self.unit.package));
+                        methods
+                    })
+                    .find(|methods| !methods.is_empty())
+                {
+                    own
+                } else {
+                    return (self.imported(name, true).collect(), true);
+                }
             }
-        }
+        };
+        (methods, false)
     }
 
     /// Chooses an overload and works out its type parameters. With `lambdas`
@@ -833,19 +856,20 @@ impl<'a> Analysis<'a> {
     /// done while the type of a lambda parameter is being worked out.
     fn instantiate(&self, node: Node<'a>, lambdas: bool) -> Option<(Found, (Subst, u32))> {
         let args = Self::args(node);
-        let candidates = self.candidates(node);
+        let (candidates, imported) = self.candidates(node);
         let fitting: Vec<&Found> = candidates
             .iter()
             .filter(|f| f.member().accepts(args.len()))
             .collect();
         let found = match fitting.as_slice() {
+            [] if imported => return None,
             [] => candidates.first()?.clone(),
-            [only] => (*only).clone(),
+            [only] if !imported => (*only).clone(),
             several => {
                 let types: Vec<TypeRef> = args.iter().map(|a| self.plain_type(*a)).collect();
                 // A method that takes the arguments as they are comes before
                 // one that collects them in an array, however well it fits.
-                let rank = |f: &Found| -> (bool, bool, i32) {
+                let rank = |f: &Found| {
                     let fits = types
                         .iter()
                         .enumerate()
@@ -858,22 +882,47 @@ impl<'a> Analysis<'a> {
                     let m = f.member();
                     let spread = m.flags.contains(Flags::VARARGS)
                         && !(args.len() == m.params.len() && types.last().is_some_and(|t| t.dims > 0));
-                    (possible, !spread, sum)
+                    // Strict invocation (including numeric widening) comes
+                    // before boxing. For competing imports compare formal
+                    // types, not a sum that can hide incomparable overloads.
+                    let boxing = imported
+                        && types
+                            .iter()
+                            .zip(&m.params)
+                            .any(|(ty, p)| !ty.is_unknown() && ty.is_primitive() != p.ty.is_primitive());
+                    (possible, !spread, !boxing, if imported { 0 } else { sum })
                 };
                 let ranks: Vec<_> = several.iter().map(|f| rank(f)).collect();
                 let best = ranks.iter().max()?;
+                if imported
+                    && (!best.0
+                        || several.len() > 1
+                            && args.iter().zip(&types).any(|(arg, ty)| {
+                                ty.is_unknown()
+                                    && !matches!(
+                                        arg.kind(),
+                                        "null_literal" | "method_reference" | "lambda_expression"
+                                    )
+                            }))
+                {
+                    return None;
+                }
                 let equal: Vec<&Found> = several
                     .iter()
                     .zip(&ranks)
                     .filter(|(_, r)| *r == best)
                     .map(|(f, _)| *f)
                     .collect();
-                // Of several that fit equally well, the most specific one is
-                // meant. Otherwise the first one, which is the most derived.
-                let specific = equal
+                // A tie can prefer the most derived declaration during an
+                // inheritance walk. Imports need one unambiguous winner.
+                let mut specific = equal
                     .iter()
-                    .find(|f| equal.iter().all(|o| self.is_as_specific(f, o)));
-                (**specific.or(equal.first())?).clone()
+                    .filter(|f| equal.iter().all(|o| self.is_as_specific(f, o)));
+                let unique = specific.next();
+                if imported && (unique.is_none() || specific.next().is_some()) {
+                    return None;
+                }
+                (**unique.or(equal.first())?).clone()
             }
         };
 
@@ -944,6 +993,7 @@ impl<'a> Analysis<'a> {
         a.len() == b.len()
             && a.iter().zip(&b).all(|(x, y)| {
                 x.name == y.name && x.dims == y.dims
+                    || x.is_primitive() && y.is_primitive() && widens(&x.name, &y.name)
                     || x.dims == y.dims
                         && x.variable().is_none()
                         && !x.is_primitive()
@@ -1003,9 +1053,7 @@ impl<'a> Analysis<'a> {
         match (boxed(&ty.name), boxed(&param.name)) {
             // Numbers widen: an int can be passed as a long.
             (Some(_), Some(_)) => {
-                let order = ["byte", "short", "char", "int", "long", "float", "double"];
-                let rank = |n: &str| order.iter().position(|o| *o == n);
-                if rank(&ty.name).zip(rank(&param.name)).is_some_and(|(a, b)| a < b) {
+                if ty.dims == 0 && widens(&ty.name, &param.name) {
                     2
                 } else {
                     MISFIT
@@ -1211,7 +1259,7 @@ impl<'a> Analysis<'a> {
                 let call = parent.parent()?;
                 let args = Self::args(call);
                 let position = args.iter().position(|a| *a == node)?;
-                let candidates = self.candidates(call);
+                let (candidates, _) = self.candidates(call);
                 let found = candidates.iter().find(|f| f.member().accepts(args.len()))?;
                 let param = self.param_type(found, position, args.len())?;
                 // Variables of the outer method are not known yet.

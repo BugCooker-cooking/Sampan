@@ -17,6 +17,14 @@ const recent = config("recent", "application", app.mainClass, true);
 const boot = config("dev", "springBoot", app.mainClass);
 const server = config("server", "tomcat");
 
+test("the companion can launch a sole main and remembers a specific choice among several", () => {
+  expect(runChoices(empty, undefined, [app]).target).toBe(app);
+  expect(runChoices(empty, undefined, [app, tool]).canRun).toBe(false);
+  expect(runChoices({ list: [recent], selected: recent.id }, undefined, [tool, app]).target).toBe(app);
+  expect(runChoices({ list: [boot], selected: null }, undefined, [app]).chosen).toBe(boot);
+  expect(runChoices(empty, undefined).targets).toEqual([]);
+});
+
 test("only the active source owns the implicit target, even with a cached copy of the same path", () => {
   const state = { active: app.path, tabs: [appTab], tool: null };
   expect(runFile(state)).toBe(appTab);

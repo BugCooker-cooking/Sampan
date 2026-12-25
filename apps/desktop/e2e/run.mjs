@@ -37,7 +37,7 @@ function tools(app, part, progress) {
       console.log(`✓ ${title} (${Math.round(performance.now() - start)} ms)`);
     },
     lines: () => page.locator(".cm-content").first().innerText(),
-    tab: () => page.locator(".tab.active .tab-title").innerText(),
+    tab: () => page.locator(".pane-tabs:not(.inactive) .tab.active .tab-title").innerText(),
     /** Opens a class or file by its name. */
     async openFile(name) {
       // The search tests exercise double Shift. Opening a fixture should
@@ -46,7 +46,7 @@ function tools(app, part, progress) {
       await page.locator(".picker-input input").fill(name.replace(/\.\w+$/, ""));
       await page.locator(".picker .row.selected", { hasText: name.replace(/\.java$/, "") }).waitFor();
       await page.keyboard.press("Enter");
-      await page.waitForFunction((name) => document.querySelector(".tab.active .tab-title")?.textContent === name, name);
+      await page.waitForFunction((name) => document.querySelector(".pane-tabs:not(.inactive) .tab.active .tab-title")?.textContent === name, name);
     },
     /** Takes the first suggestion, after the moment a person needs to read it. */
     async acceptFirst() {
