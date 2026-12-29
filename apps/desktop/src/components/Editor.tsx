@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { EditorView } from "@codemirror/view";
-import { ClassNode, Clock, Console, DiffFile, type Icon, Lock, PageSearch, Search, SplitRight, SplitDown, Table, X } from "../icons";
-import { actions, perform } from "../actions";
-import { shortcut } from "../shortcuts";
+import { Console, DiffFile, Lock, SplitRight, SplitDown, Table, X } from "../icons";
 import { pauseForEditor } from "../activity";
 import { hasBlame, toggleBlame } from "../editor/blame";
 import { compareActive } from "../editor/changes";
@@ -15,37 +13,13 @@ import { useOutlines } from "../outline";
 import { isSql } from "../sqlRuns";
 import { get, type MenuItem, report, set, type Tab, useStore } from "../state";
 import { closeTool, openTool, plugins } from "../tools";
-import { FileIcon, Logo, IconButton, Splitter, useSize, useTabScroll } from "./common";
+import { FileIcon, IconButton, Splitter, useSize, useTabScroll } from "./common";
 import { editorMenu, placeForMenu } from "./editorMenu";
 import { NoTables } from "./MapperTables";
 import { closeHint } from "./Dialogs";
 import { DeclarationSign } from "./Structure";
 import { onDemand } from "./onDemand";
-
-const startActions: [string, Icon][] = [["search", Search], ["class", ClassNode], ["recent", Clock], ["find", PageSearch]];
-
-function StartActions() {
-  const t = useT();
-  const project = useStore((s) => s.project?.name);
-  useStore((s) => s.settings.keymap);
-  return (
-    <div className="no-file">
-      <div className="start-actions">
-        <div className="start-project"><Logo size={44} /><strong title={project}>{project}</strong></div>
-        <p>{t("editor.empty")}</p>
-        {startActions.map(([id, Sign]) => {
-          const action = actions.find((a) => a.id === id);
-          const keys = shortcut(id);
-          return action && (
-            <button key={id} type="button" onClick={() => perform(action)}>
-              <Sign /><span>{t(action.title)}</span>{keys && <kbd>{keys}</kbd>}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+import { Start } from "../waiting/Start";
 
 const BundleModes = onDemand(() => import("./Bundle").then((m) => ({ default: m.BundleModes })));
 const Diff = onDemand(() => import("./Diff").then((m) => ({ default: m.Diff })));
@@ -353,7 +327,7 @@ export function Editor() {
       {tab?.table && <TableView key={tab.id} place={tab.table} />}
       {tab?.comparison && <Diff key={tab.id} tab={tab} />}
       {tab && isProperties(tab) && <BundleModes key={tab.id} tab={tab} />}
-      {!tab && <StartActions />}
+      {!tab && <Start />}
     </section>
   );
 }

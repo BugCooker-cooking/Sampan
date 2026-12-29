@@ -21,7 +21,7 @@ describe("workbench colours", () => {
 
   it("keeps navigation, button labels and carets legible without rewriting the chosen fill", () => {
     for (const mode of ["light", "dark"] as const) {
-      const panel = mode === "light" ? "#f0f1f5" : "#292b32";
+      const panel = mode === "light" ? "#ebedf4" : "#2a2c37";
       for (const accent of ["#ffffff", "#000000", "#777777", "#00ff00", "#101729", "#c2c1ef", "#bb4110"]) {
         const style = paletteStyle(mode, { accent, background: accent, terminal: accent });
         expect(style["--accent-fill"]).toBe(accent);
@@ -88,5 +88,31 @@ describe("workbench colours", () => {
     }
     const custom: Colours = { terminal: "#121212", background: "#140e11" };
     expect(resolveColour("terminal", custom, {})).toBe("#121212");
+  });
+
+  it("keeps the default look legible wherever a colour is used for text", async () => {
+    // Tests leave style sheets out, so this one reads the file.
+    const { readFileSync } = await import("node:fs" as string);
+    const css: string = readFileSync(new URL("styles.css", import.meta.url), "utf8");
+    const block = (selector: string) => {
+      const from = css.indexOf(selector);
+      const body = css.slice(css.indexOf("{", from) + 1, css.indexOf("}", from));
+      return Object.fromEntries([...body.matchAll(/(--[\w-]+): ([^;]+);/g)].map(([, name, value]) => [name!, value!]));
+    };
+    const light = block(":root, .mini.light {");
+    const looks = { light, dark: { ...light, ...block(':root[data-theme="dark"], .mini.dark {') } };
+    const everywhere = ["chrome", "panel", "editor", "raised"];
+    const on: Record<string, string[]> = {
+      text: [...everywhere, "hover", "selected", "selection", "match", "found"], muted: [...everywhere, "hover", "selected"], faint: everywhere,
+      accent: [...everywhere, "hover", "selected"], good: [...everywhere, "good-soft"], warn: [...everywhere, "warn-soft"], bad: [...everywhere, "bad-soft"],
+      modified: ["panel"], added: ["panel"], new: ["panel"],
+    };
+    for (const role of ["keyword", "string", "number", "comment", "doc", "annotation", "type", "function", "tag", "property"]) on[`code-${role}`] = ["editor"];
+    for (const [name, look] of Object.entries(looks)) {
+      for (const [colour, grounds] of Object.entries(on)) for (const ground of grounds) {
+        expect(contrast(look[`--${colour}`]!, look[`--${ground}`]!), `${name}: ${colour} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast(look["--on-accent"]!, look["--accent-fill"]!), `${name}: buttons`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

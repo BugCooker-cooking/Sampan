@@ -14,6 +14,7 @@ import { t } from "./i18n";
 import { openStackFrame } from "./running";
 import { isInside } from "./testing";
 import { sourceLinks, terminalLine } from "./terminalLinks";
+import { terminalDrew, terminalGone, terminalTyped } from "./waiting/turns";
 
 interface Piece {
   piece: number;
@@ -186,8 +187,10 @@ const early = new Map<number, { text: string; exit?: number | null }>();
 
 export function printTerminal(id: number, text: string): void {
   const console = terminalConsole(id);
-  if (console && !console.terminal.options.disableStdin) console.terminal.write(text);
-  else if (starting && early.get(id)?.exit === undefined) early.set(id, { text: ((early.get(id)?.text ?? "") + text).slice(-1024 * 1024) });
+  if (console && !console.terminal.options.disableStdin) {
+    console.terminal.write(text);
+    terminalDrew(id, () => console.terminal.modes.bracketedPasteMode);
+  } else if (starting && early.get(id)?.exit === undefined) early.set(id, { text: ((early.get(id)?.text ?? "") + text).slice(-1024 * 1024) });
 }
 
 export async function newTerminal(path: string, command?: string): Promise<void> {
@@ -218,6 +221,24 @@ export async function terminalCompanion() {
   if (project === projectId() && get().activeTerminal !== null && !get().dialog) await layout("terminal");
 }
 
+/** Brings one to the front and puts the cursor into it. */
+export function showTerminal(id: number): void {
+  const isOpen = get().bottom === "terminal";
+  set({ bottom: "terminal", activeTerminal: id, focused: "terminal" });
+  // A panel that opens takes the focus by itself.
+  if (isOpen) terminalConsole(id)?.terminal.focus();
+}
+
+/** Leaves text at the prompt of a terminal, for the user to look at and send. */
+export function pasteInto(id: number, text: string): boolean {
+  const terminal = terminalConsole(id)?.terminal;
+  if (!terminal || terminal.options.disableStdin) return false;
+  // Without bracketed paste every line break would send what stands before it.
+  terminal.paste(terminal.modes.bracketedPasteMode ? text : text.replace(/\s*[\r\n]+\s*/g, " "));
+  showTerminal(id);
+  return true;
+}
+
 /** Repeated Alt+F12 while the first shell starts shares one open request.
  * Explicitly creating a tab still starts a distinct shell. */
 export async function focusTerminal(via: "command" | "shortcut" | "button" = "command"): Promise<void> {
@@ -234,12 +255,7 @@ export async function focusTerminal(via: "command" | "shortcut" | "button" = "co
     editor()?.focus();
     return;
   }
-  if (terminals.length) {
-    const id = activeTerminal ?? terminals[0]!.id;
-    set({ bottom: "terminal", activeTerminal: id, focused: "terminal" });
-    if (bottom === "terminal") terminalConsole(id)?.terminal.focus();
-    return;
-  }
+  if (terminals.length) return showTerminal(activeTerminal ?? terminals[0]!.id);
   if (opening?.project === project.id) return opening.ready;
   const ready = newTerminal(project.root);
   opening = { project: project.id, ready };
@@ -269,6 +285,7 @@ export async function launchTerminal(start: () => Promise<number>, title?: strin
     // The host runs calls concurrently. Preserve the order of keystrokes.
     let writing = Promise.resolve();
     console.terminal.onData((text) => {
+      terminalTyped(id, text);
       writing = writing.then(async () => {
         if (terminalConsole(id) && !console.terminal.options.disableStdin) await call("terminal.write", { terminal: id, text });
       }).catch(() => {});
@@ -301,6 +318,7 @@ export function terminalEnded(id: number, exit: number | null): void {
     return;
   }
   if (!info.keepOnExit) return dropTerminal(id);
+  terminalGone(id);
   // A failed agent launch in particular should leave a readable explanation.
   const console = terminalConsole(id);
   if (console) console.terminal.options.disableStdin = true;
@@ -317,6 +335,7 @@ function dropTerminal(id: number): void {
   // leave an open dialog or another tool window alone.
   const restore = get().bottom === "terminal" && !get().dialog && document.activeElement?.closest(".terminal-panel");
   drop(terminalKey(id));
+  terminalGone(id, true);
   const terminals = get().terminals.filter((other) => other.id !== id);
   if (terminals.length === get().terminals.length) return;
   set((s) => ({

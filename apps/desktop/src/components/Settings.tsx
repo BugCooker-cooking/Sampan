@@ -1,11 +1,10 @@
 // The settings, in sections as in IDEA. What is changed takes effect at once.
 
 import "./settings.css";
-import { java } from "@codemirror/lang-java";
 import { indentUnit } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { ArrowRight, ClassNode, CodePage, Coffee, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, TextSize, Trash } from "../icons";
+import { ArrowRight, ClassNode, CodePage, Coffee, Download, Gradle, type Icon, Keyboard, Maven as MavenIcon, OpenFolder, PageSearch, Palette, Puzzle, Refresh, RotateCcw, Search, Sparkles, TextSize, Trash } from "../icons";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EditorSettings } from "../bindings/EditorSettings";
 import type { GradleTools } from "../bindings/GradleTools";
@@ -16,11 +15,13 @@ import type { MavenTool } from "../bindings/MavenTool";
 import type { Profile } from "../bindings/Profile";
 import type { ProjectSettings } from "../bindings/ProjectSettings";
 import type { ProjectTools } from "../bindings/ProjectTools";
+import type { WaitingSettings } from "../bindings/WaitingSettings";
 import { actions } from "../actions";
 import { paletteStyle } from "../palette";
 import { shortcut } from "../shortcuts";
 import { closeDialog } from "../editor/documents";
 import { indentGuides } from "../editor/guides";
+import { java } from "../editor/javaNames";
 import { installedFonts, standardLook, whitespace } from "../editor/look";
 import { readingLook } from "../editor/setup";
 import { chooseDesktop, useCompanion, windowsDesktop } from "../companion";
@@ -33,13 +34,15 @@ import { enablePlugin, pluginIds } from "../tools";
 import { shortPath } from "./Dialogs";
 import { IconButton } from "./common";
 import { Binding, ResetKeymap } from "./Keymap";
-import { appearance, changeGradle, changeLook, changeMaven } from "./settingChanges";
+import { appearance, changeGradle, changeLook, changeMaven, changeUpdates, changeWaiting } from "./settingChanges";
 import { ColourScheme, colourWords, schemeNames } from "./ColourScheme";
 import { Modal, Segments } from "./Modal";
 import Templates, { type TemplateDraft } from "./Templates";
+import { VersionCheck } from "./Updates";
+import { useUpdate } from "../update";
 import "./templates.css";
 
-type SectionId = "appearance" | "editor" | "keymap" | "templates" | "jdk" | "maven" | "gradle" | "plugins";
+type SectionId = "appearance" | "waiting" | "editor" | "keymap" | "templates" | "jdk" | "maven" | "gradle" | "plugins" | "updates";
 
 interface Row {
   key: string;
@@ -47,6 +50,11 @@ interface Row {
   words: string;
   node: ReactNode;
 }
+
+/** The colour of each sign. What is a tile by itself has one. */
+const tones: Record<SectionId, string> = {
+  appearance: "ic-purple", waiting: "ic-pink", editor: "ic-blue", templates: "ic-teal", keymap: "ic-grey", jdk: "ic-orange", maven: "whole", gradle: "whole", plugins: "ic-purple", updates: "ic-green",
+};
 
 interface Section {
   id: SectionId;
@@ -187,6 +195,7 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
   const t = useT();
   const { settings, project } = useStore();
   const connected = useCompanion(s => s.mode === "local");
+  const canUpdate = useUpdate((s) => s.isPossible);
   const look = settings.editor;
   const [query, setQuery] = useState("");
   const [chosenSection, choose] = useState<SectionId>(section ?? "appearance");
@@ -260,6 +269,11 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
     key, words: `${label} ${hint}`,
     node: <Check key={key} checked={on} label={label} hint={hint} onChange={change} />,
   });
+  const waiting = (key: keyof WaitingSettings, label: string, hint: string): Row => option(key, label, hint, settings.waiting[key], (on) => {
+    changeWaiting({ [key]: on });
+    // So that one knows what to listen for.
+    if (key === "bell" && on) void import("../waiting/bell").then(({ ring }) => ring()).catch(report);
+  });
   const heading = (key: string, text: string): Row => ({ key, words: "", node: <h3 key={key} className="settings-group">{text}</h3> });
   const explained = (key: string, label: string, control: ReactNode, hint: string, words = ""): Row => ({
     key, words: `${label} ${hint} ${words}`,
@@ -284,6 +298,18 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
         row("theme", t("settings.theme"), <ThemeChoice value={settings.theme || "system"} onChange={(theme) => appearance({ theme })} />, [t("settings.light"), t("settings.dark"), ...schemeNames.map((key) => t(`palette.${key}`))].join(" ")),
         { key: "palette", words: [t("palette.palette"), ...colourWords.map((key) => t(`palette.${key}`)), "hex"].join(" "), node: <ColourScheme key="palette" /> },
         row("language", t("settings.language"), <Segments label={t("settings.language")} value={languageOf(settings.language)} choices={[["zh", "简体中文"], ["en", "English"]]} onChange={(language) => appearance({ language })} />, "简体中文 English"),
+      ],
+    },
+    {
+      id: "waiting", title: t("settings.waiting"), icon: Sparkles,
+      rows: [
+        waiting("status", t("settings.status"), t("settings.statusHint")),
+        // The others only have something to say while the status is followed.
+        ...(settings.waiting.status ? [
+          waiting("words", t("settings.words"), t("settings.wordsHint")),
+          waiting("bell", t("settings.bell"), t("settings.bellHint")),
+          ...(inDesktopApp ? [waiting("nudge", t(isMac ? "settings.nudgeMac" : "settings.nudge"), t("settings.nudgeHint"))] : []),
+        ] : []),
       ],
     },
     {
@@ -504,6 +530,14 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
     ],
   });
 
+  sections.push({
+    id: "updates", title: t("update.section"), icon: Download,
+    rows: [
+      { key: "version", words: `${t("update.current")} ${t("update.check")} GitHub Release`, node: <div className="form-row top" key="version"><span>{t("update.current")}</span><VersionCheck /></div> },
+      ...(canUpdate ? [option("automatic", t("update.automatic"), t("update.automaticHint"), settings.updates.automatic, (automatic) => changeUpdates({ automatic }))] : []),
+    ],
+  });
+
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const fits = (r: Row) => words.every((w) => r.words.toLowerCase().includes(w));
   const shown = sections.map((s) => ({ ...s, rows: s.title.toLowerCase().includes(words.join(" ")) ? s.rows : s.rows.filter(fits) })).filter((s) => s.rows.length > 0);
@@ -527,7 +561,7 @@ export function SettingsDialog({ section }: { section?: SectionId }) {
           </label>
           {shown.map((s) => (
             <button key={s.id} type="button" className={s.id === current?.id ? "active" : ""} onClick={() => { askDiscard(false); choose(s.id); }}>
-              <s.icon size={14} /> <span>{s.title}</span>
+              <s.icon className={tones[s.id]} /> <span>{s.title}</span>
               {s.id === "templates" && draft && <i className="template-mark" aria-label={t("templates.unsaved")} />}
               {words.length > 0 && <small>{s.rows.length}</small>}
             </button>

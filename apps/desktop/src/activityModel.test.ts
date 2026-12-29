@@ -6,7 +6,7 @@ import type { ActivityFile } from "./bindings/ActivityFile";
 const order: ActivityFile = { path: "Order.java", kind: "modified", revision: 4, added: 1, removed: 0, line: 8 };
 const note: ActivityFile = { ...order, path: "new.md", kind: "added", revision: 2 };
 const state: Activity = {
-  session: 2, kind: "shell", files: [order, note], skipped: 0, running: true, revision: 5, terminal: 12, shared: null, progress: [],
+  session: 2, kind: "shell", files: [order, note], skipped: 0, running: true, revision: 5, terminal: 12, prompted: false, shared: null, progress: [],
   connected: true, location: { path: "Item.java", revision: 3, line: 7, column: 2 },
 };
 

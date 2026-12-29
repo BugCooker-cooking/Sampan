@@ -12,6 +12,7 @@ export const colours = HighlightStyle.define([
   { tag: t.docComment, color: "var(--code-doc)", fontStyle: "italic" },
   { tag: [t.meta, t.annotation, t.processingInstruction], color: "var(--code-annotation)" },
   { tag: [t.typeName, t.className, t.namespace], color: "var(--code-type)" },
+  { tag: t.standard(t.typeName), color: "var(--code-keyword)" },
   { tag: [t.function(t.definition(t.variableName)), t.function(t.variableName), t.function(t.propertyName)], color: "var(--code-function)" },
   { tag: [t.tagName, t.definition(t.propertyName)], color: "var(--code-tag)" },
   { tag: [t.attributeName, t.propertyName], color: "var(--code-property)" },
@@ -29,12 +30,12 @@ export const highlighting = syntaxHighlighting(colours);
 export const floating = EditorView.theme({
   ".cm-tooltip": {
     backgroundColor: "var(--raised)", color: "var(--text)", border: "none",
-    borderRadius: "10px", boxShadow: "var(--shadow)", overflow: "hidden",
+    borderRadius: "13px", boxShadow: "var(--shadow)", overflow: "hidden",
   },
   // The documentation of a suggestion hangs beside the list, outside of it.
   ".cm-tooltip.cm-tooltip-autocomplete": { overflow: "visible" },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--code-font, var(--mono))", fontSize: "12.5px", maxHeight: "312px", minWidth: "360px", maxWidth: "720px", padding: "5px", borderRadius: "10px", boxSizing: "border-box" },
-  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "7px", height: "26px", padding: "0 9px 0 6px", borderRadius: "6px", lineHeight: "1.45" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { fontFamily: "var(--code-font, var(--mono))", fontSize: "12.5px", maxHeight: "312px", minWidth: "360px", maxWidth: "720px", padding: "6px", borderRadius: "13px", boxSizing: "border-box" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul > li": { display: "flex", alignItems: "center", gap: "7px", height: "27px", padding: "0 9px 0 7px", borderRadius: "8px", lineHeight: "1.45" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--selected)", color: "var(--text)" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul > completion-section": {
     display: "list-item", padding: "6px 10px 2px", borderTop: "1px solid var(--border)", borderBottom: "none", opacity: "1",
@@ -110,7 +111,7 @@ const view = EditorView.theme({
   ".cm-change-gutter .cm-gutterElement:hover .change-bar.deleted": { width: "0" },
   ".change-popover": { maxWidth: "760px" },
   ".change-tools": { display: "flex", gap: "2px", padding: "3px 5px", borderBottom: "1px solid var(--border)", fontFamily: "var(--ui)", fontSize: "12px" },
-  ".change-tools button": { padding: "2px 8px", borderRadius: "4px", color: "var(--muted)" },
+  ".change-tools button": { padding: "2px 8px", borderRadius: "7px", color: "var(--muted)" },
   ".change-tools button:hover": { backgroundColor: "var(--hover)", color: "var(--text)" },
   ".change-popover pre": { margin: "0", padding: "6px 12px", maxHeight: "220px", overflow: "auto", font: "12.5px/1.55 var(--mono)", backgroundColor: "var(--was)", userSelect: "text" },
   ".cm-blame-gutter .blame": {
@@ -128,7 +129,7 @@ const view = EditorView.theme({
   ".cm-conflict-bar button": { width: "24px", height: "22px", borderRadius: "6px", color: "inherit" },
   ".cm-conflict-bar button:hover": { backgroundColor: "var(--hover)" },
   ".cm-conflict-buttons": { display: "flex", gap: "6px", padding: "5px 6px 4px", fontFamily: "var(--ui)", fontSize: "12px" },
-  ".cm-conflict-buttons button": { padding: "1px 9px", border: "1px solid var(--border-strong)", borderRadius: "5px", backgroundColor: "var(--raised)", color: "var(--text)" },
+  ".cm-conflict-buttons button": { padding: "1px 9px", border: "1px solid var(--border-strong)", borderRadius: "7px", backgroundColor: "var(--raised)", color: "var(--text)" },
   ".cm-conflict-buttons button:hover": { backgroundColor: "var(--hover)" },
   // Comparisons.
   "&.cm-merge-a .cm-changedLine": { backgroundColor: "var(--was-line)" },
@@ -142,7 +143,14 @@ const view = EditorView.theme({
   ".cm-mergeSpacer": { backgroundImage: "repeating-linear-gradient(-45deg, transparent 0 5px, var(--hover) 5px 6px)" },
   ".cm-collapsedLines": { padding: "4px 14px", background: "var(--panel)", color: "var(--muted)", fontFamily: "var(--ui)", fontSize: "12px" },
   ".cm-collapsedLines:before, .cm-collapsedLines:after": { content: "'⋯'", color: "var(--faint)" },
-  ".cm-chunkButtons button.take-over": { padding: "1px 8px", border: "1px solid var(--border-strong)", borderRadius: "5px", background: "var(--raised)", color: "var(--text)", fontFamily: "var(--ui)", fontSize: "12px" },
+  ".cm-chunkButtons button.take-over": { padding: "1px 8px", border: "1px solid var(--border-strong)", borderRadius: "7px", background: "var(--raised)", color: "var(--text)", fontFamily: "var(--ui)", fontSize: "12px" },
+  // What `javaNames.ts` tells apart.
+  ".cm-java-keyword": { color: "var(--code-keyword)" },
+  ".cm-java-type": { color: "var(--code-type)" },
+  ".cm-java-method": { color: "var(--code-function)" },
+  ".cm-java-field": { color: "var(--code-property)" },
+  ".cm-java-constant": { color: "var(--code-property)", fontStyle: "italic" },
+  ".cm-java-doc, .cm-java-doc span": { color: "var(--code-doc)" },
   // SQL within a string is no string, and what the program puts into it is no SQL.
   ".cm-sql": { color: "var(--code-foreground, var(--text))" },
   ".cm-place": { color: "var(--code-property)" },
@@ -182,7 +190,8 @@ const view = EditorView.theme({
   ".cm-stripe .write": { backgroundColor: "var(--i-orange)" },
   ".cm-inspections": {
     position: "absolute", zIndex: "230", display: "flex", alignItems: "center", gap: "7px", height: "22px", padding: "0 5px", borderRadius: "7px",
-    backgroundColor: "color-mix(in srgb, var(--editor) 88%, transparent)", font: "600 11.5px var(--ui)", fontVariantNumeric: "tabular-nums", cursor: "pointer",
+    // A long line passes under it, and the line of the cursor keeps its colour.
+    backdropFilter: "blur(7px)", WebkitBackdropFilter: "blur(7px)", font: "600 11.5px var(--ui)", fontVariantNumeric: "tabular-nums", cursor: "pointer",
   },
   ".cm-inspections:empty": { display: "none" },
   ".cm-inspections:hover": { backgroundColor: "var(--hover)" },

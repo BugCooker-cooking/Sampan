@@ -193,6 +193,8 @@ export default async function code({ app, page, check, file, isMac, mod, openFil
   await check("does the same from the menu of a right click", async () => {
     const menu = page.locator(".menu");
     await openFile("Order.java");
+    // Only what is near the screen is drawn, so a line is brought there first.
+    await placeAfter("void pa");
     await page.locator(".cm-line", { hasText: "void pay() {" }).click({ button: "right" });
     await menu.locator("button", { hasText: "显示上下文操作" }).locator("kbd", { hasText: isMac ? "⌥⏎" : "Alt+Enter" }).waitFor();
     await menu.locator("button", { hasText: "生成…" }).click();
@@ -204,7 +206,6 @@ export default async function code({ app, page, check, file, isMac, mod, openFil
     await page.locator(".cm-line", { hasText: "state = State.PAID;" }).click({ button: "right", position: { x: 2, y: 5 } });
     await menu.locator("button", { hasText: "粘贴" }).click();
     await shows("/* pasted */");
-    // Only what is near the screen is drawn, so the line is brought there first.
     await placeAfter("public class Ord");
     await page.keyboard.press(`${mod}+a`);
     await page.locator(".cm-line", { hasText: "public class Order" }).click({ button: "right" });

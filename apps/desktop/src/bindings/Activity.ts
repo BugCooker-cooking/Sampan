@@ -5,4 +5,8 @@ import type { ActivityLocation } from "./ActivityLocation";
 import type { ActivityProgress } from "./ActivityProgress";
 import type { SharedLocation } from "./SharedLocation";
 
-export type Activity = { session: number, revision: number, kind: ActivityKind, running: boolean, terminal: number | null, connected: boolean, files: Array<ActivityFile>, skipped: number, location: ActivityLocation | null, progress: Array<ActivityProgress>, shared: SharedLocation | null, };
+export type Activity = { session: number, revision: number, kind: ActivityKind, running: boolean, terminal: number | null, connected: boolean, files: Array<ActivityFile>, skipped: number, location: ActivityLocation | null, progress: Array<ActivityProgress>, shared: SharedLocation | null, 
+/**
+ * The CLI was started with the first message of the user.
+ */
+prompted: boolean, };

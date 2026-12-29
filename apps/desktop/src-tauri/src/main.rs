@@ -101,6 +101,22 @@ fn startup_folder(window: WebviewWindow, windows: State<'_, DesktopWindows>) -> 
     windows.startup_folder(window.label())
 }
 
+/// Whether this is a release that can tell the next one from a forgery.
+#[tauri::command]
+fn can_update(app: AppHandle) -> bool {
+    let updater = app.config().plugins.0.get("updater");
+    let key = updater
+        .and_then(|updater| updater.get("pubkey"))
+        .and_then(Value::as_str);
+    !cfg!(debug_assertions) && key.is_some_and(|key| !key.is_empty())
+}
+
+/// Starts the new version, after the host has stopped everything it runs.
+#[tauri::command]
+fn restart(app: AppHandle) {
+    app.request_restart();
+}
+
 /// What the menu says, in the language of the page.
 type Words = HashMap<String, String>;
 
@@ -165,12 +181,15 @@ fn main() {
     let connect_window = windows.prepare_window("main").expect("main window");
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(windows)
         .invoke_handler(tauri::generate_handler![
             call,
             subscribe,
             startup_folder,
-            name_menu
+            name_menu,
+            can_update,
+            restart
         ]);
     #[cfg(windows)]
     {

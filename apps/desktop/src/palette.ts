@@ -59,7 +59,7 @@ export function paletteStyle(mode: Mode, colours: Colours = {}): Record<string, 
   const mix = (amount: number, base = "transparent", colour = "var(--accent)") => `color-mix(in srgb, ${colour} ${amount}%, ${base})`;
   if (accent) {
     result["--accent-fill"] = accent;
-    result["--accent"] = ink(accent, dark ? "#292b32" : "#f0f1f5");
+    result["--accent"] = ink(accent, dark ? "#2a2c37" : "#ebedf4");
     result["--on-accent"] = contrast(accent, "#ffffff") >= 4.5 ? "#ffffff" : ink("#080d14", accent);
     result["--accent-soft"] = mix(55, "var(--editor)");
     result["--hover"] = mix(8, "var(--panel)");
@@ -96,7 +96,7 @@ export function paletteStyle(mode: Mode, colours: Colours = {}): Record<string, 
     result["--chrome"] = mix(dark ? 6 : 8, dark ? "#10131a" : "white");
     result["--panel"] = mix(dark ? 5 : 3, dark ? "#161b23" : "white");
   }
-  const chosen = accent ?? (dark ? "#acbaff" : "#135fbe");
+  const chosen = accent ?? (dark ? "#95b6ff" : "#1f58ee");
   if (editor) result["--code-accent"] = ink(chosen, editor);
   const terminal = result["--terminal-background"];
   if (terminal) result["--terminal-accent"] = ink(chosen, terminal);

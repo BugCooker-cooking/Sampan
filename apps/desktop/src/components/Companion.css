@@ -4,7 +4,7 @@ html[data-companion="side"] .toasts { max-width: calc(100% - 20px); left: 10px; 
 html:is([data-companion="local"], [data-companion="terminal"]) .toasts { width: 298px; right: 11px; bottom: 65px; grid-template-columns: minmax(0, 1fr); }
 html[data-companion] .toast { max-width: 100%; min-width: 0; }
 .companion, .sc-panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; flex: 1; }
-.companion { background: var(--chrome); }
+.companion { background: var(--flat-background, var(--ground)); }
 /* In points. The native window occupies precisely this first grid cell.
    Keep in sync with slot in chatgpt/windows.rs and SPSlot in chatgpt/window.m. */
 html:is([data-companion="local"], [data-companion="terminal"]) .companion {
@@ -17,7 +17,7 @@ html:is([data-companion="local"], [data-companion="terminal"]) .companion > head
 html:is([data-companion="local"], [data-companion="terminal"]) .sc-panel { grid-column: 2; }
 .sc-client {
   min-width: 0; min-height: 0; margin: 0 0 6px 6px; overflow: auto; padding: 28px;
-  background: var(--panel); border-radius: 11px; box-shadow: inset 0 0 0 1px var(--edge);
+  background: var(--panel); border-radius: var(--corner); box-shadow: inset 0 0 0 1px var(--edge);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center;
 }
 .sc-client > svg { color: var(--accent); margin-bottom: 5px; }
@@ -27,7 +27,7 @@ html:is([data-companion="local"], [data-companion="terminal"]) .sc-panel { grid-
 .companion :is(header, .sc-project, .sc-path, .sc-summary, nav, footer, nav button, footer button, .sc-apps, .sc-diff, .sc-count) { display: flex; align-items: center; }
 .companion > header { padding: 0 9px 0 17px; height: 42px; flex: none; gap: 4px; }
 .inset .companion > header { padding-left: 84px; }
-.companion .sc-apps { height: 28px; border-radius: 6px; color: var(--accent); font-weight: 550; font-size: 12px; gap: 6px; padding: 0 8px; margin-right: auto; }
+.companion .sc-apps { height: 28px; border-radius: 9px; color: var(--accent); font-weight: 550; font-size: 12px; gap: 6px; padding: 0 8px; margin-right: auto; }
 .companion .sc-apps:hover, .companion .sc-apps[aria-expanded="true"] { background: var(--over); }
 .companion > header strong { color: var(--muted); font-size: 12px; font-weight: 550; margin-right: auto; }
 .companion :is(header strong, .sc-project strong, .sc-root, .sc-file-name > *, .sc-path span) {
@@ -70,13 +70,13 @@ html:is([data-companion="local"], [data-companion="terminal"]) .sc-panel { grid-
 .sc-count span:last-child { color: var(--bad); }
 .sc-warning { padding: 7px 12px; color: var(--warn); background: var(--warn-soft); font-size: 12px; }
 .companion footer { border-top: 1px solid var(--hairline); flex: none; padding: 9px 10px; gap: 6px; background: var(--surface); }
-.companion footer button { height: 32px; gap: 7px; padding: 0 10px; border-radius: 8px; justify-content: center; font-size: 12.5px; }
+.companion footer button { height: 32px; gap: 7px; padding: 0 12px; border-radius: 10px; justify-content: center; font-size: 12.5px; }
 .companion .sc-stop { color: var(--muted); }
 .companion .sc-stop:hover { color: var(--bad); background: var(--bad-soft); }
 .companion .sc-expand { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--lift); flex: 1; font-weight: 600; }
 .companion .sc-expand:hover { filter: brightness(1.08); }
 .sc-wide, .sc-redock { display: flex; align-items: center; gap: 2px; }
-.sc-redock { padding: 0 8px; height: 29px; gap: 6px; color: var(--accent); background: var(--selected); border-radius: 7px; font-weight: 550; font-size: 12px; }
+.sc-redock { padding: 0 8px; height: 29px; gap: 6px; color: var(--accent); background: var(--selected); border-radius: 9px; font-weight: 550; font-size: 12px; }
 .sc-redock:hover { box-shadow: inset 0 0 0 1px var(--ring); }
 @media (max-width: 1080px) { .sc-redock span { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -97,7 +97,7 @@ html:is([data-companion="local"], [data-companion="terminal"]) .sc-panel { grid-
 .sc-panel .sc-empty { padding-top: clamp(10px, 7vh, 64px); overflow: auto; flex: 1; }
 
 .companion :is(.icon-button, .run-button, .stop-button, .subtab button) { display: grid; place-items: center; padding: 0; }
-.companion .sc-tools :is(.icon-button, .run-button, .stop-button) { width: 30px; height: 30px; flex: none; border-radius: 7px; }
+.companion .sc-tools :is(.icon-button, .run-button, .stop-button) { width: 30px; height: 30px; flex: none; border-radius: 10px; }
 .companion .sc-tools .debug-button { display: none; }
 .companion .sc-tools { background: var(--surface); }
 .sc-tools > .icon-button.active { background: var(--selected); color: var(--accent); }
@@ -108,13 +108,13 @@ html:is([data-companion="local"], [data-companion="terminal"]) .sc-panel { grid-
 
 .sc-terminal {
   display: flex; min-width: 0; min-height: 0; overflow: hidden; margin: 0 0 6px 6px;
-  border: 1px solid var(--edge); border-radius: 11px; background: var(--panel);
+  border: 1px solid var(--edge); border-radius: var(--corner); background: var(--panel);
 }
 .sc-terminal .terminal-panel { flex: 1; }
 .sc-tabs { display: flex; align-items: center; flex: 1; gap: 5px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .sc-tabs button, .sc-owner button {
   flex: none; display: flex; justify-content: center; align-items: center; gap: 7px;
-  height: 31px; font-size: 12px; color: var(--muted); border-radius: 7px; padding: 0 10px;
+  height: 31px; font-size: 12px; color: var(--muted); border-radius: 10px; padding: 0 11px;
 }
 .sc-tabs bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: min(180px, 22vw); }
 .sc-tabs small { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }

@@ -1,35 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { arrange, mergeProjects, projectTabName } from "./companion";
+import { besideOn, columnOn, mergeProjects, projectTabName, wholeOn } from "./companion";
 
-const main = { x: 0, y: 60, width: 6016, height: 3104 };
-const prev = { scale: 2, maximized: false, floating: false, frame: { x: 1648, y: 406, width: 2720, height: 1720 } };
-const trim = { x: 0, y: 0, width: 0, height: 0 };
-describe("desktop companion", () => {
-  it("uses the work area after the menu strip and above the dock", () => {
-    expect(arrange(main, trim, 2, "side", prev)).toEqual({ x:5376, y:60, width:640, height:3104 });
-    expect(arrange(main, trim, 2, "wide", prev)).toEqual(main);
-    expect(arrange(main, trim, 2, "local", prev)).toEqual(main);
-    expect(arrange(main, trim, 2, "terminal", prev)).toEqual(main);
-    expect(arrange(main, trim, 2, "normal", prev)).toEqual(prev.frame);
+const none = { width: 0, height: 0 };
+/** A screen with a menu bar or a task bar of some height at the top. */
+const screen = (x: number, y: number, width: number, height: number, bar: number, scale = 1) =>
+  ({ scale, bounds: { x, y, width, height }, area: { x, y: y + bar, width, height: height - bar } });
+const retina = screen(0, 0, 6016, 3164, 60, 2);
+const wide = screen(-1920, -280, 1920, 1080, 40);
+const placed = { ...retina, frame: { x: 1648, y: 406, width: 2720, height: 1720 } };
+
+describe("where the companion window goes", () => {
+  it("starts as a column between the menu bar and the dock", () => {
+    expect(columnOn(retina, none)).toEqual({ x: 5376, y: 60, width: 640, height: 3104 });
   });
-  it("does not assume the monitor starts at zero", () => {
-    const area = { x:-1920, y:-240, width:1920, height:1040 };
-    expect(arrange(area, trim, 1, "side", prev)).toEqual({ x:-320,y:-240,width:320,height:1040 });
-    expect(arrange(area, trim, 1, "normal", prev)).toEqual({ x:-1360,y:-60,width:1360,height:860 });
+  it("does not assume that a screen starts at zero, or that a frame has no border", () => {
+    expect(columnOn(wide, none)).toEqual({ x: -320, y: -240, width: 320, height: 1040 });
+    expect(columnOn(screen(1760, 0, 1920, 1040, 0, 1.25), { width: 16, height: 39 })).toEqual({ x: 3264, y: 0, width: 400, height: 1001 });
   });
-  it("accounts for fractional scaling and a frame around the content", () => {
-    const area = { x:1760, y:0, width:1920, height:1040 };
-    const border = { ...trim, width:16, height:39 };
-    expect(arrange(area, border, 1.25, "side", prev)).toEqual({ x:3264,y:0,width:400,height:1001 });
-    expect(arrange(area, border, 1.25, "wide", prev)).toEqual({ x:1760,y:0,width:1904,height:1001 });
+  it("puts back what the user left on the same screen, even if part of it is outside", () => {
+    const outside = { ...retina, frame: { x: -300, y: 2000, width: 2720, height: 1720 } };
+    expect(wholeOn(retina, none, outside)).toEqual(outside.frame);
+    expect(columnOn(retina, none, outside)).toEqual(outside.frame);
   });
-  it("keeps a restored frame on the current screen if the previous display disappeared", () => {
-    const area = { x:0,y:0,width:1280,height:760 };
-    expect(arrange(area, trim, 1, "normal", prev)).toEqual(area);
+  it("leaves both where they are when the dock grows, unless they would be behind it", () => {
+    const dock = { ...retina, area: { ...retina.area, height: 2980 } };
+    const column = { ...retina, frame: { x: 3000, y: 600, width: 840, height: 1800 } };
+    expect(columnOn(dock, none, column)).toEqual(column.frame);
+    expect(wholeOn(dock, none, placed)).toEqual(placed.frame);
+    expect(columnOn(dock, none, { ...retina, frame: columnOn(retina, none) })).toEqual({ x: 5376, y: 60, width: 640, height: 2980 });
   });
-  it("declines compact mode if the complete IDE would not fit", () => {
-    expect(arrange({ ...main, width:1600 },trim,2,"side",prev)).toBeNull();
-    expect(arrange({ ...main, height:1039 },trim,2,"wide",prev)).toBeNull();
+  it("keeps the size in points on another screen, and stays inside", () => {
+    const small = screen(0, 0, 1280, 800, 40);
+    expect(wholeOn(small, none, placed)).toEqual(small.area);
+    expect(wholeOn(wide, none, placed)).toEqual({ x: -1360, y: -60, width: 1360, height: 860 });
+    const narrow = { ...retina, frame: { x: 5000, y: 60, width: 900, height: 3104 } };
+    expect(columnOn(wide, none, narrow)).toEqual({ x: -450, y: -240, width: 450, height: 1040 });
+  });
+  it("only makes room for a desktop app if there is not enough", () => {
+    expect(besideOn(retina, none, placed.frame)).toBeNull();
+    expect(besideOn(retina, none, { x: 4400, y: 200, width: 1640, height: 1720 })).toEqual({ x: 3924, y: 200, width: 2092, height: 1720 });
+    const tiny = screen(0, 0, 1000, 540, 0);
+    expect(besideOn(tiny, none, { x: 20, y: 20, width: 820, height: 520 })).toEqual(tiny.area);
+    expect(besideOn(tiny, none, tiny.area)).toBeNull();
   });
 });
 

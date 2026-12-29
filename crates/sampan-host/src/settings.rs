@@ -50,6 +50,8 @@ pub struct Settings {
     pub maven: MavenSettings,
     pub gradle: GradleSettings,
     pub agents: AgentSettings,
+    pub waiting: WaitingSettings,
+    pub updates: UpdateSettings,
     /// Only a native user selection may set this, never a project or a supplied RPC path.
     pub desktop_app: Option<String>,
 }
@@ -152,6 +154,53 @@ pub struct AgentSettings {
     pub programs: AgentPrograms,
     pub start_paused: bool,
     pub keep_review: bool,
+}
+
+/// How one hears about an agent that is at work. None of it changes what the
+/// IDE does with a project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct WaitingSettings {
+    /// How long an agent has been at work, and that it has stopped.
+    pub status: bool,
+    /// A few words now and then during a longer wait.
+    pub words: bool,
+    /// A soft bell when an agent has stopped.
+    pub bell: bool,
+    /// Asks for attention in the Dock or the taskbar if the window is not in front.
+    pub nudge: bool,
+}
+
+impl Default for WaitingSettings {
+    fn default() -> Self {
+        WaitingSettings {
+            status: true,
+            words: true,
+            bell: false,
+            nudge: true,
+        }
+    }
+}
+
+/// How the desktop app keeps itself up to date.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct UpdateSettings {
+    /// Asks GitHub for the latest release, once a day at most.
+    pub automatic: bool,
+    /// A version that one does not want to be reminded of.
+    pub skipped: String,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        UpdateSettings {
+            automatic: true,
+            skipped: String::new(),
+        }
+    }
 }
 
 /// How Maven is used, in every project.

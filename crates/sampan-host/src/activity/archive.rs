@@ -79,6 +79,7 @@ impl Session {
                 location: None,
                 progress: vec![],
                 shared: None,
+                prompted: false,
             },
             texts,
             bridge: None,

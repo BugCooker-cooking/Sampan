@@ -1,0 +1,19 @@
+.update-way { position: relative; height: 6px; margin: 4px 0 14px; overflow: hidden; border-radius: 3px; background: var(--over); }
+.update-way::before { content: ""; position: absolute; inset: 0; border-radius: 3px; background: var(--accent-fill); transform: translateX(calc((var(--way) - 1) * 100%)); transition: transform .3s linear; }
+.update-way[data-endless]::before { right: 65%; transform: none; animation: update-endless 1.4s ease-in-out infinite; }
+.update-about { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--muted); line-height: 1.6; }
+.update-notes { max-height: min(280px, 36vh); margin-top: 14px; overflow: auto; border-radius: 10px; font-size: 13.5px; line-height: 1.65; user-select: text; }
+.update-notes h3 { margin: 12px 0 4px; font-size: 13.5px; font-weight: 650; }
+.update-notes ul { margin: 0; padding-left: 20px; list-style: disc; }
+.update-notes li::marker { color: var(--accent); }
+.update-notes li + li { margin-top: 5px; }
+.update-notes p + p { margin-top: 8px; }
+.update-failure { display: grid; gap: 8px; margin-top: 12px; padding: 11px 13px; border-radius: 12px; background: var(--bad-soft); }
+.update-failure p:first-child { color: var(--bad); overflow-wrap: anywhere; }
+.modal footer .update-skip { margin-right: auto; }
+.form-row.top:has(.update-check) > span { line-height: 30px; }
+.update-check > div:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 30px; }
+.update-check b { font-size: 14px; font-weight: 650; }
+.update-check .copyable { margin-top: 8px; }
+@keyframes update-endless { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .update-way::before { transition: none; } .update-way[data-endless]::before { animation-duration: 6s; } }

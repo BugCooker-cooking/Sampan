@@ -17,8 +17,8 @@
 .spring-filter { display: flex; align-items: center; color: var(--muted); gap: 6px; border-bottom: 1px solid var(--border); padding: 0 10px; min-height: 34px; }
 .spring-filter:focus-within { color: var(--accent); border-color: currentColor; }
 .spring-filter input { color: var(--text); flex: 1; min-width: 0; outline: none; border: 0; appearance: none; background: transparent; }
-.spring-rows { padding: 4px; }
-.spring-row { display: flex; align-items: baseline; gap: 7px; text-align: left; padding: 5px 8px; border-radius: 6px; }
+.spring-rows { padding: 6px; }
+.spring-row { display: flex; align-items: baseline; gap: 7px; text-align: left; padding: 5px 10px; border-radius: 9px; }
 .spring-row[aria-selected="true"] { background: var(--selected); }
 .spring-row:hover:not([aria-selected="true"]), .spring-bean-link:hover { background: var(--over); }
 .spring-row > span { min-width: 0; flex: 1; display: grid; gap: 2px; }
@@ -39,10 +39,10 @@
 .spring-jump { flex: none; align-self: flex-start; padding: 10px 12px 0; }
 .spring-dependency { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; padding: 9px 0; border-bottom: 1px solid var(--border); }
 .spring-dependency p { padding: 2px 0; grid-column: 1 / -1; }
-.spring-bean-link { grid-column: 1 / -1; width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 8px; border-radius: 5px; }
+.spring-bean-link { grid-column: 1 / -1; width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; padding: 6px 9px; border-radius: 9px; }
 .spring-bean-link > span { color: var(--accent); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 65%; }
 .spring-bean-link > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.spring-effective { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--border); padding: 7px 10px; border-radius: 6px; margin: 12px 0 7px; }
+.spring-effective { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--border); padding: 8px 12px; border-radius: 11px; margin: 12px 0 7px; }
 .spring-info code { font-size: 12px; white-space: pre-wrap; }
 .spring-origins { list-style: none; margin: 0; padding: 0; }
 .spring-origins li { border-bottom: 1px solid var(--border); padding: 12px 0; }

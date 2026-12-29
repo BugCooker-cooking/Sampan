@@ -281,6 +281,7 @@ export const actions: Action[] = [
   { id: "plugins", title: "plugins.title", run: () => set({ dialog: { kind: "settings", section: "plugins" } }) },
   { id: "packages", title: "packages.title", mac: "Mod+Semicolon", other: "Mod+Alt+Shift+S", run: () => set({ dialog: { kind: "packages" } }) },
   { id: "maven", title: "actions.toggleMaven", run: toggleRight("maven") },
+  { id: "break", title: "waiting.break", run: () => set({ dialog: { kind: "break" } }) },
   { id: "settings", title: "actions.settings", mac: "Mod+Comma", other: "Mod+Alt+S", run: () => set({ dialog: { kind: "settings" } }) },
 ];
 

@@ -18,6 +18,8 @@ Sampan 是一个用 Rust 写的 Java IDE，支持 macOS 和 Windows。它不常�
 
 从 [GitHub Releases](https://github.com/BugCooker-cooking/Sampan/releases) 下载对应平台的安装包。macOS 打开磁盘映像后将 Sampan 拖到“应用程序”，Windows 运行安装程序。每个版本的签名情况和 SHA-256 校验值见发布页。
 
+装好以后，有新版本时标题栏会提示。点开看看改了什么，再决定要不要下载；重启后，原来打开的项目都会恢复。不想要提示，可以在“设置 → 更新”里关掉。0.0.1 还没有这个功能，需要手动装一次新版本。
+
 编译和运行 Java 代码需要本机 JDK。打开项目根目录，在“设置 → JDK”中确认选择。打开带 `main` 方法的 Java 文件，点击行号旁的运行图标即可启动。快速轻按两次同一侧的 Shift 可以搜索文件、类和操作。输入文字、组合键和输入法选词会打断双按；也可在“设置 → 快捷键”里修改或移除。Windows 用 Ctrl+N 查类，支持粘贴 `import`、Java 源码路径和 `Outer$Inner`。按住 Ctrl 点击类名跳到定义（macOS 用 ⌘）。
 
 连按两次 Ctrl 打开“运行任意内容”。可以选择当前主类、已保存的运行配置，或输入 `mvn ` 查看常用目标。选中 `mvn test` 等构建命令后按 Enter 使用项目构建工具；普通单行命令会在项目根目录的新终端运行，不会发给正在运行的 Agent。

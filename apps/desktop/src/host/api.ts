@@ -10,6 +10,8 @@ import type { ActivityDiff } from "../bindings/ActivityDiff";
 import type { ActivityKind } from "../bindings/ActivityKind";
 import type { AgentPrograms } from "../bindings/AgentPrograms";
 import type { AgentSettings } from "../bindings/AgentSettings";
+import type { UpdateSettings } from "../bindings/UpdateSettings";
+import type { WaitingSettings } from "../bindings/WaitingSettings";
 import type { SpringQuery } from "../bindings/SpringQuery";
 import type { SpringReport } from "../bindings/SpringReport";
 import type { SpringRequest } from "../bindings/SpringRequest";
@@ -204,6 +206,8 @@ export interface Methods {
   "settings.palette": [{ mode: "light" | "dark"; palette: Settings["palettes"]["light"] }, Settings];
   "settings.plugin": [{ plugin: Plugin; enabled: boolean }, Settings];
   "settings.agents": [{ agents: AgentSettings }, Settings];
+  "settings.waiting": [{ waiting: WaitingSettings }, Settings];
+  "settings.updates": [{ updates: UpdateSettings }, Settings];
   "settings.editor": [{ editor: EditorSettings }, Settings];
   "settings.keymap": [{ keymap: Settings["keymap"] }, Settings];
   "settings.templates": [{ templates: Settings["templates"] }, Settings];
@@ -443,8 +447,9 @@ export interface Methods {
   "activity.chooseDesktop": [P & { clear: boolean; title: string }, string | null];
   "activity.openDesktop": [Session & { app: string }, boolean];
   "activity.localChat": [Session & { app?: "ChatGPT" | "DeepSeek Harness" | "custom"; action: "probe" | "authorize" | "attach" | "check" | "cover" | "detach" }, ChatPhase];
-  /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings. */
-  "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean }, Activity];
+  /** Only built-in CLI presets can request project edits. Omit to inherit CLI settings.
+   * `prompt` is the first message for the CLI. `prompted` in the answer says whether it could be handed over. */
+  "activity.start": [P & { kind: ActivityKind; projectEdits?: boolean; prompt?: string }, Activity];
   "activity.status": [P, Activity | null];
   "activity.reviewed": [Session & { path: string; revision: number; reviewed: boolean }, null];
   "activity.decide": [Session & { revision: number; path?: string; hunk?: number; keep: boolean }, Activity];

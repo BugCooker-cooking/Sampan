@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
-export default async function paneTabs({ app, page, check, file, mod, openFile }) {
+export default async function paneTabs({ app, page, check, file, isMac, mod, openFile }) {
   const path = file("core/src/main/java/shop/core/Order.java");
   const panes = page.locator(".editor-pane");
   const a = panes.first(), b = panes.last();
@@ -103,12 +103,14 @@ export default async function paneTabs({ app, page, check, file, mod, openFile }
     await page.getByRole("button", {name:"取消分屏"}).click();
     await a.locator(".cm-activeLine", { hasText: "// before" }).waitFor();
   });
-  await check("Ctrl-drag copies a tab, reordering stays local, and moving the last tab merges groups", async () => {
+  await check("dragging with a key held copies a tab, reordering stays local, and moving the last tab merges groups", async () => {
     await page.getByRole("button", {name:"同一文件并排打开"}).click();
-    await page.keyboard.down("Control");
+    // Control and a click are a right click on a Mac, which drags nothing.
+    const copy = isMac ? "Alt" : "Control";
+    await page.keyboard.down(copy);
     try {
       await tab(a, "OrderService.java").dragTo(b.locator(".editor-box"));
-    } finally { await page.keyboard.up("Control"); }
+    } finally { await page.keyboard.up(copy); }
     assert.equal((await titles(a)).length, 3);
     assert.deepEqual(await titles(b), ["Order.java", "OrderService.java"]);
     await tab(b, "OrderService.java").dragTo(tab(b, "Order.java"), {targetPosition: {x:5,y:12}});

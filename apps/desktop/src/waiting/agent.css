@@ -1,0 +1,53 @@
+/* Three dots that breathe while an agent is at work. */
+.agent-dots { display: inline-flex; flex: none; gap: 3px; }
+.agent-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: agent-breathe 1.4s ease-in-out infinite; }
+.agent-dots i:nth-child(2) { animation-delay: .18s; }
+.agent-dots i:nth-child(3) { animation-delay: .36s; }
+
+.agent-chip { --fill: var(--selected); --ink: var(--accent); display: flex; flex: none; align-items: center; gap: 7px; height: 22px; margin-right: 6px; padding: 0 10px; border-radius: 11px; font-weight: 550; }
+.agent-chip[data-state="done"] { --fill: var(--good-soft); --ink: var(--good); }
+.status-bar :is(.agent-chip, .agent-chip:hover:enabled) { background: var(--fill); color: var(--ink); }
+.agent-chip:hover { box-shadow: 0 0 0 1px currentColor; }
+.agent-chip b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.agent-chip span { font-weight: 450; }
+
+/* It lies on the panels, below any dialog. Messages move over to its side. */
+.agent-card { position: fixed; z-index: 15; right: 64px; bottom: 42px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; width: 340px; padding: 14px 16px; border-radius: 18px; background: var(--raised); box-shadow: var(--shadow); animation: agent-rise .24s var(--ease); }
+.app:has(> .agent-card) .toasts { right: 420px; max-width: calc(100vw - 440px); }
+.agent-card header { display: flex; align-items: center; gap: 10px; }
+.agent-card h2 { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 650; line-height: 1.35; }
+.agent-sign { display: grid; flex: none; width: 30px; height: 30px; border-radius: 10px; background: var(--selected); color: var(--accent); place-items: center; }
+.agent-card[data-state="done"] .agent-sign { background: var(--good-soft); color: var(--good); }
+.agent-card small { color: var(--muted); font-size: 12px; }
+.agent-card footer { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.agent-card footer .button { height: 30px; padding: 0 12px; }
+.agent-tool { display: flex; margin-left: auto; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 10px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.agent-tool:hover { background: var(--over); color: var(--text); }
+
+.agent-clock { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.agent-clock b { flex: none; color: var(--text); font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.agent-card .agent-clock b { font-size: 24px; letter-spacing: -.02em; }
+.agent-clock span { overflow: hidden; text-overflow: ellipsis; }
+.agent-card .agent-today { white-space: normal; }
+.agent-today { min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.6; text-overflow: ellipsis; }
+.agent-words { color: var(--muted); font-size: 12.5px; line-height: 1.6; text-wrap: pretty; animation: agent-appear .6s ease-out; }
+
+.agent-note { position: relative; }
+.agent-note textarea { display: block; min-height: 58px; max-height: 190px; padding: 8px 11px 32px; resize: none; line-height: 1.5; user-select: text; }
+.agent-note .button { position: absolute; right: 6px; bottom: 6px; height: 24px; padding: 0 10px; border-radius: 9px; font-size: 12px; }
+
+.agent-line { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 0 8px 6px; padding: 5px 6px 6px 12px; border-radius: 13px; background: var(--hover); }
+.agent-line[data-state="busy"] { background: var(--selected); }
+.agent-line[data-state="done"] { background: var(--good-soft); }
+.agent-line > div:first-child { display: flex; align-items: center; gap: 9px; min-height: 28px; }
+.agent-line > div:first-child > svg { flex: none; color: var(--good); }
+.agent-line .icon-button { flex: none; margin-left: -6px; }
+.agent-line .agent-today { white-space: nowrap; }
+.agent-line .agent-words { padding: 0 6px 3px 0; }
+.agent-line .agent-note { margin: 2px 6px 4px 0; }
+
+@keyframes agent-breathe { 0%, 70%, 100% { opacity: .3; transform: scale(.8); } 35% { opacity: 1; transform: none; } }
+@keyframes agent-rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes agent-appear { from { opacity: 0; } }
+@media (max-width: 960px) { .agent-chip span:not(.agent-dots) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .agent-dots i, .agent-card, .agent-words { animation: none; } }

@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- The layered icon in Assets.car. Without it, icon.icns is used. -->
+  <key>CFBundleIconName</key>
+  <string>Sampan</string>
   <!-- macOS shows its own dialogs in one of these, as far as the user wants it. -->
   <key>CFBundleLocalizations</key>
   <array>

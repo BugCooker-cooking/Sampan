@@ -4,7 +4,7 @@
 .entity-files .check { display: flex; align-items: center; gap: 5px; margin: 7px 0; }
 .entity-files small { display: block; margin: 5px 0; color: var(--muted); line-height: 1.5; }
 .entity-files-list { display: flex; gap: 4px; margin-bottom: 8px; }
-.entity-files-list button { display: flex; align-items: center; min-width: 0; padding: 5px 7px; gap: 4px; font-size: 12px; border-radius: 6px; }
+.entity-files-list button { display: flex; align-items: center; min-width: 0; padding: 5px 9px; gap: 5px; font-size: 12px; border-radius: 9px; }
 .entity-files-list button:hover { background: var(--over); }
 .entity-files-list button[aria-pressed=true] { background: var(--selected); }
 .entity-files-list span, .entity-files .db-path span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

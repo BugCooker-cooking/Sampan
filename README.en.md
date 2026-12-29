@@ -18,6 +18,8 @@ A sampan is a small, light boat. The word came into English from Chinese, and pe
 
 Download a build from [GitHub Releases](https://github.com/BugCooker-cooking/Sampan/releases). On macOS, open the disk image and drag Sampan to Applications. On Windows, run the installer. Each release lists the signing status and SHA-256 checksums.
 
+After that, the title bar tells you when there is a new version. See what has changed and decide whether to download it. After the restart, your projects are open again. You can switch this off under Settings → Updates. Version 0.0.1 cannot do this yet, so install the next one by hand.
+
 Install a JDK to compile and run Java code. Open the project root and check the selected JDK under Settings → JDK. Open a Java file with a `main` method and click the run icon beside the line number. Tap the same Shift key twice to search for files, classes and actions. Typing, modifier chords and IME composition interrupt the gesture. Reassign or remove it in Settings → Keymap. On Windows, Ctrl+N finds classes by name, import, source path or `Outer$Inner`. Ctrl-click a class name to go to its definition (⌘-click on macOS).
 
 Press Ctrl twice for Run Anything. Choose the current main or a saved configuration, or type `mvn ` for common goals. Press Enter on a build command such as `mvn test` to use the project runner. Ordinary single-line shell commands run in a fresh terminal at the project root, not in an agent’s session.

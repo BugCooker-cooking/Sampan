@@ -169,6 +169,8 @@ export type Dialog =
   | { kind: "members"; what: Generated; members: ClassMembers; done: (chosen: string[]) => void }
   | { kind: "breakpoint"; id: number; x: number; y: number }
   | { kind: "breakpoints"; id: number | null }
+  | { kind: "break" }
+  | { kind: "update" }
   | { kind: "attach" }
   /** `null` is a new one. `trouble` says why one is asked to change it. */
   | { kind: "source"; source: DatabaseSource | null; trouble?: string }
@@ -239,6 +241,8 @@ const emptySettings: Settings = {
   theme: "", language: "", disabledPlugins: [], keymap: {}, templates: [], jdks: [], recent: [], projects: {},
   palettes: { light: { current: {}, custom: {} }, dark: { current: {}, custom: {} } },
   agents: { programs: { codex: null, claude: null }, startPaused: false, keepReview: false },
+  waiting: { status: true, words: true, bell: false, nudge: true },
+  updates: { automatic: true, skipped: "" },
   editor: { font: "", fontSize: 13, lineHeight: 1.6, ligatures: false, wrap: false, whitespace: false, guides: true, parameterHints: true, typeHints: true, chainHints: true, stickyLines: true, localHistory: true },
   maven: { userSettings: null, localRepository: null, offline: false, updateSnapshots: false, skipTests: false, threads: "", vmOptions: "" },
   gradle: { userHome: null, offline: false, arguments: "", vmOptions: "" },

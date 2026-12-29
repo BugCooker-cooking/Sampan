@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useLayoutEffect } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect } from "react";
 import { CircleAlert, Info } from "./icons";
-import { Splitter, useSize } from "./components/common";
+import { Splitter, toneOf, useSize } from "./components/common";
 import { Dialogs } from "./components/Dialogs";
 import { Editor } from "./components/Editor";
 import { StatusBar, Strip, TitleBar, ToolStrip } from "./components/Frame";
@@ -16,6 +16,8 @@ import { isMac, nameMenu } from "./host/platform";
 import { languageOf, t } from "./i18n";
 import { dismissToast, get, report, set, useStore } from "./state";
 import { onDemand } from "./components/onDemand";
+import { Harmless } from "./waiting/Harmless";
+import { useTurns } from "./waiting/turns";
 
 const Bottom = onDemand(() => import("./components/Bottom").then((m) => ({ default: m.Bottom })));
 const Services = onDemand(() => import("./components/Services"));
@@ -23,6 +25,7 @@ const Commit = onDemand(() => import("./components/Commit").then((m) => ({ defau
 const Maven = onDemand(() => import("./components/Maven").then((m) => ({ default: m.Maven })));
 const Databases = onDemand(() => import("./components/Databases"));
 const Activity = onDemand(() => import("./components/Activity"));
+const AgentCard = onDemand(() => import("./waiting/AgentCard"));
 
 import { WindowControls } from "./components/WindowControls";
 import { compactMode, layout, useCompanion, windowsDesktop } from "./companion";
@@ -85,7 +88,7 @@ function useFocus(): void {
 }
 
 /** A part of the window. They lie apart on the same ground, like islands. */
-function Island({ part, side, className = "", style, children }: { part: string; side?: boolean; className?: string; style?: React.CSSProperties; children: ReactNode }) {
+function Island({ part, side, className = "", style, children }: { part: string; side?: boolean; className?: string; style?: CSSProperties; children: ReactNode }) {
   const isFocused = useStore((s) => s.focused === part);
   const Element = side ? "aside" : "div";
   return <Element className={`island ${className} ${isFocused ? "focused" : ""}`} data-part={part} style={style}>{children}</Element>;
@@ -142,13 +145,16 @@ export function App() {
   useTheme();
   useLook();
   const open = useStore((s) => s.project !== null);
+  const tone = useStore((s) => (s.project ? toneOf(s.project.name) : "var(--accent)"));
   const toasts = useStore((s) => s.toasts);
   const companion = useCompanion(s => s.mode !== "normal");
+  const hasCard = useTurns((s) => s.card !== null);
   return (
-    <div className={`app ${windowsDesktop ? "windows" : inDesktopApp && isMac ? "inset" : ""}`}>
+    <div className={`app ${windowsDesktop ? "windows" : inDesktopApp && isMac ? "inset" : ""}`} style={{ "--tone": tone } as CSSProperties}>
       {windowsDesktop && <WindowControls welcome={!open} />}
       {open ? <Workbench /> : <Welcome />}
       {companion && <Companion />}
+      {hasCard && open && !companion && <Harmless><AgentCard /></Harmless>}
       <Dialogs />
       <Questions />
       <div className="toasts" role="status">

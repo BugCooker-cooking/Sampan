@@ -4,10 +4,10 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
 import { acceptCompletion, closeBrackets, closeBracketsKeymap, closeCompletion, completionKeymap, completionStatus, selectedCompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { java } from "@codemirror/lang-java";
 import { bracketMatching } from "@codemirror/language";
 import { EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, placeholder as hint, tooltips } from "@codemirror/view";
+import { java } from "../editor/javaNames";
 import { completeFrom } from "../editor/java";
 import { floating, highlighting } from "../editor/theme";
 import { call } from "../host/api";

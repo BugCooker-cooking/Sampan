@@ -115,7 +115,7 @@ export function IconButton({ icon: Icon, label, onClick, active, disabled }: {
   );
 }
 
-const ROW = 24;
+const ROW = 26;
 
 /** A list that only creates the rows that can be seen. */
 export function Rows<T>({ items, render, selected = -1, className = "", height = ROW, empty, onEnd, ...rest }: {
@@ -346,13 +346,12 @@ export function Splitter({ vertical, size, reversed, min, max, reset, onChange }
     }} />;
 }
 
+/** The boat of the app icon without its tile, from public/icon.svg. */
 export function Logo({ size = 24 }: { size?: number }) {
-  // A folded sail without an app-icon tile, legible even on a narrow tool rail.
-  return <svg className="logo" aria-hidden="true" width={size} height={size} viewBox="0 0 40 40" fill="currentColor">
-    <circle cx="10" cy="11" r="4.5" fill="var(--i-orange)" />
-    <path d="M7 23 25 3l-5 21z" />
-    <path d="M25 3 32 20l-12 4z" fill="var(--i-teal)" />
-    <path d="m1 23 19 4 18-6-11 13H13z" />
-    <path d="m1 23 19 4-7 7z" fill="var(--i-teal)" />
+  return <svg className="logo" aria-hidden="true" width={size} height={size} viewBox="106 104 820 820" fill="currentColor">
+    <path d="M380.4 274.5C388.1 237.4 395.6 200.3 403.3 163.1C408.9 136.2 431.1 123.3 457.4 131.7C526.4 156.2 584.7 187.4 632.8 224.2C647.5 236.5 642.9 255.5 624.3 259.7C551.6 275.8 478.2 289.3 404.4 300.1C388.3 302.3 377.1 290.5 380.4 274.5Z" />
+    <path className="lit" d="M345 446.4C352.1 412.2 359.1 377.8 366.2 343.5C368.2 333.5 374.5 327.6 384.5 326.2C481.3 312.8 577.3 294.8 672.3 272.4C680.4 270.5 687 272.5 692.9 278.6C723 311 747.1 346.5 765.5 384.5C771.5 398 765.3 410.2 750.9 413.4C624.5 440.6 496.8 460.3 368 472.3C352.2 473.6 341.8 462 345 446.4Z" />
+    <path d="M309.5 618.6C316.7 583.8 323.8 549.1 331 514.3C333.2 503.9 340 497.9 350.5 496.9C490.1 484.7 628.4 463.7 765.4 433.9C777.2 431.3 786.6 436.6 790.3 448.3C804.5 495.1 811.2 545 810.8 597.2C810.1 619.4 797.1 633.8 775 637C634.7 656.8 493.7 667.8 352 670C321.9 670.2 303.5 647.8 309.5 618.6Z" />
+    <path d="M191 755.1C377 800 635.5 793.3 838.8 708.8C861.4 698 882 719.3 870.4 741.4C806.4 848.6 730 898.9 624.5 898.9H338.5C261.9 898.9 201.8 856.1 160.1 793.2C147.3 769.8 165.2 747.7 191 755.1Z" />
   </svg>;
 }

@@ -84,6 +84,8 @@ export default async function test({ app, page, check, file, isMac, mod, openFil
   const marker = (line) => page.locator(".cm-run-gutter .run-marker").nth(line);
 
   await check("marks the tests in a file", async () => {
+    // Only what is near the screen is drawn, and all marks are counted here.
+    await page.setViewportSize({ width: 1360, height: 1200 });
     await app.open();
     await page.locator(".status-bar", { hasText: "个类" }).waitFor();
     await openFile("OrderTest.java");

@@ -57,11 +57,15 @@ const SettingsDialog = dialogView(() => import("./Settings").then(({ SettingsDia
 const FailurePreview = dialogView(() => import("./FailurePreview"));
 const Revise = dialogView(() => import("./Revise"));
 const LocalHistory = dialogView(() => import("./LocalHistory"));
+const Break = dialogView(() => import("../waiting/Break"));
+const UpdateDialog = dialogView(() => import("./Updates").then(({ UpdateDialog }) => ({ default: UpdateDialog })));
 
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog);
   switch (dialog?.kind) {
     case "history": return <LocalHistory path={dialog.path} />;
+    case "break": return <Break />;
+    case "update": return <UpdateDialog />;
     case "search":
       return <SearchEverywhere scope={dialog.scope} pane={dialog.pane} />;
     case "recentFiles":

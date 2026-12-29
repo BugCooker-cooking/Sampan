@@ -22,16 +22,16 @@ In the right-hand Change Tracker, select **Use local DeepSeek Harness** or **Use
 
 With several projects open, choose **Current Project Only** or **Include All Projects** before attaching. Use the project tabs at the top to switch the panel; the numbers count files awaiting review. Switching tabs neither restarts the client nor changes its conversation. Each project keeps its own window, editors and terminals. Other projects’ files, read-only diffs, Run panels and terminals open in their own windows, so commands do not run against the wrong project.
 
-Existing sessions in other windows keep running. Their review marks are independent of the companion. **Restore Window** or stopping this watch ends the temporary tracking of the other projects without clearing their own reviews.
+Existing sessions in other windows keep running. Their review marks are independent of the companion. **Leave Companion** or stopping this watch ends the temporary tracking of the other projects without clearing their own reviews.
 
 - Select the same project folder in the client. The review includes all disk changes since tracking began, including your own and those of other tools. It cannot attribute edits to a particular author.
-- Switch between Changes and Files. Clicking a file or diff expands the IDE; use the client button at the top to return. The bottom of the panel lets you select a main or a saved configuration, run the project or open a terminal.
-- **Back to IDE** releases the client window without ending the watch. **Restore Window** also restores the IDE’s original size and position. Stopping the watch or quitting does not ask the client to quit.
+- Switch between Changes and Files. Clicking a file or diff expands the IDE; use the client button at the top to return. Switching back and forth does not resize the window, and a maximized window stays maximized. The side panel and the IDE window each remember where you put them. On macOS, a window that is too small for the client grows once when you attach it, and shrinks again when you leave the companion. The bottom of the panel lets you select a main or a saved configuration, run the project or open a terminal.
+- **Back to IDE** releases the client window without ending the watch. **Leave Companion** also puts away the companion buttons at the top. In the side panel, **Restore Window** returns to the size and position from before it was docked. Stopping the watch or quitting does not ask the client to quit.
 - Windows checks standard installations under `AppData\Local\Programs` and `Program Files`, plus Microsoft Store ChatGPT. Run both apps as the same non-elevated user. If attaching fails, show the client’s main window, dismiss dialogs and retry, or use the side panel alone.
 
 ## Terminal Companion
 
-Choose **Terminal Companion** in the terminal toolbar or the Change Tracker launcher. Existing terminal processes, scrollback and tabs are preserved. Without a tracking session, the panel opens on Files; choose **Changes → Track Edits Only** to start recording. Click **Back to IDE** or press Alt+F12 (Option+F12 on macOS) to return. Closing the last terminal also restores the workbench.
+Choose **Terminal Companion** in the terminal toolbar or the Change Tracker launcher. The window keeps its size, and it works in system full screen too. Existing terminal processes, scrollback and tabs are preserved. Without a tracking session, the panel opens on Files; choose **Changes → Track Edits Only** to start recording. Click **Back to IDE** or press Alt+F12 (Option+F12 on macOS) to return. Closing the last terminal also restores the workbench.
 
 ## Shortcuts in companion mode
 

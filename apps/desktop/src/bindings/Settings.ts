@@ -7,6 +7,8 @@ import type { MavenSettings } from "./MavenSettings";
 import type { Palettes } from "./Palettes";
 import type { Plugin } from "./Plugin";
 import type { ProjectSettings } from "./ProjectSettings";
+import type { UpdateSettings } from "./UpdateSettings";
+import type { WaitingSettings } from "./WaitingSettings";
 
 export type Settings = { 
 /**
@@ -33,7 +35,7 @@ projects: { [key in string]: ProjectSettings }, disabledPlugins: Array<Plugin>,
  * The keys of actions that do not have their usual ones, by the id of the
  * action: combinations such as `Mod+Shift+F`, with a space between them.
  */
-keymap: { [key in string]: string }, templates: Array<LiveTemplate>, editor: EditorSettings, maven: MavenSettings, gradle: GradleSettings, agents: AgentSettings, 
+keymap: { [key in string]: string }, templates: Array<LiveTemplate>, editor: EditorSettings, maven: MavenSettings, gradle: GradleSettings, agents: AgentSettings, waiting: WaitingSettings, updates: UpdateSettings, 
 /**
  * Only a native user selection may set this, never a project or a supplied RPC path.
  */

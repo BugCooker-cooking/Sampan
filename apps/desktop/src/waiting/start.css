@@ -1,0 +1,28 @@
+.start { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); gap: 24px; width: min(640px, 100% - 44px); margin: auto; padding: 20px 0 clamp(20px, 9cqh, 84px); }
+.start h1 { display: flex; align-items: center; justify-content: center; gap: 14px; min-width: 0; margin-bottom: 4px; color: var(--text); font-size: clamp(18px, 4.6cqw, 28px); font-weight: 680; letter-spacing: -.03em; line-height: 1.3; }
+.composer { --under: 0 22px 44px -26px color-mix(in srgb, var(--accent) 40%, rgb(20 24 42 / 60%)); display: grid; border-radius: 20px; background: var(--dialog); box-shadow: 0 0 0 1px var(--rim), var(--under); cursor: text; }
+/* It has the focus from the start, so that is said quietly. */
+.composer:focus-within { box-shadow: 0 0 0 1px var(--accent-soft), 0 0 0 4px color-mix(in srgb, var(--accent) 9%, transparent), var(--under); }
+.composer textarea { width: 100%; min-height: 66px; max-height: 24cqh; padding: 16px 20px 4px; border: 0; outline: none; background: none; color: var(--text); font: 14.5px/1.6 var(--ui); resize: none; }
+.composer textarea::placeholder { color: var(--faint); }
+.composer footer { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 8px 10px 10px; }
+.composer small { flex: 1; min-width: 0; overflow: hidden; color: var(--faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.composer .segments { flex: none; }
+.composer .segments button { height: 26px; padding: 0 12px; font-size: 12.5px; }
+
+/* The ways into the code, each with a colour to find it by. */
+.start-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.start-actions button { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 3px; min-width: 0; padding: 12px 13px 11px; border-radius: 16px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); color: var(--text); font-size: 12.5px; font-weight: 550; text-align: left; }
+.start-actions button > svg { width: 32px; height: 32px; margin-bottom: 7px; padding: 7.5px; border-radius: 10px; background: color-mix(in srgb, currentColor 13%, transparent); }
+.start-actions button:is(:hover, :focus-visible) { background: var(--raised); box-shadow: 0 0 0 1px var(--accent-soft), 0 10px 22px -14px color-mix(in srgb, var(--accent) 55%, transparent); }
+.start-actions button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.start-actions kbd { padding: 0; background: none; color: var(--faint); font-size: 11.5px; line-height: 16px; }
+
+.start-running { display: grid; gap: 10px; padding: 16px 18px; border-radius: 20px; background: var(--dialog); box-shadow: 0 0 0 1px var(--rim), 0 22px 44px -26px rgb(20 24 42 / 45%); }
+.start-running > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.start-running strong { color: var(--text); font-size: 14px; font-weight: 650; }
+
+@container (max-width: 560px) { .start-actions button { grid-template-columns: auto minmax(0, 1fr); column-gap: 11px; padding: 9px 11px; } .start-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); } .start-actions button > svg { grid-row: span 2; margin: 0; } }
+@container (max-width: 470px) { .start-actions kbd, .composer small { display: none; } .start-actions button { align-items: center; } .start-actions button > svg { grid-row: auto; } .composer footer { justify-content: space-between; } }
+@container (max-height: 480px) { .start { gap: 12px; padding-block: 12px; } .start h1 { margin: 0; font-size: 18px; } .composer textarea { min-height: 38px; padding-top: 10px; } .start-actions button { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 9px; padding: 6px 8px; } .start-actions button > svg { width: 26px; height: 26px; margin: 0; padding: 5.5px; border-radius: 8px; } .start-actions kbd { display: none; } }
+@container (max-height: 260px) { .start h1 { display: none; } }

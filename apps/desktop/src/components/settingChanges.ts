@@ -68,6 +68,14 @@ export const changeGradle = preference(
   (s) => s.gradle, (_, gradle) => ({ gradle }), (gradle) => call("settings.gradle", { gradle }),
 );
 
+export const changeWaiting = preference(
+  (s) => s.waiting, (_, waiting) => ({ waiting }), (waiting) => call("settings.waiting", { waiting }),
+);
+
+export const changeUpdates = preference(
+  (s) => s.updates, (_, updates) => ({ updates }), (updates) => call("settings.updates", { updates }),
+);
+
 const colours = (mode: Mode) => preference(
   (s) => s.palettes[mode],
   (s, palette) => ({ palettes: { ...s.palettes, [mode]: palette } }),

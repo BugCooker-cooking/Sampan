@@ -1,9 +1,9 @@
 // The bars around the editor: title, tool strips and status.
 
-import { type CSSProperties, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BranchPlus, ChevronDown, CircleAlert, Coffee, CommitTool, DatabaseTool, DebugTool, FindTool, Gear, GitTool, GradleTool, GraphTool, HierarchyTool, type Icon, MavenTool, OpenFolder, PluginsTool, ProblemsTool, ProjectTool, RunTool, Search,
-  ActivityTool, EndpointsTool, ServicesTool, Box, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
+  ActivityTool, EndpointsTool, ServicesTool, Box, Pulse, Spinner, StructureTool, TerminalTool, TriangleAlert, X,
 } from "../icons";
 import { openSearch, toggleBottom, toggleLeft, toggleRight } from "../actions";
 import { focusTerminal } from "../consoles";
@@ -22,11 +22,14 @@ import { type MenuItem, report, set, type Tab, useStore } from "../state";
 import { openTool, pluginIds } from "../tools";
 import { chooseProject, closeProject, openProject } from "../sync";
 import { BranchWidget } from "./Branches";
-import { IconButton, Logo, Menu, Monogram, toneOf } from "./common";
+import { IconButton, Logo, Menu, Monogram } from "./common";
 import { Crumbs } from "./Crumbs";
 import { projectName, shortPath } from "./Dialogs";
 import { MapperStatus } from "./MapperTables";
 import { RunWidget } from "./RunWidget";
+import { UpdatePill } from "./UpdatePill";
+import { AgentChip } from "../waiting/AgentChip";
+import { Harmless } from "../waiting/Harmless";
 
 export function TitleBar() {
   const t = useT();
@@ -56,7 +59,7 @@ export function TitleBar() {
     run: () => void openProject(path).catch(report),
   });
   return (
-    <header className="title-bar" data-tauri-drag-region style={{ "--tone": toneOf(name) } as CSSProperties}>
+    <header className="title-bar" data-tauri-drag-region>
       <Logo size={27} />
       <button
         type="button" className={`chooser project ${menu ? "open" : ""}`} title={root}
@@ -86,9 +89,10 @@ export function TitleBar() {
             onClick={() => void connectDesktop(id, watching).catch(report)}><Window /><span>{app}</span></button>}
         <button type="button" className="sc-redock" title={t("companion.compact")} disabled={busy}
           onClick={() => void layout("side")}><PanelRight /><span>{t("companion.compact")}</span></button>
-        <IconButton icon={Window} label={t("companion.restore")} disabled={busy} onClick={() => void layout("normal")} />
+        <IconButton icon={X} label={t("companion.close")} disabled={busy} onClick={() => void layout("normal")} />
       </div>}
       <RunWidget />
+      <UpdatePill />
       <IconButton icon={Gear} label={`${t("title.settings")} ${shortcut("settings")}`} onClick={() => set({ dialog: { kind: "settings" } })} />
       {menu && (
         <Menu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
@@ -128,7 +132,7 @@ function ToolButton({ icon: Icon, label, keys, active, panel, mark, onClick }: {
 }) {
   const isFocused = useStore((s) => active && s.focused === panel);
   return (
-    <button type="button" className={`${active ? "active" : ""} ${isFocused ? "focused" : ""}`} title={`${label} ${keys ? shortcut(keys) : ""}`.trim()} aria-label={label} aria-pressed={active} onClick={onClick}>
+    <button type="button" className={`${active ? "active" : ""} ${isFocused ? "focused" : ""}`} title={`${label} ${keys ? shortcut(keys) : ""}`.trim()} aria-label={label} aria-pressed={active} data-panel={panel} onClick={onClick}>
       <Icon />
       {mark && ("light" in mark ? <i className={`mark ${mark.light}`} /> : <i className={`mark ${mark.tone}`}>{mark.count > 99 ? "99+" : mark.count}</i>)}
     </button>
@@ -263,6 +267,7 @@ export function StatusBar() {
     <footer className="status-bar">
       {tab && !tool && <Crumbs tab={tab} />}
       <span className="space" />
+      <Harmless><AgentChip /></Harmless>
       {isBusy ? <span className="busy"><Spinner className="spin" size={14} /> {t(building ? "problems.building" : "status.loading")}</span>
         : <span className={tab ? "counts quiet" : "counts"} title={t("status.ready", { files: project.files, types: project.types })}>{t("status.ready", { files: project.files, types: project.types })}</span>}
       {errors > 0 && <button type="button" className="bad" onClick={() => set({ bottom: "problems" })}><CircleAlert size={14} /> {errors}</button>}
@@ -272,7 +277,7 @@ export function StatusBar() {
       {tab && !tab.table && <span className="place">{t("status.line", cursor)}</span>}
       {tab && !tab.libraryType && !tab.table && <Format tab={tab} />}
       <button type="button" className={project.jdk ? "" : "bad"} title={project.jdk?.home} onClick={() => set({ dialog: { kind: "settings", section: "jdk" } })}><Coffee size={14} /> {project.jdk ? `JDK ${project.jdk.version}` : t("status.noJdk")}</button>
-      {memory > 0 && <span className="memory" title={t("status.memoryHint")}><ActivityTool size={14} />{t("status.memory", { size: megabytes(memory) })}</span>}
+      {memory > 0 && <span className="memory" title={t("status.memoryHint")}><Pulse size={14} />{t("status.memory", { size: megabytes(memory) })}</span>}
     </footer>
   );
 }

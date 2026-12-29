@@ -5,7 +5,7 @@ import {
 } from "../activity";
 import { type DesktopApp, chooseDesktop, chooseProjects, connectDesktop, desktopClients, layout, useCompanion, useCustomApp, windowsDesktop } from "../companion";
 import { terminalCompanion } from "../consoles";
-import { PanelRight, Plus, Window, TerminalTool } from "../icons";
+import { PanelRight, Plus, Prompt, SplitRight, Window } from "../icons";
 import { build } from "../running";
 import { showReviewImpact } from "../hierarchy";
 import { call } from "../host/api";
@@ -17,7 +17,7 @@ import { baseName, folderOf, relativePath } from "../host/platform";
 import { t, useT } from "../i18n";
 import {
   ArrowUpRight, Check, ChevronRight, Circle, CircleCheck, CircleDot, Console, DiffFile, EditFile, Eye, EyeOff, Filter, History,
-  Copy, Hammer, HierarchyTool, type Icon, Info, Locate, Send, Sparkles, Spinner, Stop, Trash, X,
+  Copy, Hammer, type Icon, Info, Locate, Relations, Send, Sparkles, Spinner, Stop, Trash, X,
 } from "../icons";
 import { get, projectId, report, set, toast, useStore } from "../state";
 import { Empty, FileIcon, IconButton, Rows } from "./common";
@@ -25,9 +25,11 @@ import { Hide } from "./Hide";
 import { Segments } from "./Modal";
 import { PanelHeader } from "./PanelHeader";
 import { ReviewAll } from "./ReviewActions";
+import { AgentLine } from "../waiting/AgentCard";
+import { Harmless } from "../waiting/Harmless";
 import "./Activity.css";
 
-const starts: [ActivityKind, Icon][] = [["codex", Sparkles], ["claude", Sparkles], ["shell", Console], ["watch", Eye]];
+const starts: [ActivityKind, Icon, string][] = [["codex", Sparkles, "ic-blue"], ["claude", Sparkles, "ic-orange"], ["shell", Prompt, "ic-grey"], ["watch", Eye, "ic-teal"]];
 
 async function accompany(app?: DesktopApp) {
   const project = projectId();
@@ -73,19 +75,19 @@ function Launcher() {
       <Segments label={t("activity.permissions")} value={projectEdits ? "edit" : "inherit"}
         choices={[["edit", t("activity.editProject")], ["inherit", t("activity.inherit")]]}
         onChange={(mode) => useActivity.setState({ projectEdits: mode === "edit" })} />
-      {starts.map(([kind, Icon]) => {
+      {starts.map(([kind, Icon, tone]) => {
         const path = kind === "codex" || kind === "claude" ? programs?.[kind] : undefined;
         const source = kind === "codex" || kind === "claude" ? t(pins[kind] ? "activity.pinned" : "activity.path") : "";
         const hint = projectEdits && (kind === "codex" || kind === "claude") ? t(`activity.edit.${kind}`) : t(`activity.hint.${kind}`);
         return <button key={kind} type="button" data-launch={kind} title={path ? `${source} · ${path}` : undefined}
           onClick={() => path === null ? settings() : void startActivity(kind)}>
-          <Icon className={kind === "claude" ? "tone-orange" : "tone-accent"} size={18} />
+          <Icon className={tone} />
           <span>{t(`activity.${kind}`)}<small>{path === null ? t("activity.chooseProgram") : hint}</small>{path && <small className="program-source">{source}</small>}</span>
           <ChevronRight />
         </button>;
       })}
       <button type="button" onClick={() => void terminalCompanion().catch(report)}>
-        <TerminalTool size={18} className="tone-accent" />
+        <SplitRight className="ic-purple" />
         <span>{t("companion.terminal")}<small>{t("companion.terminalHelp")}</small></span>
         <ChevronRight />
       </button>
@@ -194,7 +196,7 @@ function Files({ state }: { state: Activity }) {
         {files.length > 0 && <Counts added={sum("added")} removed={sum("removed")} />}
         <div className="tools">
           {files.length > 0 && <IconButton icon={Hammer} label={t("actions.build")} disabled={building} onClick={() => void build().catch(report)} />}
-          {files.some((f) => f.path.endsWith(".java") && f.kind !== "deleted") && <IconButton icon={HierarchyTool} label={t("review.analyze")} onClick={() => void showReviewImpact().catch(report)} />}
+          {files.some((f) => f.path.endsWith(".java") && f.kind !== "deleted") && <IconButton icon={Relations} label={t("review.analyze")} onClick={() => void showReviewImpact().catch(report)} />}
           {hasReport && <IconButton icon={Copy} label={t("review.diagnostics")} onClick={() => void previewFailures().catch(report)} />}
           <IconButton icon={Filter} active={unseen} label={t("activity.onlyUnseen", { count: todo.length })} onClick={() => filter(!unseen)} />
         </div>
@@ -211,7 +213,7 @@ function Files({ state }: { state: Activity }) {
             <div key={path} className={`row activity-file ${active === path ? "selected" : ""} ${checked ? "seen" : ""}`} style={style}>
               <button type="button" className="activity-review" title={`${t(`activity.${kind}`)} · ${relativePath(root, path)}`}
                 onClick={() => void reviewNext(path, 0).catch(report)}>
-                <FileIcon name={path} />
+                <FileIcon name={path} kind={path.endsWith(".java") ? "class" : null} />
                 <span className="activity-filename">
                   <span className={`mark-${kind}`}>{name}</span>
                   <small>{relativePath(root, folderOf(path)) || "."}</small>
@@ -246,6 +248,7 @@ export default function ChangeTracker() {
         <Hide side="right" />
       </PanelHeader>
       {!current ? <Launcher /> : <>
+        {current.running && current.terminal !== null && <Harmless><AgentLine terminal={current.terminal} /></Harmless>}
         <Agent key={current.session} state={current} />
         {current.kind === "watch" && current.running && mode === "normal" && <div className="sc-modes">
           {desktopClients.map(app => <button type="button" key={app} className="sc-dock" disabled={busy || pending}

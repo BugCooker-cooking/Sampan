@@ -1,47 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Sampan">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Sampan">
+  <!-- The sail is made of three planks: 三板, "three planks", is how sampan was first written.
+       e2e/icon.mjs makes the icons of both platforms from the parts that have a name. -->
   <defs>
-    <path id="tile" d="M79 0H177C205 0 217 3 229 11Q245 22 251 40C255 52 256 60 256 79V177C256 205 253 217 245 229Q234 245 216 251C204 255 196 256 177 256H79C51 256 39 253 27 245Q11 234 5 216C1 204 0 196 0 177V79C0 51 3 39 11 27Q22 11 40 5C52 1 60 0 79 0Z"/>
+    <path id="tile" d="M366.9 0L657.1 0C762.8 0 815.6 0 863.2 15.7L872.4 18C934.5 40.6 983.4 89.5 1006 151.6C1024 208.4 1024 261.2 1024 366.9L1024 657.1C1024 762.8 1024 815.6 1008.3 863.2L1006 872.4C983.4 934.5 934.5 983.4 872.4 1006C815.6 1024 762.8 1024 657.1 1024L366.9 1024C261.2 1024 208.4 1024 160.8 1008.3L151.6 1006C89.5 983.4 40.6 934.5 18 872.4C0 815.6 0 762.8 0 657.1L0 366.9C0 261.2 0 208.4 15.7 160.8L18 151.6C40.6 89.5 89.5 40.6 151.6 18C208.4 0 261.2 0 366.9 0Z"/>
+    <path id="head" d="M380.4 274.5C388.1 237.4 395.6 200.3 403.3 163.1C408.9 136.2 431.1 123.3 457.4 131.7C526.4 156.2 584.7 187.4 632.8 224.2C647.5 236.5 642.9 255.5 624.3 259.7C551.6 275.8 478.2 289.3 404.4 300.1C388.3 302.3 377.1 290.5 380.4 274.5Z"/>
+    <path id="middle" d="M345 446.4C352.1 412.2 359.1 377.8 366.2 343.5C368.2 333.5 374.5 327.6 384.5 326.2C481.3 312.8 577.3 294.8 672.3 272.4C680.4 270.5 687 272.5 692.9 278.6C723 311 747.1 346.5 765.5 384.5C771.5 398 765.3 410.2 750.9 413.4C624.5 440.6 496.8 460.3 368 472.3C352.2 473.6 341.8 462 345 446.4Z"/>
+    <path id="foot" d="M309.5 618.6C316.7 583.8 323.8 549.1 331 514.3C333.2 503.9 340 497.9 350.5 496.9C490.1 484.7 628.4 463.7 765.4 433.9C777.2 431.3 786.6 436.6 790.3 448.3C804.5 495.1 811.2 545 810.8 597.2C810.1 619.4 797.1 633.8 775 637C634.7 656.8 493.7 667.8 352 670C321.9 670.2 303.5 647.8 309.5 618.6Z"/>
+    <path id="hull" d="M191 755.1C377 800 635.5 793.3 838.8 708.8C861.4 698 882 719.3 870.4 741.4C806.4 848.6 730 898.9 624.5 898.9H338.5C261.9 898.9 201.8 856.1 160.1 793.2C147.3 769.8 165.2 747.7 191 755.1Z"/>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#2cc4ff"/><stop offset=".5" stop-color="#1d82fb"/><stop offset="1" stop-color="#1638ec"/></linearGradient>
+    <linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="0" y1="110" x2="0" y2="910"><stop stop-color="#fff"/><stop offset=".6" stop-color="#eef4ff"/><stop offset="1" stop-color="#d5e2ff"/></linearGradient>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffc21a"/><stop offset="1" stop-color="#ff7a0a"/></linearGradient>
+    <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#7deaff"/><stop offset=".3" stop-color="#4fbcff" stop-opacity=".25"/><stop offset=".7" stop-color="#4a7dff" stop-opacity=".25"/><stop offset="1" stop-color="#5f7cff"/></linearGradient>
+    <linearGradient id="shine" x2="0" y2="1"><stop stop-color="#fff3a0"/><stop offset=".5" stop-color="#ffd75e" stop-opacity=".25"/><stop offset="1" stop-color="#ffc64d"/></linearGradient>
     <clipPath id="frame"><use href="#tile"/></clipPath>
-    <linearGradient id="sky" x1=".02" y1=".8" x2=".9" y2="0">
-      <stop stop-color="#0299ce"/><stop offset=".45" stop-color="#0756ab"/><stop offset="1" stop-color="#071943"/>
-    </linearGradient>
-    <radialGradient id="haze" cx=".225" cy=".31" r=".63">
-      <stop stop-color="#59ecff" stop-opacity=".55"/><stop offset=".68" stop-color="#2598fb" stop-opacity=".12"/><stop offset="1" stop-color="#1637ab" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="sun" x2=".32" y2="1">
-      <stop stop-color="#ffde83"/><stop offset=".56" stop-color="#ffaf47"/><stop offset="1" stop-color="#ff7a2e"/>
-    </linearGradient>
-    <linearGradient id="paper" x1=".2" y1=".2" x2=".4" y2="1">
-      <stop stop-color="#fff"/><stop offset=".55" stop-color="#f3fcff"/><stop offset="1" stop-color="#a6e8ff"/>
-    </linearGradient>
-    <linearGradient id="fold" x1=".24" y1="0" x2=".68" y2="1">
-      <stop stop-color="#96fcff"/><stop offset=".52" stop-color="#16cced"/><stop offset="1" stop-color="#0281d6"/>
-    </linearGradient>
-    <linearGradient id="sea" x1="0" y1="0" x2="1" y2=".5">
-      <stop stop-color="#0b60c5"/><stop offset=".5" stop-color="#083480"/><stop offset="1" stop-color="#101e4c"/>
-    </linearGradient>
-    <linearGradient id="crest" x1="0" y1=".7" x2="1" y2=".4">
-      <stop stop-color="#094aa4"/><stop offset=".56" stop-color="#009de3"/><stop offset="1" stop-color="#31e8e3"/>
-    </linearGradient>
-    <linearGradient id="rim" x2=".15" y2="1">
-      <stop stop-color="#fff" stop-opacity=".46"/><stop offset="1" stop-color="#6ae8ff" stop-opacity="0"/>
-    </linearGradient>
+    <clipPath id="plank"><use href="#middle"/></clipPath>
+    <filter id="glow" filterUnits="userSpaceOnUse" x="-60" y="-60" width="1144" height="1144"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="shade" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><feDropShadow dx="0" dy="12" stdDeviation="15" flood-color="#0820a8" flood-opacity=".46"/></filter>
   </defs>
   <g clip-path="url(#frame)">
-    <path fill="url(#sky)" d="M0 0h256v256H0z"/>
-    <path fill="url(#haze)" d="M0 0h256v256H0z"/>
-    <circle cx="65" cy="66" r="27" fill="url(#sun)"/>
-    <path fill="url(#sea)" d="M0 158C58 182 128 182 256 107V256H0Z"/>
-    <path fill="url(#crest)" d="M-5 190C85 242 192 156 263 146V256H-5Z"/>
-    <path fill="url(#sea)" d="M0 213C99 250 181 172 256 180V256H0Z"/>
-    <path fill="#042971" fill-opacity=".56" d="M37 143L114 170 218 138 172 182Q168 186 160 187L83 199Z"/>
-    <path fill="url(#fold)" d="M155 33L189 116Q190 118 187 119L134 134Z"/>
-    <path fill="url(#paper)" d="M151 32Q156 27 156 35L136 134 68 125Q65 124 68 121Z"/>
-    <path fill="#fff" d="M154 32L72 125 68 125Q65 124 68 121L151 32Q154 29 154 32Z"/>
-    <path fill="url(#fold)" d="M24 124L135 151 92 190Q86 191 81 185L21 128Q17 123 24 124Z"/>
-    <path fill="#cfffff" d="M21 128Q17 123 24 124L134 151 132 153 21 126Z"/>
-    <path fill="url(#paper)" d="M231 107Q238 105 233 111L180 174Q176 179 168 180L89 190 126 148Z"/>
-    <path fill="#fff" d="M126 148L232 107 129 152 89 190Z"/>
-    <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
+    <use href="#tile" fill="url(#sky)"/>
+    <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="22" filter="url(#glow)"/>
+    <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="6"/>
+    <g filter="url(#shade)">
+      <g fill="url(#paper)"><use href="#head"/><use href="#foot"/><use href="#hull"/></g>
+      <use href="#middle" fill="url(#sun)"/>
+    </g>
+    <use href="#middle" fill="none" stroke="url(#shine)" stroke-width="7" clip-path="url(#plank)"/>
   </g>
 </svg>

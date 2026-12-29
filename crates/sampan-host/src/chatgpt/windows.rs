@@ -621,10 +621,22 @@ mod tests {
         // An invisible host with a sibling standing in for the WebView. No
         // installed app is launched and no user window is enumerated.
         unsafe {
-            let create = |style, parent| CreateWindowExW(
-                0, windows_sys::w!("STATIC"), null_mut(), style, 0, 0, 1420, 820,
-                parent, null_mut(), null_mut(), std::ptr::null(),
-            );
+            let create = |style, parent| {
+                CreateWindowExW(
+                    0,
+                    windows_sys::w!("STATIC"),
+                    null_mut(),
+                    style,
+                    0,
+                    0,
+                    1420,
+                    820,
+                    parent,
+                    null_mut(),
+                    null_mut(),
+                    std::ptr::null(),
+                )
+            };
             let host = create(WS_OVERLAPPEDWINDOW, null_mut());
             let webview = create(WS_CHILD, host);
             let client = create(WS_CHILD, host);

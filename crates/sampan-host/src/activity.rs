@@ -107,6 +107,8 @@ pub struct Activity {
     location: Option<ActivityLocation>,
     progress: Vec<ActivityProgress>,
     shared: Option<SharedLocation>,
+    /// The CLI was started with the first message of the user.
+    prompted: bool,
 }
 
 struct Session {
@@ -197,7 +199,9 @@ impl Project {
         self: &Arc<Self>,
         kind: ActivityKind,
         project_edits: bool,
+        prompt: Option<&str>,
     ) -> Result<Activity> {
+        let prompt = launch::prompt(kind, prompt)?;
         let mut book = self.activity.0.lock();
         if book.closed
             || self
@@ -219,11 +223,14 @@ impl Project {
         book.next += 1;
         let session = book.next;
         let texts = Snapshot::start(&self.root);
+        // Without a safe way to hand it over, the caller offers it for pasting.
+        let prompt = prompt.filter(|_| program.as_deref().is_some_and(launch::takes_prompt));
+        let prompted = prompt.is_some();
         let (terminal, bridge) = if kind == ActivityKind::Watch {
             (None, None)
         } else {
             let bridge = bridge::Bridge::start(self, session)?;
-            let command = launch::command(self, kind, program, &bridge, project_edits);
+            let command = launch::command(self, kind, program, &bridge, project_edits, prompt);
             let id = self.shared.terminals.open(self, &self.root, 100, 20, command)?;
             (Some(id), Some(bridge))
         };
@@ -239,6 +246,7 @@ impl Project {
             location: None,
             progress: Vec::new(),
             shared: None,
+            prompted,
         };
         let mut tracking = Session {
             state: state.clone(),

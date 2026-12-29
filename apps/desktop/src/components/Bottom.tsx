@@ -122,7 +122,7 @@ export function Terminals({ expanded = false }: { expanded?: boolean }) {
       onPasteCapture={resumeTerminalInput} onCompositionStartCapture={resumeTerminalInput}
       onKeyDownCapture={(e) => { resumeTerminalInput(); tools.onKeyDownCapture(e); }}>
       <header className="panel-header">
-        <h2><Console size={16} />{t("panel.terminal")}</h2>
+        <h2>{t("panel.terminal")}</h2>
         <Subtabs active={active}>
           {terminals.map((x) => (
             <div key={x.id} className={`subtab ${x.id === active ? "active" : ""}`} data-running={x.exit === undefined} title={t("terminal.cycle") + "  Ctrl+Tab"}

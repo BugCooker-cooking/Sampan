@@ -56,7 +56,8 @@ export default async function edit({ app, page, check, file, isMac, mod, openFil
     await page.keyboard.press("Enter");
     await page.keyboard.type("order.getIte");
     const first = page.locator(".cm-tooltip-autocomplete li").first();
-    await first.waitFor();
+    // The list may open at "order." and only then follow what is typed.
+    await first.filter({ hasText: "getItems()" }).waitFor();
     assert.match(await first.innerText(), /getItems\(\)[\s\S]*List<Item>/);
   });
 

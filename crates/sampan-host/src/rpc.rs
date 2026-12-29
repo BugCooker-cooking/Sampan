@@ -16,6 +16,7 @@ use crate::run::{GradleRequest, MavenRequest};
 use crate::search::{self, SearchScope, TextQuery};
 use crate::settings::{
     AgentSettings, EditorSettings, GradleSettings, MavenSettings, ProjectSettings, ProjectTools, Settings,
+    UpdateSettings, WaitingSettings,
 };
 use crate::testing::pair::NewTest;
 use crate::testing::{Again, TestRequest};
@@ -46,6 +47,8 @@ pub const METHODS: &[&str] = &[
     "settings.palette",
     "settings.plugin",
     "settings.agents",
+    "settings.waiting",
+    "settings.updates",
     "settings.editor",
     "settings.keymap",
     "settings.templates",
@@ -522,6 +525,17 @@ impl Host {
                     crate::activity::clear_archives(&shared.dirs.data)?;
                 }
                 reply(settings)
+            }
+            "settings.waiting" => {
+                let waiting = field::<WaitingSettings>(params, "waiting")?;
+                reply(self.change_settings(|s| s.waiting = waiting)?)
+            }
+            "settings.updates" => {
+                let updates = field::<UpdateSettings>(params, "updates")?;
+                if updates.skipped.len() > 64 {
+                    return Err(HostError::invalid("invalid version"));
+                }
+                reply(self.change_settings(|s| s.updates = updates)?)
             }
             "java.templates" => reply(crate::complete::templates::built_in()),
             "settings.templates" => {
@@ -1160,6 +1174,7 @@ impl Host {
             "activity.start" => reply(project()?.start_activity(
                 field(params, "kind")?,
                 field::<Option<bool>>(params, "projectEdits")?.unwrap_or(false),
+                field::<Option<String>>(params, "prompt")?.as_deref(),
             )?),
             "activity.status" => {
                 let project = project()?;

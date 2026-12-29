@@ -1,0 +1,95 @@
+name: Release
+
+# A tag such as v0.0.2 builds both installers and puts them into a draft on the
+# releases page. Until you publish the draft, nobody sees it, and no copy of
+# Sampan updates itself. docs/releasing.md has the whole way.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# This holds the key that installed copies trust, so it only uses actions by
+# GitHub, and takes nothing from the caches of other runs.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/release.mjs check "$GITHUB_REF_NAME"
+        env:
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && 'yes' || '' }}
+
+  build:
+    needs: check
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            bundles: app,dmg
+          - os: windows-latest
+            bundles: nsis
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # rust-toolchain.toml names the version.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: npx --yes pnpm@11.9.0 install --frozen-lockfile
+      - run: node scripts/notices.mjs target/release/THIRD-PARTY-NOTICES.txt
+      - name: Build and sign
+        run: |
+          # An empty certificate would be an error, so there is none at all.
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          npx --yes pnpm@11.9.0 tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.app.tar.gz*
+            target/release/bundle/nsis/*-setup.exe*
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+      - run: node scripts/release.mjs collect builds release
+        env:
+          IS_NOTARIZED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Sampan ${GITHUB_REF_NAME#v}" --notes-file release/page.md release/assets/*
+        env:
+          GH_TOKEN: ${{ github.token }}

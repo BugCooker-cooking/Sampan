@@ -16,6 +16,8 @@ const relations: Relation[] = ["extends", "implements", "uses", "calls"];
 const nodeKey = (n: ClassNode) => n.path + "#" + n.qualified;
 const describe = (node: ClassNode) => node.qualified.slice(node.package ? node.package.length + 1 : 0);
 const types: Record<string, string> = { interface: "I", class: "C", enum: "E", annotation: "@", record: "R" };
+/** The height at the bottom that belongs to the list of relations. */
+const LEGEND = 50;
 const origin = { x: 0, y: 0 };
 
 export default function ClassGraph() {
@@ -92,7 +94,8 @@ function Explorer({ graph, busy, reload }: { graph: Graph; busy: boolean; reload
   const slice = useMemo(() => neighborhood(eligible, edges, focus, depth), [eligible, edges, depth, focus]);
   const map = useMemo(() => layout(graph, slice), [graph, slice]);
   const fit = () => { setZoom(1); setPan(origin); };
-  const scale = Math.min(1.35, size.width / map.width, size.height / map.height) * zoom;
+  const middle = { x: size.width / 2, y: (size.height - LEGEND) / 2 };
+  const scale = Math.min(1.35, size.width / map.width, (size.height - LEGEND) / map.height) * zoom;
   const select = (id: number, center = false) => {
     const node = graph.nodes[id];
     if (!node) return;
@@ -174,7 +177,7 @@ function Explorer({ graph, busy, reload }: { graph: Graph; busy: boolean; reload
         <svg ref={canvas} className="class-map" aria-label={t("graph.title")}
           onWheel={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
-            magnify(Math.exp(-e.deltaY * 0.0018), e.clientX - box.x - size.width / 2, e.clientY - box.y - size.height / 2);
+            magnify(Math.exp(-e.deltaY * 0.0018), e.clientX - box.x - middle.x, e.clientY - box.y - middle.y);
           }}
           onPointerDown={(e) => {
             if (e.button !== 0 || (e.target as Element).closest(".class-node")) return;
@@ -189,7 +192,7 @@ function Explorer({ graph, busy, reload }: { graph: Graph; busy: boolean; reload
           onLostPointerCapture={() => { drag.current = null; }}>
           <defs>{relations.map((kind) => <marker key={kind} id={`arrow-${kind}`} className={`relation-${kind}`} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse">
             <path d="M0 0 L7 3.5 L0 7 L1.8 3.5Z" fill="currentColor" /></marker>)}</defs>
-          <g transform={`translate(${size.width / 2 + pan.x},${size.height / 2 + pan.y}) scale(${scale})`}>
+          <g transform={`translate(${middle.x + pan.x},${middle.y + pan.y}) scale(${scale})`}>
             {slice.connections.map(({ from, to, kinds }) => {
               const a = map.points.get(from)!;
               const b = map.points.get(to)!;

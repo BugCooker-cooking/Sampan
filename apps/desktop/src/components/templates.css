@@ -1,8 +1,8 @@
-.templates { display: grid; grid-template-columns: clamp(92px, 25%, 152px) minmax(0,1fr); min-height: 285px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 12px; }
+.templates { display: grid; grid-template-columns: clamp(92px, 25%, 152px) minmax(0,1fr); min-height: 285px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; font-size: 12px; }
 .templates-left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--panel); }
 .templates-left > .tools { padding: 2px 5px; border-bottom: 1px solid var(--border); }
 .template-list { overflow: auto; height: 0; flex: 1; padding: 4px; }
-.template-list button { display: flex; align-items: center; gap: 5px; width: 100%; padding: 5px 8px; border-radius: 5px; }
+.template-list button { display: flex; align-items: center; gap: 5px; width: 100%; padding: 5px 9px; border-radius: 8px; }
 .template-list button:hover { background: var(--over); }
 .template-list button[aria-selected=true] { background: var(--selected); }
 .template-list code { overflow: hidden; text-overflow: ellipsis; }

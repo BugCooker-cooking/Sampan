@@ -1,0 +1,16 @@
+/* It opens while one breathes in, and closes while one breathes out. */
+.breath { display: grid; width: 220px; margin: 14px auto 18px; aspect-ratio: 1; place-items: center; }
+.breath > * { grid-area: 1 / 1; }
+.breath i { width: 100%; height: 100%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent) 70%, color-mix(in srgb, var(--accent) 7%, transparent)); transform: scale(.56); transition: transform 6s cubic-bezier(.4, 0, .5, 1); }
+.breath i + i { width: 72%; height: 72%; background: linear-gradient(165deg, color-mix(in srgb, var(--accent-fill) 80%, #fff), var(--accent-fill)); box-shadow: inset 0 1px 0 rgb(255 255 255 / 28%), 0 16px 34px -18px var(--accent-fill); }
+.breath:is([data-phase="in"], [data-phase="hold"]) i { transform: none; transition-duration: 4s; }
+.breath p { position: relative; z-index: 1; color: var(--on-accent); font-size: 17px; font-weight: 650; text-align: center; }
+.breath small { position: absolute; top: 100%; left: 50%; font-size: 11.5px; font-weight: 500; white-space: nowrap; transform: translateX(-50%); }
+.break-words { min-height: 40px; text-align: center; }
+.break-words .agent-words { font-size: 13.5px; }
+.break-agent { flex: 1; min-width: 0; font-size: 12.5px; }
+.break-agent > span { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.break-agent > .done { color: var(--good); font-weight: 550; }
+.break-agent b { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
+@media (max-height: 560px) { .breath { width: 150px; margin-block: 4px 8px; } }
+@media (prefers-reduced-motion: reduce) { .breath i { transform: scale(.8); transition: none; } .breath:is([data-phase="in"], [data-phase="hold"]) i { transform: scale(.8); } }

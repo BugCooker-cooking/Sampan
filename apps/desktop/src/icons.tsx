@@ -1,6 +1,9 @@
-// Every picture in the interface, drawn for it: one grid, one weight of line,
-// and at most two colours in each. Shapes that stand for a thing have a faint
-// body of their own colour; those that stand for something to do are only lines.
+// Every picture in the interface, drawn for it. A thing is made of two planes of
+// one colour, a light one and a dark one, like the folded sail of the logo, and
+// has no outline. What stands for something to do is made of lines.
+//
+// Files are square tiles with their mark on them. So are types, while what
+// belongs to a type is round: one can tell them apart before reading the letter.
 //
 // The grid has 16 units, that of the tool windows 20. Straight lines run
 // through the middle of a pixel, at a half, so that they are sharp.
@@ -22,12 +25,18 @@ type Tone = "blue" | "green" | "orange" | "red" | "purple" | "yellow" | "teal" |
 
 interface Shape {
   d: string;
-  look: "line" | "soft" | "solid" | "dashed";
+  look: "line" | "bold" | "soft" | "solid" | "dashed" | "plane" | "full";
   tone?: Tone;
 }
 
 /** Only a line. */
 const line = (d: string, tone?: Tone): Shape => ({ d, look: "line", tone });
+/** A stronger one, for a mark on a plane. */
+const bold = (d: string, tone?: Tone): Shape => ({ d, look: "bold", tone });
+/** The light side of a thing. */
+const plane = (d: string, tone?: Tone): Shape => ({ d, look: "plane", tone });
+/** Its dark side. */
+const full = (d: string, tone?: Tone): Shape => ({ d, look: "full", tone });
 /** A line around a faint body. */
 const soft = (d: string, tone?: Tone): Shape => ({ d, look: "soft", tone });
 /** A broken line around a faint body, for what is not complete by itself. */
@@ -39,6 +48,9 @@ const ring = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 
 const box = (x: number, y: number, w: number, h: number, r: number) =>
   `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}z`;
 const dot = (x: number, y: number, r = 0.35, tone?: Tone) => solid(ring(x, y, r), tone);
+/** What files and types are drawn on, and the same with a corner cut out for a second mark. */
+const tile = box(1.5, 1.5, 13, 13, 3.900);
+const cut = "M5.400 1.500h5.200a3.900 3.900 0 0 1 3.900 3.900v3.520A4.100 4.100 0 0 0 8.920 14.500H5.400a3.900 3.900 0 0 1-3.900-3.900V5.400a3.900 3.900 0 0 1 3.900-3.900z";
 
 function draw(grid: number, shapes: Shape[], tone?: Tone): Icon {
   const look = `ic${grid === 20 ? " ic-tool" : ""}${tone ? ` ic-${tone}` : ""}`;
@@ -58,10 +70,13 @@ const icon = (...shapes: Shape[]) => draw(16, shapes);
 const toned = (tone: Tone, ...shapes: Shape[]) => draw(16, shapes, tone);
 const tool = (...shapes: Shape[]) => draw(20, shapes);
 
+/** What an agent has changed: more here, less there. */
 export const ActivityTool = tool(
-  line("M2 11h3.4l2.3-6.6 3.1 11.2 2.1-5.9h4.9"),
-  solid("M14.7 2.3l.7 1.8 1.7.6-1.7.6-.7 1.8-.6-1.8-1.8-.6 1.8-.6Z"),
+  plane("M5.700 1.900h5.400c.7 0 1.350.3 1.850.75l1.450 1.450c.5.500.750 1.150.750 1.850v3.200a5.400 5.400 0 0 0-3.900 8.850H5.700A2.700 2.700 0 0 1 3 15.300V4.600a2.700 2.700 0 0 1 2.700-2.700z"),
+  line("M6.200 7.300h4.600M8.500 5v4.600M6.200 13h2.300"),
+  full("M15.300 10.500c.350 2.250 1.350 3.250 3.600 3.600-2.250.350-3.250 1.350-3.600 3.600-.350-2.250-1.350-3.250-3.600-3.600 2.250-.350 3.250-1.350 3.600-3.600z"),
 );
+export const Pulse = icon(line("M1.500 8.500h2.700l1.900-5 2.600 9 1.900-5.500 1 1.500h2.900"));
 
 // ---- arrows and signs --------------------------------------------------------
 
@@ -94,23 +109,23 @@ export const Grip = icon(dot(6, 4), dot(10, 4), dot(6, 8), dot(10, 8), dot(6, 12
 
 // ---- states ------------------------------------------------------------------
 
-const disc = ring(8, 8, 5.800);
-export const Circle = icon(line(disc));
-export const CircleCheck = icon(soft(disc), line("m5.400 8.300 1.800 1.800 3.400-3.800"));
-export const CircleX = icon(soft(disc), line("m6 6 4 4M10 6l-4 4"));
-export const CircleMinus = icon(soft(disc), line("M5.500 8h5"));
-export const CircleSlash = icon(soft(disc), line("m4.100 11.900 7.800-7.800"));
-export const CircleDot = icon(soft(disc), dot(8, 8, 1.600));
-export const CirclePause = icon(soft(disc), line("M6.500 6v4M9.500 6v4"));
-export const CircleAlert = icon(soft(disc), line("M8 4.900v3.700"), dot(8, 11));
-export const CircleHelp = icon(soft(disc), line("M6.300 6.400a1.750 1.750 0 1 1 2.500 1.550c-.5.250-.8.600-.8 1.150"), dot(8, 11.300));
-export const Info = icon(soft(disc), line("M8 7.500v3.600"), dot(8, 5));
-export const TriangleAlert = icon(soft("M8.900 2.700l5 8.900a1 1 0 0 1-.9 1.500H3a1 1 0 0 1-.9-1.500l5-8.900a1 1 0 0 1 1.800 0z"), line("M8 6v3"), dot(8, 11.100));
-export const OctagonX = icon(soft("M5.700 2.500h4.600l3.200 3.200v4.600l-3.200 3.200H5.700l-3.200-3.200V5.700z"), line("m6.200 6.200 3.600 3.600M9.800 6.200l-3.600 3.600"));
+const disc = ring(8, 8, 6.400);
+export const Circle = icon(line(ring(8, 8, 5.800)));
+export const CircleCheck = icon(plane(disc), bold("m5.300 8.300 1.900 1.900 3.500-4"));
+export const CircleX = icon(plane(disc), bold("m6 6 4 4M10 6l-4 4"));
+export const CircleMinus = icon(plane(disc), bold("M5.300 8h5.400"));
+export const CircleSlash = icon(plane(disc), bold("m4.600 11.400 6.800-6.800"));
+export const CircleDot = icon(plane(disc), full(ring(8, 8, 2.700)));
+export const CirclePause = icon(plane(disc), bold("M6.400 5.900v4.200M9.600 5.900v4.200"));
+export const CircleAlert = icon(plane(disc), bold("M8 4.700v3.700"), full(ring(8, 11, 0.950)));
+export const CircleHelp = icon(plane(disc), bold("M6.200 6.300a1.800 1.800 0 1 1 2.600 1.600c-.5.250-.8.600-.8 1.100"), full(ring(8, 11.300, 0.950)));
+export const Info = icon(plane(disc), bold("M8 7.500v3.600"), full(ring(8, 5, 0.950)));
+export const TriangleAlert = icon(plane("M6.350 2.900a1.900 1.900 0 0 1 3.300 0l4.600 8a1.900 1.900 0 0 1-1.650 2.850H3.400a1.900 1.900 0 0 1-1.650-2.850z"), bold("M8 5.700v2.900"), full(ring(8, 11, 0.950)));
+export const OctagonX = icon(plane("M6 1.600h4c.5 0 .9.200 1.250.500l2.650 2.650c.300.350.5.750.5 1.250v4c0 .5-.2.900-.5 1.250l-2.650 2.650c-.350.300-.750.5-1.250.5H6c-.5 0-.9-.2-1.250-.5L2.100 11.250C1.800 10.900 1.600 10.500 1.600 10V6c0-.5.200-.9.500-1.250L4.750 2.100C5.100 1.800 5.500 1.600 6 1.600z"), bold("m6.100 6.100 3.800 3.800M9.900 6.100 6.100 9.900"));
 export const Spinner = icon(line("M8 2.500A5.500 5.500 0 1 1 2.500 8"));
 export const Lock = icon(soft(box(3.500, 7, 9, 6.500, 1.400)), line("M5.500 7V5a2.500 2.500 0 0 1 5 0v2"));
 export const Unlock = icon(soft(box(3.500, 7, 9, 6.500, 1.400)), line("M5.500 7V5a2.500 2.500 0 0 1 4.800-.9"));
-export const Star = icon(soft("m8 2.300 1.750 3.600 3.950.550-2.850 2.800.680 3.950L8 11.300l-3.530 1.900.680-3.950L2.300 6.450l3.950-.550z"));
+export const Star = icon(soft("M7.100 1.900a1 1 0 0 1 1.800 0l1.500 3 3.300.500a1 1 0 0 1 .550 1.700l-2.400 2.300.6 3.300a1 1 0 0 1-1.450 1.050L8 12.200l-3 1.550a1 1 0 0 1-1.450-1.050l.6-3.300-2.400-2.300a1 1 0 0 1 .550-1.700l3.300-.5z"));
 export const Pin = icon(soft("M6 2.500h4l-.4 4.200 1.900 1.900v1.100h-7V8.600l1.900-1.900z"), line("M8 9.800v3.900"));
 export const PinOff = icon(line("M6.100 3.500 6 2.500h4l-.4 4.200 1.900 1.900v.500M9.300 9.700H4.500V8.600l1.900-1.900M8 9.800v3.900M2.500 2.500l11 11"));
 export const Eye = icon(soft("M1.700 8c1.500-2.900 3.700-4.400 6.300-4.400S12.800 5.100 14.300 8c-1.500 2.900-3.700 4.400-6.300 4.400S3.200 10.900 1.700 8z"), line(ring(8, 8, 1.900)));
@@ -138,13 +153,13 @@ export const ForceInto = icon(line("M8 2.500v6M5 5.800l3 3 3-3", "red"), dot(8, 
 export const StepOut = icon(line("M8 8.800v-6M5 5.500l3-3 3 3"), dot(8, 12.500, 1));
 export const RunToCursor = icon(line("M2.500 8h5.800M5.800 5.300 8.500 8l-2.700 2.700M10.300 3c.700 0 1.400.2 1.700.8.300-.600 1-.8 1.700-.8M12 3.800v8.400M10.300 13c.700 0 1.400-.200 1.700-.800.300.600 1 .800 1.700.800"));
 export const DropFrame = icon(line("M3 6.500h6.700a3.300 3.300 0 0 1 0 6.600H6M5.800 3.700 3 6.500l2.800 2.800"));
-export const HotSwap = toned("orange", soft("M8 14c2.700 0 4.500-1.800 4.500-4.200 0-2.900-2.300-3.900-2.800-7.300-2 1-2.900 2.700-2.700 4.500-.700-.300-1.100-.900-1.300-1.600C4.500 6.500 3.500 8 3.500 9.800 3.500 12.200 5.300 14 8 14z"));
-export const Bolt = icon(soft("M8.900 2 3.700 8.900h3.900L7.100 14l5.200-6.900H8.400z"));
+export const HotSwap = toned("orange", plane("M8 14.600c3.100 0 5.200-2 5.200-4.800 0-3.300-2.800-4.500-3.200-8.300-2.300 1.100-3.400 3-3.200 5.100-.8-.3-1.300-1-1.500-1.800C3.900 6 2.800 7.700 2.800 9.800c0 2.800 2.100 4.800 5.200 4.800z"), full("M8 14.600c1.700 0 2.800-1 2.800-2.500 0-1.600-1.300-2.200-1.600-4C7.700 8.900 5.200 10 5.200 12.100c0 1.500 1.100 2.500 2.800 2.500z"));
+export const Bolt = icon(soft("M9.300 1.700c.4-.6 1.200-.3 1.100.400l-.6 4.300h2.600c.7 0 1.100.8.700 1.300l-6.300 7.200c-.500.5-1.300.1-1.200-.500l.7-4.800H3.700c-.7 0-1.100-.7-.7-1.300z"));
 export const BreakpointList = icon(dot(4, 4.500, 1.300, "red"), dot(4, 11.500, 1.300, "red"), line("M8 4.500h5.500M8 11.500h5.500"));
 export const MuteBreakpoints = icon(soft(ring(8, 8, 4.300)), line("m2.800 13.200 10.400-10.400"));
 export const Watch = icon(soft(ring(4.600, 9.500, 2.400)), soft(ring(11.400, 9.500, 2.400)), line("M7 9.200c.6-.500 1.400-.500 2 0M2.200 9.300l1.300-5M13.800 9.300l-1.300-5"));
 export const Hammer = icon(soft("m6.300 5.300 2.600-2.600c.300-.3.700-.3 1-.1l3.500 2.500c.4.300.4.800.1 1.100L12 7.800c-.300.300-.700.300-1 0l-.9-.9z"), line("M8.200 5.900 2.900 11.200a1.100 1.100 0 0 0 1.600 1.600l5.300-5.300"));
-export const Coverage = icon(soft("M8 2.200 13 4v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"), line("m5.800 8 1.600 1.600 2.900-3.200"));
+export const Coverage = icon(plane("M7.300 1.700a2 2 0 0 1 1.400 0l3.800 1.400A1.500 1.500 0 0 1 13.500 4.500V8c0 3-1.900 5.200-4.900 6.300a1.800 1.800 0 0 1-1.200 0C4.400 13.200 2.500 11 2.500 8V4.500a1.500 1.500 0 0 1 1-1.400z"), bold("m5.500 8 1.800 1.800 3.200-3.600"));
 
 // ---- doing things --------------------------------------------------------------
 
@@ -193,10 +208,10 @@ export const Palette = icon(soft("M8 2.300c-3.300 0-5.800 2.400-5.800 5.600 0 3.
 export const Translate = icon(line("M2 4h6.500M5.200 2.500V4M3 4c.5 2.200 2 4 4.300 5M7.400 4c-.5 2.400-2.200 4.300-4.900 5.300M8.500 13.500 11.300 7l2.700 6.500M9.500 11.300h3.600"));
 export const Sun = icon(soft(ring(8, 8, 2.700)), line("M8 1.800v1.400M8 12.800v1.400M1.800 8h1.400M12.800 8h1.400M3.600 3.600l1 1M11.400 11.400l1 1M12.400 3.600l-1 1M4.600 11.400l-1 1"));
 export const Moon = icon(soft("M13.300 9.700A5.800 5.800 0 0 1 6.300 2.700a5.800 5.800 0 1 0 7 7z"));
-export const Clock = icon(soft(disc), line("M8 4.700V8l2.300 1.500"));
+export const Clock = icon(plane(disc), bold("M8 4.600V8l2.300 1.500"));
 export const History = icon(line("M2.800 8a5.200 5.200 0 1 0 1.700-3.850L2.800 5.700M2.800 2.600v3.100h3.100M8 5.300V8l1.900 1.300"));
-export const Maven = toned("blue", line("M2.500 12V4.700M2.500 7.300c.4-1.700 1.400-2.600 2.800-2.600 1.500 0 2.400.900 2.400 2.500V12M7.700 7.300c.4-1.700 1.500-2.600 2.900-2.600 1.600 0 2.600.900 2.600 2.500V12"));
-export const Gradle = toned("teal", soft("M13 5.300A5.700 5.700 0 1 0 13.700 8.700H9.200v1.800"));
+export const Maven = toned("blue", plane(tile), bold("M4.700 10.700V6.300M4.700 7.900c.2-1.050.8-1.650 1.650-1.650 1 0 1.600.600 1.600 1.700v2.750M7.950 7.900c.2-1.050.8-1.650 1.650-1.650 1 0 1.650.600 1.650 1.700v2.750"));
+export const Gradle = toned("teal", plane(tile), bold("M10.600 5.900A3.300 3.300 0 1 0 11.300 8.400H8.500"));
 export const Puzzle = icon(soft("M6.200 4.200v-.600a1.500 1.500 0 1 1 3 0v.600h2.300a1 1 0 0 1 1 1v2.300h-.600a1.500 1.500 0 1 0 0 3h.600v2a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V5.200a1 1 0 0 1 1-1z"));
 export const ClearAll = Trash;
 
@@ -211,29 +226,41 @@ export const Shelf = icon(soft("M3.500 6.500h9v5.300a1.200 1.200 0 0 1-1.200 1.2
 export const Unshelve = icon(soft("M3.500 6.500h9v5.300a1.200 1.200 0 0 1-1.200 1.200H4.700a1.200 1.200 0 0 1-1.200-1.200z"), line("M2.500 6.500v-3h3M13.500 6.500v-3h-3M8 10.500V2.800M6 4.700l2-2 2 2"));
 export const Cloud = icon(soft("M4.700 12A3 3 0 0 1 4.400 6a4 4 0 0 1 7.700.9 2.600 2.600 0 0 1-.5 5.100z"));
 export const Fetch = icon(line("M5 9.900A2.700 2.700 0 0 1 4.500 4.600a4 4 0 0 1 7.500.9 2.400 2.400 0 0 1 .4 4.300M8 7.200v6M5.700 11 8 13.300l2.300-2.300"));
-export const DiffFile = icon(soft("M4.500 1.900h4.600l3.400 3.400v7.300a1.500 1.500 0 0 1-1.500 1.500H4.500A1.500 1.500 0 0 1 3 12.600V3.400a1.500 1.500 0 0 1 1.500-1.500z"), line("M7.700 5v3.400M6 6.700h3.400M6 11h3.400"));
+/** More above, less below. */
+export const DiffFile = icon(plane(tile), bold("M8 3.900v4M6 5.900h4M6 11h4"));
+/** One thing, and what hangs on it. */
+export const Relations = icon(line(`${ring(3.700, 8, 1.900)}${ring(12.200, 3.700, 1.900)}${ring(12.200, 12.300, 1.900)}M5.400 7.150l5.100-2.600M5.400 8.850l5.100 2.600`));
 export const Conflict = toned("red", line("M3 3.500h3.200L8 8l1.800-4.500H13M8 8v5M6 11.200 8 13l2-1.800"));
 
 // ---- things ----------------------------------------------------------------------
 
 const page = "M4.500 1.900h4.600l3.400 3.400v7.300a1.500 1.500 0 0 1-1.500 1.500H4.500A1.500 1.500 0 0 1 3 12.600V3.400a1.500 1.500 0 0 1 1.500-1.500z";
-const corner = "M8.900 2v2.500a1 1 0 0 0 1 1h2.500";
-export const Page = icon(soft(page), line(corner));
+export const Page = icon(plane("M4.900 1.500h3.600v2.600a2 2 0 0 0 2 2H13v5.700a2.700 2.700 0 0 1-2.700 2.700H4.900a2.200 2.200 0 0 1-2.200-2.200V3.700a2.200 2.200 0 0 1 2.200-2.200z"), full("M9.600 1.700c.200.1.400.250.600.4l2.300 2.300c.150.150.3.350.4.600h-2.300a1 1 0 0 1-1-1z"));
 export const CodePage = icon(soft(page), line("M6.600 7.200 5 9l1.600 1.800M9 7.200 10.600 9 9 10.800"));
 export const PageSearch = icon(line("M12.500 6.500V5.300L9.100 1.900H4.500A1.500 1.500 0 0 0 3 3.400v9.200a1.500 1.500 0 0 0 1.500 1.500H6M8.900 2v2.500a1 1 0 0 0 1 1h2.500"), soft(ring(9.800, 10.300, 2.400)), line("m11.600 12.100 1.900 1.900"));
-export const Console = toned("blue", soft(box(2, 3, 12, 10, 1.600)), line("m4.700 6.200 2 1.900-2 1.900M8.200 10.200h3"));
-export const Log = icon(soft(page), line(`${corner}M5.500 8h4.800M5.500 10.700h3`));
+export const Console = toned("blue", plane(tile), bold("M4.900 5.700 7.100 8l-2.200 2.300M8.500 10.500h2.700"));
+export const Log = icon(plane(tile), bold("M5 5.500h6M5 8h6M5 10.500h3.500"));
 export const Box = icon(soft("M8 1.900 13.500 4.800v6.400L8 14.100 2.500 11.200V4.800z"), line("M2.700 4.900 8 7.700l5.300-2.800M8 7.700v6.200"));
 export const BoxPlus = icon(line("M13.500 7V4.800L8 1.900 2.500 4.800v6.400L8 14.100M2.700 4.900 8 7.700l5.300-2.800M8 7.700v6.200M12 9.500v4.500M9.750 11.750h4.500"));
-export const Books = icon(soft(box(2.500, 2.800, 3, 10.400, 0.700)), soft(box(5.500, 2.800, 3, 10.400, 0.700)), soft("m9.700 3.900 2.300-.6a.6.600 0 0 1 .730.430l2.200 8.200a.6.600 0 0 1-.430.730l-1.700.460a.6.600 0 0 1-.730-.430z"));
-export const Server = icon(soft(box(2.500, 2.800, 11, 4.600, 1.200)), soft(box(2.500, 8.600, 11, 4.600, 1.200)), dot(5, 5.100), dot(5, 10.900), line("M8 5.100h3M8 10.900h3"));
-export const Globe = icon(soft(disc), line("M2.300 8h11.400M8 2.200c1.700 1.600 2.600 3.600 2.600 5.800S9.700 12.200 8 13.800C6.300 12.200 5.400 10.200 5.400 8S6.300 3.800 8 2.200z"));
+export const Books = icon(full(box(2, 2.300, 3.400, 11.400, 1.200)), plane(box(6.200, 2.300, 3.400, 11.400, 1.200)), full("M10.400 4a1 1 0 0 1 .750-1.200l1-.250a1 1 0 0 1 1.200.750l1.900 8.100a1 1 0 0 1-.750 1.200l-1 .250a1 1 0 0 1-1.200-.750z"));
+export const Server = icon(full(box(1.800, 2, 12.400, 5.300, 1.900)), plane(box(1.800, 8.700, 12.400, 5.300, 1.900)), bold("M4.900 11.350h1.500"));
+export const Globe = icon(plane(disc), line("M2 8h12M8 1.900c1.900 1.700 2.900 3.800 2.900 6.100S9.900 12.400 8 14.100C6.100 12.400 5.100 10.300 5.100 8S6.100 3.600 8 1.900z"));
 export const Key = icon(soft(ring(5.200, 10.800, 2.700)), line("m7.200 8.800 5.900-5.900M10.700 5.300l1.900 1.900M9 7l1.300 1.300"));
-export const Database = icon(soft("M2.800 4.200c0-1.200 2.300-2.100 5.200-2.100s5.200.900 5.200 2.100v7.600c0 1.200-2.300 2.100-5.200 2.100s-5.200-.900-5.200-2.100z"), line("M2.800 4.200c0 1.200 2.300 2.100 5.200 2.100s5.200-.900 5.200-2.100M2.800 8c0 1.200 2.300 2.100 5.200 2.100s5.200-.900 5.200-2.100"));
-const table = [soft(box(2.500, 2.800, 11, 10.400, 1.400)), line("M2.500 6.300h11M6.300 6.300v6.900M2.500 9.700h11")];
-const view = [soft(box(2.500, 2.800, 11, 10.400, 1.400)), line("M2.500 6.300h11M5 9h6M5 11h3.500")];
-const column = [line(`${box(2.500, 2.800, 11, 10.400, 1.400)}M6.200 2.800v10.400M9.800 2.800v10.400`), solid("M6.200 2.800h3.600v10.400H6.200z")];
-const layers = [soft("M8 2.300 13.800 5.300 8 8.300 2.200 5.300z"), line("M2.400 8.100 8 11l5.600-2.900M2.400 10.800 8 13.700l5.600-2.900")];
+const cylinder = [
+  plane("M2.300 4.700h11.400v7c0 1.550-2.550 2.800-5.700 2.800s-5.700-1.250-5.700-2.800z"),
+  full("M2.300 4.300c0-1.550 2.550-2.800 5.700-2.800s5.700 1.250 5.700 2.800S11.150 7.100 8 7.100 2.300 5.850 2.300 4.300z"),
+  line("M2.700 9.200c.6 1.150 2.750 2 5.300 2s4.700-.850 5.300-2"),
+];
+export const Database = icon(...cylinder);
+/** The first row of a table, or the frame of a view. */
+const head = "M1.800 6V5a3 3 0 0 1 3-3h6.400a3 3 0 0 1 3 3v1z";
+const table = [plane(box(1.800, 2, 12.400, 12, 3)), full(head), line("M6.200 6.800v6.500M2.500 10h11")];
+const view = [plane(box(1.800, 2, 12.400, 12, 3)), full(head), bold("M5 8.900h6M5 11.300h3.300")];
+const column = [plane("M4.800 2h.7v12h-.7a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zM10.500 2h.7a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-.7z"), full("M6.300 2h3.400v12H6.300z")];
+const layers = [
+  full("M7.200 1.800a1.800 1.800 0 0 1 1.600 0l4.900 2.450a.8.800 0 0 1 0 1.430L8.800 8.150a1.800 1.800 0 0 1-1.600 0L2.300 5.680a.8.800 0 0 1 0-1.430z"),
+  plane("m2.300 7.300 4.300 2.150a3.100 3.100 0 0 0 2.800 0l4.300-2.150.200.1a.8.800 0 0 1 0 1.430l-5.100 2.550a1.800 1.800 0 0 1-1.600 0L2.100 8.830a.8.800 0 0 1 0-1.430zM2.300 10.450l4.300 2.150a3.100 3.100 0 0 0 2.800 0l4.300-2.150.200.1a.8.800 0 0 1 0 1.430l-5.100 2.550a1.800 1.800 0 0 1-1.600 0l-5.100-2.550a.8.800 0 0 1 0-1.430z"),
+];
 export const Table = icon(...table);
 export const View = icon(...view);
 export const Column = icon(...column);
@@ -242,146 +269,158 @@ export const TableNode = toned("blue", ...table);
 export const ViewNode = toned("purple", ...view);
 export const ColumnNode = toned("teal", ...column);
 export const SchemaNode = toned("orange", ...layers);
-export const Columns = icon(soft(box(2.500, 2.800, 11, 10.400, 1.400)), line("M6.200 2.800v10.400M9.800 2.800v10.400"));
-export const Graph = icon(soft(box(5.700, 2, 4.600, 3.600, 1)), soft(box(1.800, 10.400, 4.600, 3.600, 1)), soft(box(9.600, 10.400, 4.600, 3.600, 1)), line("M8 5.600V8M4.100 10.400V9a1 1 0 0 1 1-1h5.800a1 1 0 0 1 1 1v1.400"));
+export const Columns = icon(...column);
+export const Graph = icon(full(box(5, 1.500, 6, 4.300, 1.500)), plane(box(1.200, 10.200, 6, 4.300, 1.500)), plane(box(8.800, 10.200, 6, 4.300, 1.500)), line("M8 6.200v1.900M4.200 9.700v-.4a1.200 1.200 0 0 1 1.200-1.200h5.200a1.200 1.200 0 0 1 1.200 1.200v.4"));
 export const Plan = icon(soft(ring(3.800, 8, 1.700)), soft(ring(12, 3.900, 1.700)), soft(ring(12, 12.100, 1.700)), line("M5.500 8h1.500c1.800 0 1.500-4.100 3.300-4.100M7 8c1.800 0 1.500 4.100 3.300 4.100"));
 export const Coffee = icon(soft("M2.800 5.800h8v3.700a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3z"), line("M10.800 6.500h.900a1.700 1.700 0 0 1 0 3.400h-.9M5.200 1.900v1.700M8.400 1.900v1.700M2.500 14.200h8.600"));
-export const Leaf = toned("green", soft("M13.200 2.800c.600 5.300-1.300 9.700-6 9.700-2.600 0-4.200-1.800-4.200-4 0-4.400 5.400-3.600 10.200-5.700z"), line("M2.800 13.500c1.300-2.900 3.200-4.900 6-6"));
-export const Flask = toned("teal", soft("M6.500 2.500v3.900l-3.200 5.500a1.100 1.100 0 0 0 1 1.600h7.400a1.100 1.100 0 0 0 1-1.600L9.500 6.400V2.500"), line("M5.700 2.500h4.600M5 9.800h6"));
-export const Window = icon(soft(box(2, 3, 12, 10, 1.600)), line("M2 6h12"), dot(4.200, 4.500, 0.200), dot(6, 4.500, 0.200));
-export const Remote = icon(soft(box(2, 8.500, 6, 5, 1.200)), soft(box(8, 2.500, 6, 5, 1.200)), line("M5 8.500V6.300A1.300 1.300 0 0 1 6.300 5H8M11 7.500v2.200A1.300 1.300 0 0 1 9.700 11H8"));
-export const Tomcat = toned("yellow", soft("M3 6.500 2.700 2.600 5.600 4.500a7 7 0 0 1 4.800 0l2.900-1.900L13 6.500c.6 1 .9 2 .9 2.900 0 2.500-2.500 4.200-5.900 4.200S2.100 11.900 2.100 9.400c0-.9.3-1.900.9-2.900z"), dot(5.700, 8.500, 0.400), dot(10.300, 8.500, 0.400), line("m7.300 10.600.7.600.7-.6"));
+export const Leaf = toned("green", plane(tile), full("M11.500 4.500c.5 4.200-1 7.100-4.100 7.100a2.900 2.900 0 0 1-3-2.900c0-3.200 3.700-2.400 7.100-4.200z"));
+export const Flask = toned("teal", plane("M5.700 2.100h4.600v4l3 5.300a1.800 1.800 0 0 1-1.550 2.700h-7.500a1.800 1.800 0 0 1-1.550-2.700l3-5.300z"), full("M4.300 9.300h7.400l1.500 2.600a1.500 1.500 0 0 1-1.300 2.200H4.100a1.500 1.500 0 0 1-1.300-2.200z"), bold("M5.300 1.900h5.400"));
+export const Window = icon(plane(tile), full("M1.500 5.700v-.3a3.900 3.900 0 0 1 3.900-3.900h5.200a3.900 3.900 0 0 1 3.900 3.900v.3z"));
+export const Remote = icon(full(box(1.500, 8.700, 6.600, 5.400, 1.700)), plane(box(7.900, 1.900, 6.600, 5.400, 1.700)), line("M4.800 8.200V6.200a1.500 1.500 0 0 1 1.500-1.500h1.100M11.200 7.800v2a1.500 1.500 0 0 1-1.500 1.500H8.600"));
+export const Tomcat = toned("yellow", plane("M2.700 6.200 2.300 2.300c0-.5.500-.8.900-.5l2.500 1.800a7.400 7.400 0 0 1 4.600 0l2.500-1.800c.400-.3.900 0 .9.500l-.4 3.900c.7 1.100 1.100 2.200 1.100 3.300 0 2.800-2.800 4.700-6.400 4.700s-6.400-1.900-6.400-4.700c0-1.100.4-2.200 1.100-3.300z"), full(ring(5.600, 8.600, 1)), full(ring(10.400, 8.600, 1)), line("m7.200 10.900.8.600.8-.6"));
 export const TestTree = icon(soft(box(2.500, 2.500, 4, 3.500, 0.900)), soft(box(9.500, 6.250, 4, 3.500, 0.900)), soft(box(9.500, 10.800, 4, 3, 0.900)), line("M4.500 6v6.300h5M4.500 8h5"));
-export const Boxes = icon(soft(box(2.500, 8.500, 5, 5, 1)), soft(box(8.500, 8.500, 5, 5, 1)), soft(box(5.500, 2.500, 5, 5, 1)));
+export const Boxes = icon(plane(box(1.600, 8.600, 5.900, 5.900, 1.700)), plane(box(8.500, 8.600, 5.900, 5.900, 1.700)), full(box(5.050, 1.700, 5.900, 5.900, 1.700)));
 export const Bookmark = icon(soft("M4.500 2.500h7a1 1 0 0 1 1 1v10.300L8 10.700l-4.500 3.100V3.500a1 1 0 0 1 1-1z"));
 export const Todo = icon(line("m2.300 4.200 1.200 1.200 2.200-2.400M2.300 10.700l1.200 1.200 2.200-2.400M8.500 4.500h5M8.500 11h5"));
-export const Shapes = icon(soft("M8 2 10.600 6.500H5.400z"), soft(box(2.500, 9, 4.500, 4.500, 0.800)), soft(ring(11.250, 11.250, 2.300)));
+export const Shapes = icon(full("M7.100 2.300a1 1 0 0 1 1.800 0l1.900 3.300A1 1 0 0 1 9.900 7.100H6.100a1 1 0 0 1-.9-1.500z"), plane(box(1.700, 8.700, 5.600, 5.600, 1.600)), plane(ring(11.500, 11.500, 2.900)));
 
 // ---- folders ---------------------------------------------------------------------
 
-const folder = "M2 4.500A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h3.500A1.500 1.500 0 0 1 14 6.400v5.100a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 2 11.500z";
-/** The folder with a place left free for a mark at its foot. */
-const marked = "M8.300 13H3.500A1.500 1.500 0 0 1 2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h3.500A1.500 1.500 0 0 1 14 6.400v1.900";
-export const Folder = toned("grey", soft(folder), line("M2.2 6.7h11.6"));
-export const FolderOpened = toned("grey", soft("M2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h2.700a1.500 1.500 0 0 1 1.500 1.500v.900"), soft("M3.700 8.100a1.200 1.200 0 0 1 1.100-.8h8.600a.9.900 0 0 1 .850 1.200l-1.350 3.700a1.200 1.200 0 0 1-1.100.8H3.100A1.100 1.100 0 0 1 2 11.900z"));
-export const FolderSources = toned("blue", soft(folder));
-export const FolderTests = toned("green", soft(folder));
-export const FolderResources = draw(16, [soft(marked, "grey"), line("M10.200 10.300h4M10.200 12h4M10.200 13.700h4", "purple")]);
-export const FolderTestResources = draw(16, [soft(marked, "grey"), line("M10.200 10.300h4M10.200 12h4M10.200 13.700h4", "green")]);
-export const FolderModule = draw(16, [soft(marked, "blue"), solid(box(10.3, 10.1, 3.7, 3.7, .6), "blue")]);
-export const FolderExcluded = toned("orange", soft(folder));
-export const FolderPackage = draw(16, [soft(folder, "grey"), dot(8, 9, 1, "grey")]);
-export const OpenFolder = icon(soft("M2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h2.700a1.500 1.500 0 0 1 1.500 1.500v.900"), soft("M3.700 8.100a1.200 1.200 0 0 1 1.100-.8h8.600a.9.900 0 0 1 .850 1.200l-1.350 3.700a1.200 1.200 0 0 1-1.100.8H3.100A1.100 1.100 0 0 1 2 11.900z"));
-export const FolderUp = icon(line(marked), line("M11.500 14.200V10M9.700 11.800l1.800-1.800 1.800 1.800"));
-export const FolderPlus = icon(line(marked), line("M11.500 9.700v4.600M9.200 12h4.600"));
+const flap = "M1.500 6.700v-2a2 2 0 0 1 2-2h2.300c.5 0 1 .2 1.350.6l.6.700c.2.200.5.350.8.350h3.950a2 2 0 0 1 2 2v.350a2.200 2.200 0 0 0-1.600-.7H3.100a2.200 2.200 0 0 0-1.600.7z";
+const front = box(1.500, 5.300, 13, 8.300, 2.200);
+/** The front with a place left free for a mark at its foot. */
+const marked = "M3.700 5.300h8.600a2.200 2.200 0 0 1 2.200 2.200v1.420a4.100 4.100 0 0 0-5.350 4.680H3.700a2.200 2.200 0 0 1-2.200-2.200V7.500a2.200 2.200 0 0 1 2.200-2.200z";
+const badge = full(box(10.300, 10.200, 4.200, 4.200, 1.300));
+const open = [
+  full("M1.500 12V4.700a2 2 0 0 1 2-2h2.300c.5 0 1 .2 1.350.6l.6.700c.2.200.5.350.8.350h2.750a2 2 0 0 1 2 2v.250H5.600a2.700 2.700 0 0 0-2.500 1.700z"),
+  plane("M3.900 8.700a1.700 1.700 0 0 1 1.600-1.100h8.300a1.200 1.200 0 0 1 1.130 1.600l-1.200 3.300a1.700 1.700 0 0 1-1.600 1.100H3.200a1.500 1.500 0 0 1-1.400-2z"),
+];
+export const Folder = toned("grey", plane(front), full(flap));
+export const FolderOpened = toned("grey", ...open);
+export const FolderSources = toned("blue", plane(front), full(flap));
+export const FolderTests = toned("green", plane(front), full(flap));
+export const FolderResources = toned("purple", plane(front), full(flap));
+export const FolderTestResources = toned("green", plane(marked), full(flap), bold("M10.900 10.700h3.600M10.900 13.300h3.600", "purple"));
+export const FolderModule = toned("blue", plane(marked), full(flap), badge);
+export const FolderExcluded = toned("orange", plane(front), full(flap));
+export const FolderPackage = toned("grey", plane(front), full(flap), full(ring(8, 9.500, 1.500)));
+export const OpenFolder = icon(...open);
+const outline = "M8.300 13H3.500A1.500 1.500 0 0 1 2 11.500v-7A1.500 1.500 0 0 1 3.500 3h2.600c.400 0 .800.200 1.100.500l.9 1c.2.200.5.400.9.400h3.500A1.500 1.500 0 0 1 14 6.400v1.900";
+export const FolderUp = icon(line(outline), line("M11.500 14.200V10M9.700 11.800l1.800-1.800 1.800 1.800"));
+export const FolderPlus = icon(line(outline), line("M11.500 9.700v4.600M9.200 12h4.600"));
 export const FolderTree = icon(line("M3.500 2.500v8.300a1 1 0 0 0 1 1h3M3.500 5h4"), soft(box(7.500, 3.200, 6, 3.600, 0.900)), soft(box(7.500, 10, 6, 3.600, 0.900)));
 
 // ---- kinds of files --------------------------------------------------------------
 
-export const TextFile = toned("grey", line("M3 4.500h10M3 8h10M3 11.500h6"));
-export const XmlFile = toned("orange", line("M4.800 4.700 1.700 8l3.100 3.300M11.200 4.700 14.300 8l-3.100 3.300M9.200 3.200 6.800 12.800"));
-export const HtmlFile = toned("orange", soft("m2.800 2.500.9 9.700L8 13.700l4.300-1.500.9-9.700z"), line("M10.700 5H5.400l.25 2.700h4.700L10 10.600l-2 .7-2-.7-.1-.9"));
-export const MapperFile = draw(16, [line("M4.300 3.200 1.700 6l2.600 2.800M8.700 3.200 11.300 6l-.9 1", "orange"), soft("M7.700 9.700c0-.7 1.400-1.300 3.200-1.300s3.200.6 3.200 1.300v3.300c0 .7-1.400 1.300-3.200 1.300s-3.200-.600-3.200-1.300z", "blue"), line("M7.700 9.700c0 .7 1.400 1.300 3.200 1.300s3.200-.600 3.200-1.300", "blue")]);
-export const YamlFile = toned("purple", dot(2.700, 4, 0.450), dot(5.200, 8, 0.450), dot(5.200, 12, 0.450), line("M5.500 4h8M8 8h5.500M8 12h3.500"));
-export const ConfigFile = toned("purple", line(`M2.500 5h4.700M11.300 5h2.200M2.500 11h2.200M8.800 11h4.700`), soft(ring(9.200, 5, 2)), soft(ring(6.700, 11, 2)));
+const angles = "M6.200 5.700 4.100 8l2.100 2.300M9.800 5.700 11.900 8l-2.100 2.300";
+const hash = "M6.900 4.800 6.100 11.200M9.900 4.800 9.100 11.200M4.900 6.700h6.500M4.600 9.300h6.500";
+const plan = [plane("M13.800 2.200 2.500 6.500c-.8.300-.8 1.400 0 1.700l4.200 1.500z"), full("M13.800 2.200 6.700 9.700l1.600 4c.300.8 1.400.8 1.700 0z")];
+const keyShape = [plane(ring(5.300, 10.700, 3.600)), full(ring(5.300, 10.700, 1.300)), bold("m8 8 5.400-5.400M11.200 4.800l1.700 1.700")];
+export const TextFile = toned("grey", plane(tile), bold("M5 5.500h6M5 8h6M5 10.500h3.500"));
+export const XmlFile = toned("orange", plane(tile), bold(angles));
+export const HtmlFile = toned("orange", plane("M2.900 1.500h10.200a1 1 0 0 1 1 1.100l-.9 9.500a1.500 1.500 0 0 1-1 1.300l-3.600 1.200a2 2 0 0 1-1.200 0l-3.600-1.200a1.500 1.500 0 0 1-1-1.300l-.9-9.500a1 1 0 0 1 1-1.100z"), bold("M10.600 5H5.500l.2 2.800h4.700L10.100 10.700 8 11.400l-2.100-.7"));
+export const MapperFile = draw(16, [plane(cut, "orange"), bold("M6 4.700 4 6.900l2 2.200M8.800 4.700l2 2.200", "orange"), plane("M9.500 11h6v2.700c0 .8-1.350 1.450-3 1.450s-3-.650-3-1.450z", "blue"), full("M9.500 10.800c0-.8 1.350-1.450 3-1.450s3 .650 3 1.450-1.350 1.450-3 1.450-3-.650-3-1.450z", "blue")]);
+export const YamlFile = toned("purple", plane(tile), full(ring(5.100, 5.500, 0.900)), full(ring(5.100, 8, 0.900)), full(ring(5.100, 10.500, 0.900)), bold("M7.600 5.500h3.500M7.600 8h3.500M7.600 10.500h2"));
+export const ConfigFile = toned("purple", plane(tile), bold("M4.600 6.100h6.800M4.600 9.900h6.800"), full(ring(9.500, 6.100, 1.700)), full(ring(6.500, 9.900, 1.700)));
 export const SpringFile = Leaf;
-export const JsonFile = toned("yellow", line("M6 2.800c-1.500 0-2 .700-2 1.900v1.600C4 7.300 3.500 8 2.500 8 3.500 8 4 8.700 4 9.700v1.600c0 1.200.5 1.900 2 1.900M10 2.800c1.500 0 2 .700 2 1.900v1.600c0 1 .5 1.700 1.500 1.700-1 0-1.500.700-1.500 1.700v1.600c0 1.200-.5 1.900-2 1.900"));
-export const SqlFile = draw(16, [soft("M2.800 4.200c0-1.200 2.300-2.100 5.200-2.100s5.200.900 5.200 2.100v7.600c0 1.200-2.300 2.100-5.200 2.100s-5.200-.900-5.200-2.100z"), line("M2.800 4.200c0 1.200 2.300 2.100 5.200 2.100s5.200-.900 5.200-2.100M2.800 8c0 1.200 2.300 2.100 5.200 2.100s5.200-.900 5.200-2.100")], "blue");
-export const MarkdownFile = toned("blue", line("M1.800 11.200V4.800l3 3.500 3-3.500v6.400M12 4.800v6M9.800 8.700l2.200 2.300 2.200-2.300"));
-export const JsFile = toned("yellow", soft(box(2, 2, 12, 12, 1.800)), line("M6.800 6.700v3.500a1.200 1.200 0 0 1-2.400.200M11.600 7.600c-.200-.6-.700-1-1.400-1s-1.300.4-1.300 1c0 1.500 2.800.7 2.800 2.300 0 .7-.6 1.200-1.400 1.200s-1.400-.4-1.600-1.100"));
-export const TsFile = toned("blue", soft(box(2, 2, 12, 12, 1.800)), line("M4 6.700h3.400M5.700 6.700v4.400M11.600 7.600c-.200-.6-.700-1-1.400-1s-1.300.4-1.300 1c0 1.500 2.800.7 2.800 2.300 0 .7-.6 1.200-1.400 1.200s-1.400-.4-1.600-1.100"));
-export const VueFile = toned("green", soft("M1.700 3h3L8 8.500 11.300 3h3L8 13.700z"), line("M5.800 3 8 6.700 10.200 3"));
-export const CssFile = toned("blue", line("M6.300 2.800 4.800 13.200M11.200 2.800 9.700 13.200M3 6h10.500M2.500 10H13"));
-export const ScssFile = toned("pink", line("M6.300 2.800 4.800 13.200M11.200 2.800 9.700 13.200M3 6h10.500M2.500 10H13"));
-export const ShellFile = toned("green", soft(box(2, 3, 12, 10, 1.600)), line("m4.700 6.200 2 1.900-2 1.900M8.200 10.200h3"));
-export const ImageFile = toned("teal", soft(box(2, 3, 12, 10, 1.600)), line("m2.500 11.300 3.200-3.200 2.500 2.400 1.800-1.700 3.500 3.200"), dot(10.800, 5.800, 0.600));
-export const ArchiveFile = toned("orange", soft(page), line("M7 2v1.200M8.200 4v1.200M7 6v1.200M8.200 8v1.200"), soft(box(6.500, 10, 2.200, 2.200, 0.500)));
-export const CsvFile = toned("green", soft(box(2.500, 2.800, 11, 10.400, 1.400)), line("M2.500 6.300h11M6.300 6.300v6.900M2.500 9.700h11"));
-export const KotlinFile = toned("purple", soft("M2.800 2.500h10.400L7.900 8l5.300 5.500H2.800z"));
-export const GroovyFile = toned("blue", soft("m8 2.300 1.750 3.600 3.950.550-2.850 2.800.680 3.950L8 11.300l-3.530 1.900.680-3.950L2.300 6.450l3.950-.550z"));
-export const GitFile = toned("red", soft("M7.100 2.300a1.300 1.300 0 0 1 1.800 0l4.800 4.800a1.300 1.300 0 0 1 0 1.800l-4.800 4.800a1.300 1.300 0 0 1-1.800 0L2.300 8.900a1.300 1.300 0 0 1 0-1.800z"), line("M6 5.200l4 3.600M7.800 6.800v3.700"), dot(7.800, 10.600, 0.400), dot(10.200, 9, 0.400));
-export const DockerFile = toned("blue", line("M4 5.500h2v2H4zM6 5.500h2v2H6zM8 5.500h2v2H8zM6 3.500h2v2H6zM8 3.500h2v2H8z"), soft("M1.700 8.500h10.600c.8 0 1.400-.5 1.700-1.300.4.5.4 1.200 0 1.700-.5.600-1.200.700-1.900.700-.9 2.300-2.800 3.600-5.400 3.600-3.100 0-4.800-1.700-5-4.700z"));
-export const HttpFile = toned("blue", soft("m2.600 7.300 10.700-4.700-4.700 10.700-1.700-4.200z"), line("M6.900 9.100 13 2.900"));
-export const KeyFile = toned("yellow", soft(ring(5.200, 10.800, 2.700)), line("m7.200 8.800 5.900-5.900M10.700 5.300l1.900 1.900M9 7l1.300 1.300"));
-export const LicenseFile = toned("grey", soft(page), soft(ring(7.800, 7.700, 1.900)), line("m6.900 9.500-.4 2.700 1.300-.8 1.300.800-.4-2.700"));
-export const PdfFile = toned("red", soft(page), line(`${corner}M5.500 11.500c2-1.700 2.700-3.600 2.600-4.700-.1-.700-.9-.6-.9.1 0 1.500 1.600 3.300 3.300 3.500.7.100.7-.7 0-.8-1.400-.2-3.300.5-5 1.900z`));
-export const BinaryFile = toned("grey", soft(page), line("M6.200 7v3.500M8.500 7h1.300v3.500H8.500z"));
-export const JavaFile = toned("orange", soft("M2.800 7h7.700v2.700a2.900 2.900 0 0 1-2.900 2.900H5.700a2.900 2.900 0 0 1-2.900-2.900z"), line("M10.500 7.700h.8a1.600 1.600 0 0 1 0 3.200h-.9M5.300 5c-.900-1.200 1-1.500.2-2.800M8 5c-.9-1.200 1-1.500.2-2.800"));
-export const BundleFile = toned("teal", soft(disc), line("M2.300 8h11.400M8 2.200c1.700 1.600 2.600 3.600 2.600 5.800S9.700 12.200 8 13.800C6.300 12.200 5.400 10.200 5.400 8S6.300 3.800 8 2.200z"));
+export const JsonFile = toned("yellow", plane(tile), bold("M6.700 4.900c-.9 0-1.250.450-1.250 1.200v.8c0 .650-.3 1.100-1 1.100.7 0 1 .450 1 1.100v.8c0 .750.350 1.200 1.250 1.200M9.300 4.900c.9 0 1.250.450 1.250 1.200v.8c0 .650.3 1.100 1 1.100-.7 0-1 .450-1 1.100v.8c0 .750-.350 1.200-1.250 1.200"));
+export const SqlFile = toned("blue", ...cylinder);
+export const MarkdownFile = toned("blue", plane(tile), bold("M4 10.400V5.900l1.900 2.300 1.900-2.300v4.500M10.900 5.900v4M9.400 8.700l1.500 1.600 1.500-1.600"));
+export const JsFile = toned("yellow", plane(tile), bold("M6.900 5.800v3.500a1.300 1.300 0 0 1-2.500.400M11.600 6.700c-.2-.650-.7-1-1.450-1s-1.350.4-1.350 1.050c0 1.550 2.900.7 2.900 2.350 0 .750-.6 1.250-1.450 1.250s-1.450-.4-1.650-1.150"));
+export const TsFile = toned("blue", plane(tile), bold("M4.200 5.800h3.300M5.850 5.800v4.500M11.600 6.700c-.2-.650-.7-1-1.450-1s-1.350.4-1.350 1.050c0 1.550 2.900.7 2.900 2.350 0 .750-.6 1.250-1.450 1.250s-1.450-.4-1.650-1.150"));
+export const VueFile = toned("green", plane("M1.300 2.600h3.200L8 8.700l3.500-6.100h3.200L8.700 13.700a.8.800 0 0 1-1.400 0z"), full("M4.500 2.600h2.200L8 4.900l1.300-2.300h2.200L8 8.700z"));
+export const CssFile = toned("blue", plane(tile), bold(hash));
+export const ScssFile = toned("pink", plane(tile), bold(hash));
+export const ShellFile = toned("green", plane(tile), bold("M4.900 5.700 7.100 8l-2.200 2.300M8.500 10.500h2.700"));
+export const ImageFile = toned("teal", plane(tile), full(ring(10.700, 5.400, 1.300)), full("M2 12.300l3.500-4.200a1.100 1.100 0 0 1 1.700 0l1.900 2.300.8-.9a1.100 1.100 0 0 1 1.700 0l2.500 2.900a3.900 3.900 0 0 1-3.500 2.100H5.400A3.900 3.900 0 0 1 2 12.300z"));
+export const ArchiveFile = toned("orange", plane(tile), bold("M7.300 1.700h.1M8.700 3.500h.1M7.300 5.300h.1M8.700 7.100h.1"), full(box(6.500, 8.900, 3, 3.600, 1.200)));
+export const CsvFile = toned("green", ...table);
+export const KotlinFile = toned("purple", plane("M3.300 1.900h9.500a.8.800 0 0 1 .550 1.350L8.600 8l4.750 4.750a.8.800 0 0 1-.550 1.350H3.300a1.300 1.300 0 0 1-1.300-1.300V3.200a1.300 1.300 0 0 1 1.300-1.300z"), full("M3.300 1.900h5L2 8.200v-5a1.300 1.300 0 0 1 1.300-1.300z"));
+export const GroovyFile = toned("blue", plane(tile), full("M7.550 4.300a.5.500 0 0 1 .9 0l.9 1.850 2.050.300a.5.500 0 0 1 .280.850l-1.480 1.450.350 2.050a.5.500 0 0 1-.730.530L8 10.350l-1.820.980a.5.500 0 0 1-.730-.530l.350-2.050L4.320 7.300a.5.500 0 0 1 .280-.850l2.050-.300z"));
+export const GitFile = toned("red", plane("M6.700 1.900a1.850 1.850 0 0 1 2.600 0l4.800 4.800a1.850 1.850 0 0 1 0 2.600l-4.800 4.800a1.850 1.850 0 0 1-2.600 0L1.900 9.300a1.850 1.850 0 0 1 0-2.600z"), line("M6.800 5.400v5.100M6.900 6c.3 1.500 1.200 2.100 2.900 2.200"), full(ring(6.800, 4.900, 1.250)), full(ring(6.800, 11, 1.250)), full(ring(10.300, 8.200, 1.250)));
+export const DockerFile = toned("blue", full(`${box(3.300, 5.500, 2, 2, 0.500)}${box(5.700, 5.500, 2, 2, 0.500)}${box(8.100, 5.500, 2, 2, 0.500)}${box(5.700, 3.100, 2, 2, 0.500)}${box(8.100, 3.100, 2, 2, 0.500)}`), plane("M1.300 8.200h10.900c.8 0 1.300-.5 1.600-1.300.2-.4.7-.3.9.1.4.900.2 2.200-.9 2.700-.4.200-.9.300-1.300.300-1 2.400-3 3.800-5.700 3.800-3.300 0-5.500-1.900-5.900-5.100 0-.300.1-.500.400-.500z"));
+export const HttpFile = toned("blue", ...plan);
+export const KeyFile = toned("yellow", ...keyShape);
+export const LicenseFile = toned("grey", plane(tile), full(ring(8, 6.700, 2.500)), full("M6.500 9.200h3v2.900a.4.400 0 0 1-.650.300L8 11.700l-.850.7a.4.400 0 0 1-.650-.300z"));
+export const PdfFile = toned("red", plane(tile), bold("M6 11V5.300h2.200a1.900 1.900 0 0 1 0 3.800H6"));
+export const BinaryFile = toned("grey", plane(tile), bold("M5.500 5.800v4.400M8.500 5.800h2v4.400h-2z"));
+export const JavaFile = toned("orange", plane(tile), full("M4.300 7.300h6v2a2.500 2.500 0 0 1-2.500 2.500h-1a2.500 2.500 0 0 1-2.500-2.500z"), line("M10.500 8h.4a1.250 1.250 0 0 1 0 2.500h-.6M6 4.200v1.500M8.600 4.200v1.500"));
+export const BundleFile = toned("teal", plane(disc), line("M2 8h12M8 1.900c1.900 1.700 2.900 3.800 2.900 6.100S9.900 12.400 8 14.100C6.100 12.400 5.100 10.300 5.100 8S6.100 3.600 8 1.900z"));
 
 // ---- kinds of declarations ---------------------------------------------------------
 
-const node = ring(8, 8, 6.200);
 const letter = {
-  C: "M10 6.200A2.700 2.700 0 1 0 10 9.800",
+  C: "M10.200 6.100A2.800 2.800 0 1 0 10.200 9.900",
   I: "M6.700 5.400h2.600M8 5.400v5.200M6.700 10.600h2.600",
-  E: "M9.800 5.400H6.500v5.200h3.300M6.500 8h2.800",
-  R: "M6.300 10.600V5.400h2a1.600 1.600 0 0 1 0 3.200h-2M8.500 8.600l1.300 2",
+  E: "M9.900 5.300H6.400v5.400h3.500M6.400 8h3",
+  R: "M6.200 10.700V5.300h2.100a1.650 1.650 0 0 1 0 3.300H6.200M8.500 8.700l1.400 2",
   at: "M9.600 8a1.600 1.600 0 1 1-3.200 0 1.600 1.600 0 0 1 3.200 0zM9.600 6.500v2c0 1.300 1.700 1.200 1.700-.5A3.300 3.300 0 1 0 9.900 10.700",
-  m: "M4.900 10.300V6.700M4.900 8c.2-.800.700-1.300 1.500-1.300s1.300.5 1.300 1.400v2.200M7.700 8c.200-.8.7-1.300 1.500-1.300s1.400.5 1.400 1.400v2.200",
+  m: "M5 10.300V6.700M5 8c.200-.8.7-1.300 1.450-1.300.8 0 1.300.5 1.300 1.400v2.200M7.750 8c.200-.8.7-1.300 1.450-1.300.850 0 1.350.5 1.350 1.400v2.200",
   f: "M9.700 5.400c-1.200-.4-2 .2-2 1.400v4M6.300 7.700h3",
   c: "M9.600 6.800a2.100 2.100 0 1 0 0 2.400",
   p: "M6.400 11.600V6.600M6.400 8.400a1.800 1.800 0 1 0 3.600 0 1.800 1.800 0 1 0-3.600 0z",
   v: "M6 6.300 8 10.300l2-4",
   slash: "m6.500 11 3-6",
   S: "M9.700 6.300c-.2-.700-.8-1.100-1.700-1.100-1 0-1.700.500-1.700 1.300 0 1.900 3.500.9 3.500 2.900 0 .900-.8 1.400-1.800 1.400s-1.700-.400-2-1.200",
-  bean: "M10.200 5.600c.4 2.700-.6 4.700-2.700 4.700a1.900 1.900 0 0 1-2-1.900c0-2.200 2.500-1.800 4.700-2.800z",
 };
-const badge = (tone: Tone, d: string) => draw(16, [soft(node, tone), line(d, tone)]);
-export const ClassNode = badge("blue", letter.C);
-export const AbstractClassNode = draw(16, [dashed(node, "blue"), line(letter.C, "blue")]);
-export const InterfaceNode = badge("green", letter.I);
-export const EnumNode = badge("orange", letter.E);
-export const RecordNode = badge("purple", letter.R);
-export const AnnotationNode = badge("green", letter.at);
-export const MethodNode = badge("pink", letter.m);
-export const FieldNode = badge("orange", letter.f);
-export const ConstantNode = badge("yellow", letter.c);
-export const VariableNode = badge("teal", letter.v);
-export const ParameterNode = badge("purple", letter.p);
-export const StaticNode = badge("yellow", letter.S);
-export const FunctionNode = badge("pink", letter.f);
-export const EndpointNode = badge("teal", letter.slash);
-export const BeanNode = badge("green", letter.bean);
-export const ExceptionNode = draw(16, [soft(node, "red"), line("M8.600 4.700 6 8.400h1.900L7.400 11.300 10 7.600H8.100z", "red")]);
-export const TestNode = draw(16, [soft(node, "blue"), line(letter.C, "blue"), solid("M11.200 1.300v3.600l2.800-1.800z", "green")]);
-export const MainNode = draw(16, [soft(node, "blue"), line(letter.C, "blue"), solid("M10.800 9.800v4.400l3.600-2.200z", "green")]);
-export const PropertyNode = toned("teal", soft(ring(5.200, 10.800, 2.700)), line("m7.200 8.800 5.900-5.900M10.700 5.300l1.900 1.900M9 7l1.300 1.300"));
+const type = (tone: Tone, d: string) => toned(tone, plane(tile), bold(d));
+const member = (tone: Tone, d: string) => toned(tone, plane(disc), bold(d));
+/** A class with something special about it, which stands at its foot. */
+const special = (mark: Shape) => toned("blue", plane(cut), bold("M9.100 5.200A2.700 2.700 0 1 0 9.100 8.800"), mark);
+export const ClassNode = type("blue", letter.C);
+export const AbstractClassNode = toned("blue", dashed(box(2, 2, 12, 12, 3.500)), bold(letter.C));
+export const InterfaceNode = type("green", letter.I);
+export const EnumNode = type("orange", letter.E);
+export const RecordNode = type("purple", letter.R);
+export const AnnotationNode = type("yellow", letter.at);
+export const MethodNode = member("pink", letter.m);
+export const FieldNode = member("orange", letter.f);
+export const ConstantNode = member("yellow", letter.c);
+export const VariableNode = member("teal", letter.v);
+export const ParameterNode = member("purple", letter.p);
+export const StaticNode = member("yellow", letter.S);
+export const FunctionNode = member("pink", letter.f);
+export const EndpointNode = member("teal", letter.slash);
+export const BeanNode = toned("green", plane(disc), full("M10.700 5.200c.4 3.100-.7 5.300-3.100 5.300a2.200 2.200 0 0 1-2.300-2.200c0-2.500 2.800-2 5.400-3.100z"));
+export const ExceptionNode = toned("red", plane(tile), full("M8.800 3.900c.3-.4.9-.2.8.300l-.4 2.600h1.500c.5 0 .8.6.5 1l-3.700 4.500c-.3.400-1 .1-.9-.400l.4-2.800H5.400c-.5 0-.8-.5-.5-.9z"));
+export const TestNode = special(bold("m10.400 12.300 1.500 1.500 2.700-3.100", "green"));
+export const MainNode = special(full("M10.600 10.200a.9.900 0 0 1 1.350-.780l3.500 2.050a.9.900 0 0 1 0 1.550l-3.500 2.050a.9.900 0 0 1-1.350-.780z", "green"));
+export const PropertyNode = toned("teal", ...keyShape);
 export const SnippetNode = toned("grey", line("M5 4.500 2 8l3 3.500M11 4.500 14 8l-3 3.500M9 4l-2 8"));
 export const ValueNode = toned("grey", line("M4.500 6h7M4.500 10h7"));
 export const ConditionNode = toned("teal", line("M5 5.500h6M5 8h6M5 10.500h6"));
 /** Who may use a declaration, beside its own sign. */
-export const PublicMark = toned("green", line("M5.500 7.500V5.700a2.500 2.500 0 0 1 4.700-1.200"), soft(box(4, 7.500, 8, 5.500, 1.200)));
-export const PrivateMark = toned("red", line("M5.500 7.500V5.500a2.500 2.500 0 0 1 5 0v2"), soft(box(4, 7.500, 8, 5.500, 1.200)));
+export const PublicMark = toned("green", full(box(3.800, 7.200, 8.400, 6.300, 1.900)), line("M5.500 7.200V5.700a2.500 2.500 0 0 1 4.700-1.200"));
+export const PrivateMark = toned("red", full(box(3.800, 7.200, 8.400, 6.300, 1.900)), line("M5.500 7.200V5.500a2.500 2.500 0 0 1 5 0v1.700"));
 export const ProtectedMark = toned("yellow", soft(ring(5.600, 10.400, 2.300)), line("m7.300 8.700 5-5M10.300 5.700l1.600 1.600"));
 export const PackageMark = toned("grey", line(ring(8, 8, 3)));
 /** A method that stands in for another, and one that others stand in for. */
-export const OverridesMark = icon(soft(ring(8, 8, 5.500), "red"), line("M8 10.800V5.500M5.800 7.500 8 5.300l2.200 2.200", "red"));
-export const OverriddenMark = icon(soft(ring(8, 8, 5.500), "blue"), line("M8 5.200v5.300M5.800 8.500 8 10.700l2.200-2.200", "blue"));
-export const ImplementsMark = icon(soft(ring(8, 8, 5.500), "green"), line("M8 10.800V5.500M5.800 7.500 8 5.300l2.200 2.200", "green"));
-export const ImplementedMark = icon(soft(ring(8, 8, 5.500), "green"), line("M8 5.200v5.300M5.800 8.500 8 10.700l2.200-2.200", "green"));
+export const OverridesMark = toned("red", plane(disc), bold("M8 11V5.400M5.600 7.600 8 5.200l2.400 2.400"));
+export const OverriddenMark = toned("blue", plane(disc), bold("M8 5v5.600M5.600 8.400 8 10.800l2.400-2.400"));
+export const ImplementsMark = toned("green", plane(disc), bold("M8 11V5.400M5.600 7.600 8 5.200l2.400 2.400"));
+export const ImplementedMark = toned("green", plane(disc), bold("M8 5v5.600M5.600 8.400 8 10.800l2.400-2.400"));
 
 // ---- tool windows ------------------------------------------------------------------
 
-export const ProjectTool = tool(soft("M2.3 6.1A2.1 2.1 0 0 1 4.4 4h2.8q.8 0 1.4.6L10 6h5.6a2.1 2.1 0 0 1 2.1 2.1v6.1c0 1.1-.9 2-2 2H4.3c-1.1 0-2-.9-2-2z"), line("M2.5 8.6h15"));
-export const CommitTool = tool(line("M2 10h3.5m9 0H18"), soft(ring(10, 10, 4.3)), dot(10, 10, .55));
-export const StructureTool = tool(soft(box(2.7, 3, 6, 4.3, 1.1)), soft(box(10, 8, 7.3, 3.6, 1)), soft(box(10, 13.9, 7.3, 3.6, 1)), line("M5.5 7.5v6.9c0 .7.5 1.3 1.3 1.3h3M5.5 9.8H10"));
-export const BookmarkTool = tool(line("M6 2.800h8a1.300 1.300 0 0 1 1.300 1.300v12.800L10 13.300l-5.300 3.600V4.100A1.300 1.300 0 0 1 6 2.800z"));
-export const FindTool = tool(line(`${ring(8.900, 8.900, 5.400)}M12.900 12.900l4 4`));
-export const RunTool = tool(soft("M5.5 4.5a1.1 1.1 0 0 1 1.7-.9l9 5.5q1.1.9 0 1.8l-9 5.5a1.1 1.1 0 0 1-1.7-.9z"));
-export const DebugTool = tool(soft("M5.5 10.2C5.5 8 7 6.8 9 6.8h2c2 0 3.5 1.2 3.5 3.4V13a4.5 4.5 0 0 1-9 0Z"), line("M7 6.8V6a3 3 0 0 1 6 0v.8M5.5 11.6H2.3m15.4 0h-3.2M5.8 14.3l-2.6 2.1m11-2.1 2.6 2.1M6 8.5 3.7 6.3M14 8.5l2.3-2.2M10 10v7.1"));
-export const ProblemsTool = tool(soft("M8.6 3.9a1.6 1.6 0 0 1 2.8 0l6.3 10.3c.8 1.3.1 2.5-1.5 2.5H3.8c-1.6 0-2.3-1.2-1.5-2.5z"), line("M10 7.8v3.3"), dot(10, 13.7, .32));
-export const TerminalTool = tool(soft(box(2.3, 3.5, 15.4, 13, 2.6)), line("M5.7 7.2 8.6 10l-2.9 2.8M10.6 12.8h3.8"));
-export const GitTool = tool(line("M5.7 6.4v7.2M14.2 8.2c0 5-6.6 1.5-8.5 5.3"), soft(ring(5.7, 4.6, 1.9)), soft(ring(5.7, 15.4, 1.9)), soft(ring(14.2, 6.2, 1.9)));
-export const MavenTool = tool(line("M2.5 14.7 5 5.6M4.1 9.1c1.8-4.9 7.4-5 6.1 0l-1.5 5.6m1.5-5.6c1.5-4.9 7.4-5 6.1 0l-1.4 5.6"));
-export const GradleTool = tool(line("M16.200 6.500A7.200 7.200 0 1 0 17.200 11H11.500v2.300"));
-export const DatabaseTool = tool(soft("M3.5 5.4c0-3.8 13-3.8 13 0v9.2c0 3.8-13 3.8-13 0Z"), line("M3.5 5.4c0 3.8 13 3.8 13 0M3.5 10c0 3.8 13 3.8 13 0"));
-export const GraphTool = tool(soft(box(6.9, 2.7, 6.2, 4.5, 1.2)), soft(box(2, 13, 6.2, 4.5, 1.2)), soft(box(11.8, 13, 6.2, 4.5, 1.2)), line("M10 7.3v2.9m-5 2.6v-1.3c0-.8.4-1.3 1.2-1.3h7.6c.8 0 1.2.5 1.2 1.3v1.3"));
-export const EndpointsTool = tool(soft(ring(10, 10, 7.4)), line("M2.7 10h14.6M10 2.6c-4.2 3.4-4.2 11.4 0 14.8m0-14.8c4.2 3.4 4.2 11.4 0 14.8"));
-export const HttpTool = tool(line("m3 9.200 13.600-6-6 13.600-2.200-5.400zM8.400 11.400l7.800-7.800"));
-export const BellTool = tool(line("M5.300 8.600a4.700 4.700 0 0 1 9.400 0c0 3.400 1 4.400 1.800 5.400h-13c.8-1 1.800-2 1.800-5.400zM8.400 16.700a1.800 1.800 0 0 0 3.200 0"));
-export const TodoTool = tool(line("m2.800 5.200 1.500 1.500 2.700-3M2.800 13.200l1.500 1.500 2.700-3M10.500 5.500h7M10.500 13.500h7"));
-export const ServicesTool = tool(soft("M9.2 2.6q.8-.5 1.6 0l5.3 3q.9.5.9 1.5v5.8q0 1-.9 1.5l-5.3 3q-.8.5-1.6 0l-5.3-3q-.9-.5-.9-1.5V7.1q0-1 .9-1.5Z"), solid("M8.7 7.8v4.4l3.6-2.2z"));
-export const PluginsTool = tool(soft("M4 5h3v-.8a2.1 2.1 0 0 1 4.2 0V5h3.2q1.3 0 1.3 1.3v2.9H15a2 2 0 0 0 0 4h.7v2.4q0 1.3-1.3 1.3H4q-1.3 0-1.3-1.3V6.3Q2.7 5 4 5Z"));
-export const HierarchyTool = tool(line(`${ring(10, 4.500, 2)}${ring(4.500, 15.500, 2)}${ring(15.500, 15.500, 2)}M10 6.500v3.500M4.500 13.500V12a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1.500`));
+export const ProjectTool = tool(plane(box(2, 6.600, 16, 10.400, 2.700)), full("M2 8.300V5.700a2.400 2.400 0 0 1 2.400-2.400h2.700c.7 0 1.300.3 1.750.8l.7.8c.3.300.6.500 1 .5h5.050A2.400 2.400 0 0 1 18 7.800v.5a2.700 2.700 0 0 0-2.700-1.700H4.700A2.700 2.700 0 0 0 2 8.300z"));
+export const CommitTool = tool(plane(ring(10, 10, 5.600)), full(ring(10, 10, 2.400)), line("M1.700 10h1.900M16.400 10h1.900"));
+export const StructureTool = tool(full(box(2, 2.500, 7.400, 5, 1.800)), plane(box(10.600, 7.500, 7.400, 4.500, 1.700)), plane(box(10.600, 13.500, 7.400, 4.500, 1.700)), line("M4.900 8.400v5.350a2 2 0 0 0 2 2h2.300M4.900 9.750h4.300"));
+export const BookmarkTool = tool(plane("M6.400 2.300h7.200a2.300 2.300 0 0 1 2.300 2.300v11.900a1.100 1.100 0 0 1-1.750.900L10 14.400l-4.150 3a1.100 1.100 0 0 1-1.750-.900V4.600a2.300 2.300 0 0 1 2.300-2.300z"), line("M7.700 6.500h4.600"));
+export const FindTool = tool(plane(ring(8.900, 8.900, 5.900)), line(ring(8.900, 8.900, 5.900)), solid("m13.700 13.300 3.500 3.500-.4.4-3.500-3.500z"));
+export const RunTool = tool(plane("M4.900 4.700a2.100 2.100 0 0 1 3.200-1.800l8.700 5.350a2.100 2.100 0 0 1 0 3.600L8.100 17.200a2.100 2.100 0 0 1-3.200-1.800z"), full("M4.900 10V4.700a2.100 2.100 0 0 1 3.200-1.800l8.700 5.350c.650.4 1 1.050 1 1.750z"));
+export const DebugTool = tool(plane("M4.700 10.900a4 4 0 0 1 4-4h2.600a4 4 0 0 1 4 4v1.900a5.300 5.300 0 0 1-10.600 0z"), full("M6.400 7.300a3.600 3.600 0 0 1 7.200 0 5 5 0 0 0-2.300-.5H8.700a5 5 0 0 0-2.300.500z"), line("M10 10.800v6.400M4.300 11.800H1.900M18.100 11.800h-2.400M5 15.200l-2.300 1.600M15 15.200l2.300 1.600M5.200 8.700 3.200 6.800M14.800 8.700l2-1.900"));
+export const ProblemsTool = tool(plane("M7.900 3.500a2.450 2.450 0 0 1 4.200 0l5.900 10.100a2.450 2.450 0 0 1-2.100 3.700H4.100A2.450 2.450 0 0 1 2 13.600z"), solid("M9.800 7.400h.4v3.700h-.4z"), full(ring(10, 14, 1.150)));
+export const TerminalTool = tool(plane(box(1.900, 3, 16.200, 14, 3.700)), bold("M5.700 7.500 8.400 10l-2.700 2.500M10.700 12.700h3.700"));
+export const GitTool = tool(line("M5.700 6.500v7M14.300 8.600c0 4.100-7 2.200-8.500 4.900"), full(ring(5.700, 4.500, 2.500)), full(ring(14.300, 6.400, 2.500)), plane(ring(5.700, 15.500, 2.600)), full(ring(5.700, 15.500, 1.050)));
+export const MavenTool = tool(plane(box(1.900, 1.900, 16.200, 16.200, 4.800)), bold("M5.600 13.500V7.200M5.600 9.500c.3-1.500 1.100-2.350 2.300-2.350 1.350 0 2.100.850 2.100 2.250v4.100M10 9.500c.3-1.500 1.100-2.350 2.300-2.350 1.350 0 2.100.850 2.100 2.250v4.100"));
+export const GradleTool = tool(plane(box(1.900, 1.900, 16.200, 16.200, 4.800)), bold("M13.500 7.200A4.450 4.450 0 1 0 14.400 10.500h-3.700"));
+export const DatabaseTool = tool(plane("M2.900 5.700h14.200v8.800c0 1.950-3.200 3.500-7.100 3.500s-7.100-1.550-7.100-3.500z"), full("M2.900 5.500C2.900 3.550 6.100 2 10 2s7.100 1.550 7.100 3.500S13.900 9 10 9 2.900 7.450 2.900 5.500z"), line("M3.300 11.500c.7 1.450 3.400 2.500 6.700 2.500s6-1.050 6.700-2.500"));
+export const GraphTool = tool(full(box(6.200, 1.900, 7.600, 5.300, 1.800)), plane(box(1.400, 12.800, 7.600, 5.300, 1.800)), plane(box(11, 12.800, 7.600, 5.300, 1.800)), line("M10 8v2M5.200 12.100v-.5A1.600 1.600 0 0 1 6.800 10h6.400a1.600 1.600 0 0 1 1.600 1.600v.5"));
+export const EndpointsTool = tool(plane(ring(10, 10, 8.100)), line("M2.500 10h15M10 2.500c2.300 2.100 3.500 4.600 3.500 7.500s-1.200 5.400-3.500 7.500C7.700 15.400 6.500 12.900 6.500 10S7.700 4.600 10 2.500z"));
+export const HttpTool = tool(plane("M17.300 2.700 3 8.100c-1 .4-1 1.800 0 2.150l5.400 1.950z"), full("M17.300 2.700 8.400 12.200l2.050 5.050c.4 1 1.800 1 2.150 0z"));
+export const BellTool = tool(plane("M4.900 8.300a5.100 5.100 0 0 1 10.200 0c0 2.500.6 3.700 1.450 4.700.8.950.1 2.300-1.050 2.300h-11C3.350 15.300 2.650 13.950 3.450 13c.850-1 1.450-2.200 1.450-4.700z"), line("M8.200 17.200a2 2 0 0 0 3.600 0"));
+export const TodoTool = tool(plane(box(1.900, 1.900, 16.200, 16.200, 4.800)), bold("m5.200 7.200 1.200 1.200 2-2.400M5.200 12.700l1.200 1.200 2-2.400M11.300 7.400h3.500M11.300 12.900h3.500"));
+export const ServicesTool = tool(plane("M8.700 2.200a2.600 2.600 0 0 1 2.600 0l4.900 2.850A2.600 2.600 0 0 1 17.500 7.300v5.400a2.600 2.600 0 0 1-1.300 2.250l-4.900 2.850a2.600 2.600 0 0 1-2.600 0l-4.900-2.850A2.600 2.600 0 0 1 2.500 12.700V7.300a2.600 2.600 0 0 1 1.300-2.250z"), full("M7.900 7.500a1 1 0 0 1 1.500-.850l4.100 2.450a1 1 0 0 1 0 1.750l-4.100 2.450a1 1 0 0 1-1.500-.850z"));
+export const PluginsTool = tool(plane(box(2, 2, 7.200, 7.200, 2.200)), plane(box(2, 10.800, 7.200, 7.200, 2.200)), plane(box(10.800, 10.800, 7.200, 7.200, 2.200)), full("M13.250 1.700a1.600 1.600 0 0 1 2.300 0l2.750 2.750a1.600 1.600 0 0 1 0 2.300L15.550 9.500a1.600 1.600 0 0 1-2.300 0L10.500 6.750a1.600 1.600 0 0 1 0-2.300z"));
+export const HierarchyTool = tool(full(ring(10, 4.400, 2.700)), plane(ring(4.500, 15.300, 2.800)), plane(ring(15.500, 15.300, 2.800)), line("M10 7.900V10M4.500 11.700A1.700 1.700 0 0 1 6.200 10h7.600a1.700 1.700 0 0 1 1.700 1.700"));
 export const GearTool = tool(line(`M8.700 2.800h2.600l.45 2 1.300.75 1.950-.620 1.300 2.260-1.500 1.380v1.500l1.500 1.380-1.300 2.260-1.950-.620-1.300.75-.45 2H8.700l-.45-2-1.300-.75-1.950.620-1.300-2.260 1.500-1.380v-1.500L3.700 7.190 5 4.930l1.950.620 1.300-.75z${ring(10, 9.300, 2.200)}`));

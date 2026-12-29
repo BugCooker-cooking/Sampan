@@ -138,12 +138,51 @@ fn edit_args(kind: ActivityKind, project_edits: bool) -> &'static [&'static str]
     }
 }
 
+const LONGEST_PROMPT: usize = 4000;
+
+/// The first message for a CLI, if there is one. It becomes an argument of
+/// its own: never part of a script, and short enough for every platform.
+pub(super) fn prompt(kind: ActivityKind, text: Option<&str>) -> Result<Option<&str>> {
+    let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if !matches!(kind, ActivityKind::Codex | ActivityKind::Claude)
+        || text.encode_utf16().count() > LONGEST_PROMPT
+        || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+    {
+        return Err(HostError::invalid("invalid first message"));
+    }
+    Ok(Some(text))
+}
+
+/// Whether a program receives an argument exactly as it was given. The shims
+/// of npm on Windows go through a shell, which reads signs such as `%` and
+/// `&` in its own way.
+pub(super) fn takes_prompt(program: &Path) -> bool {
+    !cfg!(windows)
+        || program
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+// Everything after the separator is text, even if it starts with a dash. A
+// lone word could still be taken for a subcommand such as `update`.
+fn prompt_args(text: &str) -> [String; 2] {
+    let end = if text.contains(char::is_whitespace) {
+        ""
+    } else {
+        " "
+    };
+    ["--".to_owned(), format!("{text}{end}")]
+}
+
 pub(super) fn command(
     project: &Project,
     kind: ActivityKind,
     program: Option<PathBuf>,
     bridge: &Bridge,
     project_edits: bool,
+    prompt: Option<&str>,
 ) -> CommandBuilder {
     let machine = project.shared.machine();
     let mut command = if let Some(path) = program {
@@ -171,6 +210,9 @@ pub(super) fn command(
             command.arg(flag);
             command.arg(value);
             command.args(edits);
+            if let Some(text) = prompt {
+                command.args(prompt_args(text));
+            }
             command
         };
         // A Node shebang also needs the login shell's PATH when launched
@@ -212,6 +254,40 @@ mod tests {
         }
         assert!(edit_args(ActivityKind::Shell, true).is_empty());
         assert!(edit_args(ActivityKind::Watch, true).is_empty());
+    }
+
+    #[test]
+    fn a_first_message_is_one_argument_and_never_an_option_or_a_subcommand() {
+        let text = "--help me; echo $(whoami) \"now\"\nand then `this`";
+        assert_eq!(prompt_args(text), ["--", text]);
+        assert_eq!(prompt_args("update"), ["--", "update "]);
+        assert_eq!(prompt_args("更新依赖"), ["--", "更新依赖 "]);
+    }
+
+    #[test]
+    fn a_first_message_is_only_for_known_clients_and_has_a_limit() {
+        for kind in [ActivityKind::Codex, ActivityKind::Claude] {
+            assert_eq!(prompt(kind, None).unwrap(), None);
+            assert_eq!(prompt(kind, Some(" \n ")).unwrap(), None);
+            assert_eq!(
+                prompt(kind, Some(" 修好测试\n\t谢谢 ")).unwrap(),
+                Some("修好测试\n\t谢谢")
+            );
+            assert!(prompt(kind, Some(&"江".repeat(LONGEST_PROMPT))).is_ok());
+            assert!(prompt(kind, Some(&"江".repeat(LONGEST_PROMPT + 1))).is_err());
+            assert!(prompt(kind, Some("a\u{1b}[31m b")).is_err());
+            assert!(prompt(kind, Some("a\0b")).is_err());
+        }
+        assert!(prompt(ActivityKind::Shell, Some("ls")).is_err());
+        assert!(prompt(ActivityKind::Watch, Some("ls")).is_err());
+        assert_eq!(prompt(ActivityKind::Shell, None).unwrap(), None);
+    }
+
+    #[test]
+    fn shims_that_go_through_a_shell_do_not_receive_a_first_message() {
+        assert!(takes_prompt(Path::new("claude.exe")));
+        assert_eq!(takes_prompt(Path::new("codex.cmd")), !cfg!(windows));
+        assert_eq!(takes_prompt(Path::new("codex.ps1")), !cfg!(windows));
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { chooseProject, openProject } from "../sync";
 import { Empty, IconButton, Logo, Monogram } from "./common";
 import { projectName, shortPath } from "./Dialogs";
 import { onDemand } from "./onDemand";
+import { UpdatePill } from "./UpdatePill";
 
 const Harbor = onDemand(() => import("./Harbor"));
 
@@ -101,6 +102,7 @@ export function Welcome() {
           <button type="button" onClick={() => set({ dialog: { kind: "settings" } })}><GearTool /> {t("welcome.customize")}</button>
           <button type="button" onClick={() => set({ dialog: { kind: "settings", section: "plugins" } })}><PluginsTool /> {t("plugins.title")}</button>
         </nav>
+        <UpdatePill />
         {recent.length > 0 && <div className="welcome-coast" aria-hidden="true"><Harbor /></div>}
       </aside>
       <section className="welcome-main" ref={main}>

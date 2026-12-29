@@ -16,7 +16,7 @@ import { t, useT } from "../i18n";
 import { pair, requests } from "../localChat";
 import {
   ArrowLeft, ArrowUpRight, ChevronDown, ChevronRight, Circle, CircleCheck, DiffFile, Filter, Folder, Maximize, Pin, PinOff,
-  Refresh, Spinner, Stop, Window, TerminalTool, RunTool,
+  Refresh, Spinner, Stop, Window, TerminalTool, RunTool, X,
 } from "../icons";
 import { projectId, report, set, toast, useStore } from "../state";
 import { enabled } from "../tools";
@@ -214,7 +214,7 @@ function Edits({ current, root, filter, select, tab, terminal }: {
         return <div key={path} className={"row sc-file" + (checked ? " seen" : "")} style={style}>
           <button type="button" className="sc-diff" title={title}
             onClick={() => void inspect(path, tab, file.revision).catch(report)}>
-            <FileIcon name={path} />
+            <FileIcon name={path} kind={path.endsWith(".java") ? "class" : null} />
             <span className="sc-file-name"><strong className={`mark-${kind}`}>{baseName(path)}</strong>
               <small><bdi dir="ltr">{relativePath(root, folderOf(path)) || "."}</bdi></small>
             </span>
@@ -370,7 +370,7 @@ export default function Companion() {
         <IconButton icon={pin ? Pin : PinOff} active={pin} disabled={busy}
           label={t(pin ? "companion.unpin" : "companion.pin")} onClick={() => void togglePin()} />
       </>}
-      {!terminal && <IconButton icon={Window} disabled={busy} label={t("companion.restore")} onClick={() => void layout("normal")} />}
+      {!terminal && <IconButton icon={local ? X : Window} disabled={busy} label={t(local ? "companion.close" : "companion.restore")} onClick={() => void layout("normal")} />}
     </header>
     {/* The native client belongs to the initial watch, never to the selected tab. */}
     {local && !busy && watch?.running && <LocalApp project={primary.id} session={watch.session} />}

@@ -1,9 +1,11 @@
-.review-actions, .review-all { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 8px; overflow-x: auto; scrollbar-width: thin; font-size: 12px; white-space: nowrap; }
-.review-actions { border-top: 1px solid var(--border); background: var(--panel); }
-.review-all { padding: 0 8px 6px; border-bottom: 1px solid var(--border); }
-.review-all button, .review-actions button { display: flex; flex: none; align-items: center; justify-content: center; gap: 4px; padding: 4px 7px; font-weight: 500; color: var(--accent); border-radius: 5px; }
-.review-all button { flex: 1; background: var(--line); }
-.review-all .undo, .review-actions .undo { color: var(--muted); }
-.review-actions select { font-size: 12px; padding: 2px 4px; border-radius: 4px; color: var(--text); border: 1px solid var(--border-strong); background: var(--editor); }
-.review-all button:enabled:hover, .review-actions button:enabled:hover { background: var(--over); }
-.review-all .undo:enabled:hover, .review-actions .undo:enabled:hover { color: var(--bad); }
+.review-actions, .review-all { display: flex; flex: none; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; font-size: 12px; white-space: nowrap; }
+.review-actions { padding: 6px 10px; border-top: 1px solid var(--border); background: var(--panel); }
+/* Room for the shadow of the buttons, which scrolling would cut off. */
+.review-all { gap: 8px; padding: 2px 10px 10px; }
+.review-all button, .review-actions button { display: flex; flex: none; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 9px; font-weight: 550; }
+.review-all button { flex: 1; background: var(--raised); box-shadow: var(--key); }
+.review-all button svg, .review-actions button svg { color: var(--good); }
+.review-all .undo svg, .review-actions .undo svg { color: var(--bad); }
+.review-actions select { height: 28px; padding-left: 10px; border-radius: 9px; font-size: 12px; }
+.review-all button:enabled:hover, .review-actions button:enabled:hover { background: var(--good-soft); color: var(--good); }
+.review-all .undo:enabled:hover, .review-actions .undo:enabled:hover { background: var(--bad-soft); color: var(--bad); }

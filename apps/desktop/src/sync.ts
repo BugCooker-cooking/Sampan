@@ -21,6 +21,8 @@ import { resetSheets, startSheets, useExported } from "./sheets";
 import { resetSql, startSql } from "./sqlRuns";
 import { get, projectId, report, resetProject, set, toast } from "./state";
 import { findTests, resetTests, testsChanged, testsEnded } from "./testing";
+import { followTally } from "./waiting/tally";
+import { filesMoved, noteSaved, resetTurns, watchForReader } from "./waiting/turns";
 
 const CHECK_DELAY = 500;
 
@@ -64,6 +66,7 @@ export async function openProject(path: string): Promise<void> {
   resetTests();
   resetDebug();
   resetGit();
+  resetTurns();
   resetRefactoring();
   forgetDatabases();
   // The project can already be indexed when an existing window reopens.
@@ -112,6 +115,7 @@ async function closeCurrentProject(): Promise<boolean> {
   resetTests();
   resetDebug();
   resetGit();
+  resetTurns();
   resetRefactoring();
   forgetDatabases();
   await call("project.close", { project: id });
@@ -146,7 +150,10 @@ function check(path: string): void {
 
 export function startSync(): void {
   onSaved(check);
+  onSaved(noteSaved);
   watchWorkspace();
+  watchForReader();
+  followTally();
   startSheets();
   startSql();
   onEvent((event) => {
@@ -160,6 +167,7 @@ export function startSync(): void {
       case "filesChanged":
         if (event.project !== projectId()) return;
         set((s) => ({ filesVersion: s.filesVersion + 1 }));
+        filesMoved(event.paths);
         void changedOnDisk(event.paths).catch(report);
         // That is where the addresses of databases come from.
         if (event.paths.some((path) => /\.(ya?ml|properties)$/i.test(path))) databasesMayHaveChanged();

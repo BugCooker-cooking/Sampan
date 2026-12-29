@@ -13,6 +13,7 @@ import { languageOf, t } from "./i18n";
 import { report, set, toast } from "./state";
 import { openProject, startSync } from "./sync";
 import { startTooltips } from "./tooltips";
+import { projectsToReopen, startUpdates } from "./update";
 
 /** Saves what was typed in the last second before the window goes away. */
 async function saveOnClose(): Promise<void> {
@@ -64,7 +65,8 @@ async function start(): Promise<void> {
     inDesktopApp && saveOnClose(),
   ]);
   set({ settings });
-  if (folder) await openProject(folder).catch(report);
+  for (const path of [folder, ...projectsToReopen()]) if (path) await openProject(path).catch(report);
+  void startUpdates().catch(report);
   if (inDesktopApp) window.addEventListener("focus", () => void refreshPreferences().catch(report));
 }
 

@@ -110,10 +110,10 @@ export default async function palette({ app, page, check, openFile, isMac }) {
 
   await check("restores the stock colours, retains the custom slot and leaves the font alone", async () => {
     await page.locator(".scheme-default").click();
-    await value("--accent", "#135fbe");
+    await value("--accent", "#1f58ee");
     await value("--terminal-background", "");
     await value("--code-background", "");
-    await value("--code-keyword", "#8f3ebb");
+    await value("--code-keyword", "#8a35c6");
     await page.locator('[data-scheme=custom]').waitFor();
     await page.keyboard.press("Escape");
     await page.locator(".settings").waitFor({ state: "detached" });

@@ -93,7 +93,9 @@ function crumbsOf(tab: Tab, root: string, project: string, items: readonly Outli
     ...folders.map((folder, i) => ({ key: folder.path, label: folder.label, beside: () => list(folders[i - 1]?.path ?? root, tab.path) })),
   ];
   const isItsClass = around[0] && tab.title === `${around[0].name}.java`;
-  const file: Crumb = { key: "file", label: tab.title, icon: <FileIcon name={tab.title} />, beside: () => list(folderOf(tab.path), tab.path) };
+  // The same picture as in the project tree.
+  const own = items.find((item) => item.depth === 0 && tab.title === `${item.name}.java`);
+  const file: Crumb = { key: "file", label: tab.title, icon: own ? <TypeSign kind={own.kind} nature={own.nature ?? null} /> : <FileIcon name={tab.title} />, beside: () => list(folderOf(tab.path), tab.path) };
   return [...places, ...(isItsClass ? [] : [file]), ...declared];
 }
 

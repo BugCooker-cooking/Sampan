@@ -7,7 +7,7 @@ import { EditorState, Text } from "@codemirror/state";
 import type { ActivityRoute } from "../bindings/ActivityRoute";
 import type { OutlineItem } from "../bindings/OutlineItem";
 import { EditorView } from "@codemirror/view";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, EditFile, FoldLines, HierarchyTool, Search } from "../icons";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, EditFile, FoldLines, Relations, Search } from "../icons";
 import { reviewNext, useActivity } from "../activity";
 import { nextDifference } from "../editor/changes";
 import { activate, editor, keepTab, kept, lend, mergeConflict, open, reveal } from "../editor/documents";
@@ -103,7 +103,7 @@ function ChangedDeclarations({ ranges, original, current, routes = [] }: {
           </button>
           {current && declaration && <IconButton icon={Search} label={t("activity.usages", { name: label })}
             onClick={() => void inspect(current, declaration).catch(report)} />}
-          {current && declaration && kind === "method" && <IconButton icon={HierarchyTool} label={t("activity.impact", { name: label })}
+          {current && declaration && kind === "method" && <IconButton icon={Relations} label={t("activity.impact", { name: label })}
             onClick={() => void inspect(current, declaration, true).catch(report)} />}
         </div>
       )}

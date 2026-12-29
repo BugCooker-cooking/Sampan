@@ -17,6 +17,7 @@ import { call, HostFailure } from "./host/api";
 import { t } from "./i18n";
 import { get, projectId, report, set, type Tab, toast, useStore } from "./state";
 import { enabled } from "./tools";
+import { writeNote } from "./waiting/note";
 
 interface Tracking {
   current: Activity | null;
@@ -121,7 +122,8 @@ export async function restoreActivity(project: number) {
   if (state) receiveActivity(project, state.session, state, true);
 }
 
-export async function startActivity(kind: ActivityKind) {
+/** `prompt` is the first message for the agent. If it cannot be handed over it is kept as a note. */
+export async function startActivity(kind: ActivityKind, prompt = "") {
   const project = projectId();
   if (!project || !enabled("activity") || tracking().pending) return;
   const projectEdits = kind === "codex" || kind === "claude" ? tracking().projectEdits : undefined;
@@ -132,7 +134,11 @@ export async function startActivity(kind: ActivityKind) {
     if (projectEdits !== undefined && savingAgents && !await settledAgents()) return;
     if (!await saveBeforeLaunch(project)) return;
     const start = async () => {
-      const state = await call("activity.start", { project, kind, projectEdits });
+      const state = await call("activity.start", { project, kind, projectEdits, prompt: prompt || undefined });
+      if (prompt && !state.prompted) {
+        writeNote(get().project?.root ?? "", prompt);
+        toast(t("start.notHanded", { agent: t(`activity.${kind}`) }));
+      }
       receiveActivity(project, state.session, state);
       return state;
     };

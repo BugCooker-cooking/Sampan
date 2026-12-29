@@ -73,7 +73,7 @@ export default async function appearance({ app, page, check, openFile, search })
     await app.open();
     await page.locator(".status-bar .counts").waitFor();
     const startup = await page.evaluate(() => performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname));
-    assert.deepEqual(startup.filter((path) => /\/(Harbor|Settings|xterm)-.*\.(js|css)$/.test(path)), []);
+    assert.deepEqual(startup.filter((path) => /\/(Harbor|Settings|xterm|Break|AgentCard|Updates|bell)-.*\.(js|css)$/.test(path)), []);
     const actions = page.locator(".start-actions button");
     assert.equal(await actions.count(), 4);
     for (const n of [0, 1, 2]) {

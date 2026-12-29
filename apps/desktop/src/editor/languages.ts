@@ -1,10 +1,10 @@
 // Highlighting. Everything but Java is loaded when the first such file opens.
 
-import { java } from "@codemirror/lang-java";
 import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { baseName, extensionOf } from "../host/platform";
 import { dialect, sqlColours } from "./dialects";
+import { java } from "./javaNames";
 
 const legacy = async (parser: Promise<StreamParser<unknown>>) => StreamLanguage.define(await parser);
 
